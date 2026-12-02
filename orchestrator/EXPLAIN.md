@@ -118,6 +118,10 @@ is left, what diverges from the card>
 ## Points of attention
 - <traps, legacy without tests, a contract that breaks easily, a premise the code contradicts>
 
+## Not confirmed
+<only when there is: what the exploration could not prove after its rounds, what was checked and what would
+confirm it; never in the sections above>
+
 ## Open questions
 
 **<Theme>**

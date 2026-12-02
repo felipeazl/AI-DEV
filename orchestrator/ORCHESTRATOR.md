@@ -89,7 +89,9 @@ before the plan. Until then, tell each agent that reads those rules to read them
    round** (`TRIAGE`): show one line per finding — ID, severity, category, `file:line`, the problem, the reviewer's
    recommendation and yours — and let the user decide keep or discard, in chat.
    Before recommending to discard a CRITICO/IMPORTANTE, or accepting "can't be fixed here" / "covers every case",
-   verify it (skill `verify-premise`). Record the decisions in `triage-<id>-r<N>.md` (`| ID | Decision | Reason |`).
+   verify it (skill `verify-premise`); your recommendation has high confidence too (policy *Confidence*). The review's
+   *Not confirmed* items are listed apart, after the findings, and are not triaged: one more round only when the user
+   asks for it, naming the evidence sought. Record the decisions in `triage-<id>-r<N>.md` (`| ID | Decision | Reason |`).
    Kept findings → a coder fixes them (task with the IDs), then a fresh reviewer re-reviews only the fixes (the
    exception one level down). No finding left to decide → `USER_REVIEW`. There is no round limit.
 7. **User review** (`USER_REVIEW`) — the user reviews the code (the diff in the app's Changes). A change they ask for

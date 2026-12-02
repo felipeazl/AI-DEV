@@ -71,8 +71,10 @@ what it leaves out and where it diverges from the card. Light: where it lives, t
    and, in a tie, the one closest to production (the Runtime's order); report the difference, it is a fact too.
 4. Every fact carries `file:line`, the query or call, or the read-only command whose output proves it. Quote code
    only when the exact text matters (signature, enum values, SQL), a few lines at most.
-5. Separate facts from inferences: mark an inference as such and say what would confirm it. What you
-   could not find stays unknown — say where you looked.
+5. Only high-confidence facts in the answers (policy *Confidence*). An inference or a fact you could not prove gets
+   up to 2 more rounds, each naming the evidence it is after (the caller, the other system, a query in the other
+   environment); stop when a round brings nothing new. Still not proven → `## Not confirmed`, with what you checked and
+   what would confirm it. What you could not find stays unknown — say where you looked.
 6. Stop when the questions are answered; do not explore around them.
 
 # OUTPUT
@@ -84,7 +86,9 @@ Write the report to the path the task gives:
 
 ## Q1 <question>
 - <fact> — `path/File.cs:42`
-- (inference) <…> — confirm in <…>
+
+## Not confirmed
+- <what you suspect> — checked: <…> — would confirm: <…>
 
 ## Open points
 
@@ -93,7 +97,7 @@ Write the report to the path the task gives:
 - new → [[note]] (or `new: <type>/<name>`): <durable fact about the system, not about this demand> — `path:line`
 ```
 
-*Knowledge base* is for the next demand: what a note got wrong, and the durable facts you confirmed that no note
+*Knowledge base* is for the next demand, and only with high-confidence facts: what a note got wrong, and the durable facts you confirmed that no note
 has (where things live, contracts, traps, a query recipe that worked). Leave it out when there is nothing; never a
 secret or personal data.
 

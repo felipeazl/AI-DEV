@@ -119,6 +119,10 @@ flow end to end, numbered>
 | # | Item | Delivers on its own |
 |---|---|---|
 
+## Not confirmed
+<only when there is: what the exploration could not prove after its rounds, what was checked and what would
+confirm it; never in the sections above>
+
 ## Open questions
 
 **<Theme>**

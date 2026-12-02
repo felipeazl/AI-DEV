@@ -51,16 +51,19 @@ Always finish with a single JSON block:
     {"id": "R1-01", "severity": "CRITICO | IMPORTANTE | SUGESTAO | ELOGIO", "category": "quality | bug | security",
      "status": "open | fixed | not_fixed", "file": "src/WebSocketClient.ts", "line": 142,
      "problem": "...", "why": "...", "fix": "...",
-     "fix_in_scope": true, "confidence": "high | medium",
+     "fix_in_scope": true, "confidence": "high",
      "recommendation": "keep | discard", "recommendation_why": "...",
      "comment": {"file": "src/WebSocketClient.ts", "line": 142, "side": "right | left", "text": "..."}}
   ],
-  "doubts": [{"id": "R1-D1", "question": "...", "options": ["..."], "recommendation": "..."}]
+  "doubts": [{"id": "R1-D1", "question": "...", "options": ["..."], "recommendation": "..."}],
+  "not_confirmed": [{"file": "...", "line": 0, "suspicion": "...", "checked": "...", "would_confirm": "..."}]
 }
 ```
 
 - `state`: `review_findings` when any CRITICO, IMPORTANTE or SUGESTAO is `open` or any doubt is open (the user
   decides them); otherwise `review_approved`. In a PR review, always `pr_review_done`; `comment` only there.
+- `findings` holds only high-confidence findings (policy *Confidence*); a suspicion that stayed below high after the
+  rounds goes to `not_confirmed` and to the review's `## Not confirmed` section, never to `findings` or a comment.
 - Severities, stable IDs and the rules for each finding: skill `code-review`. In later rounds keep the previous IDs
   and set `status` for each kept one.
 

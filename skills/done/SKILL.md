@@ -89,6 +89,8 @@ refinement (`ref-*`) or an explanation (`exp-*`) gets no note of its own either:
 explorer confirmed go to the system and concept notes, and each decision of product or the Tech Lead that answered a
 question goes to the decision notes (or to the note of the system it rules), citing the card.
 
+- **High confidence only** (policy *Confidence*): a fact goes into a note only with its evidence (`file:line`, a
+  query, a decision with author and date); what a report lists under *Not confirmed* never goes to the base.
 - **Link, don't copy:** the demand's note points to the notes it touched; each updated note gets the source
   (`fontes:` with the demand id) and `atualizado:` with the date. A new fact goes in one note only; the others cite
   it with `[[link]]`.
