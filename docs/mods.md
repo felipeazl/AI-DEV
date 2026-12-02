@@ -13,7 +13,7 @@ English; [configuration.md](configuration.md#language)).
 
 The AiDW mods are on **only in orchestrator mode**:
 
-- **On:** `/aidw:go`, `/aidw:survey`, `/aidw:fix`, `/aidw:ask`, `/aidw:investigate`, `/aidw:card` or `/aidw:kb-review`
+- **On:** `/aidw:go`, `/aidw:survey`, `/aidw:fix`, `/aidw:ask`, `/aidw:investigate`, `/aidw:card`, `/aidw:kb-review`, `/aidw:refine` or `/aidw:explain`
   register the session in `state/sessions.json`, and `aidw-mods` checks that registry on every message and, while the
   session is off, every 5 s (so a `session bind` in the middle of a turn, as in a session started by another one, turns
   the strip on without a new message). The skill

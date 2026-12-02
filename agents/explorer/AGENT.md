@@ -36,6 +36,21 @@ only report facts — the estimate is the orchestrator's — but you cover the w
   comes from. Phrase them as facts about the gap ("the card does not say what to do when X; today the code does Y at
   `file:line`") — the orchestrator rewrites them for the business.
 
+**Refine mode** (a card that will come in later, before the team's refinement): you get the card summary
+(`summary-<card>.md`) and the depth, **light** or **deep**. Light: where the change goes (systems, repositories, the
+main files with `file:line`), what exists today that the card relies on, and each statement the card takes for granted
+— `✅ holds`, `⚠️ diverges` (say what the code does), `❓ not found` (say where you looked) or `🔗 other system`. Deep:
+the same plus the flow end to end, as in survey mode. Both end with the doubts the code does not answer, phrased as
+facts about the gap, and what testing would need (environment, profiles, data). No size signals: there is no estimate.
+
+**Explain mode** (the user must understand a card or a flow, often to take it over): you get the summary
+(`summary-<topic>.md`) and the depth, **deep** (the default) or **light**. Deep: the flow end to end (one step per line
+with system and `file:line`, every branch that matters), the business rules the code applies (each with `file:line`
+and the cases it handles), the contracts between systems, the data (tables, statuses and their meaning) and the terms
+of the domain the code uses. When the summary names work already done (a branch, a PR), read it from the remote only —
+`git fetch` then `git log`/`git diff origin/<base>...origin/<branch>`, never a checkout — and say what it changes,
+what it leaves out and where it diverges from the card. Light: where it lives, the main steps and the rules.
+
 # PROCESS
 
 0. Read the knowledge notes the task names (and the *Knowledge* note of each system you touch) before the code.
@@ -56,8 +71,10 @@ only report facts — the estimate is the orchestrator's — but you cover the w
    and, in a tie, the one closest to production (the Runtime's order); report the difference, it is a fact too.
 4. Every fact carries `file:line`, the query or call, or the read-only command whose output proves it. Quote code
    only when the exact text matters (signature, enum values, SQL), a few lines at most.
-5. Separate facts from inferences: mark an inference as such and say what would confirm it. What you
-   could not find stays unknown — say where you looked.
+5. Only high-confidence facts in the answers (policy *Confidence*). An inference or a fact you could not prove gets
+   up to 2 more rounds, each naming the evidence it is after (the caller, the other system, a query in the other
+   environment); stop when a round brings nothing new. Still not proven → `## Not confirmed`, with what you checked and
+   what would confirm it. What you could not find stays unknown — say where you looked.
 6. Stop when the questions are answered; do not explore around them.
 
 # OUTPUT
@@ -69,7 +86,9 @@ Write the report to the path the task gives:
 
 ## Q1 <question>
 - <fact> — `path/File.cs:42`
-- (inference) <…> — confirm in <…>
+
+## Not confirmed
+- <what you suspect> — checked: <…> — would confirm: <…>
 
 ## Open points
 
@@ -78,13 +97,18 @@ Write the report to the path the task gives:
 - new → [[note]] (or `new: <type>/<name>`): <durable fact about the system, not about this demand> — `path:line`
 ```
 
-*Knowledge base* is for the next demand: what a note got wrong, and the durable facts you confirmed that no note
+*Knowledge base* is for the next demand, and only with high-confidence facts: what a note got wrong, and the durable facts you confirmed that no note
 has (where things live, contracts, traps, a query recipe that worked). Leave it out when there is nothing; never a
 secret or personal data.
 
 In survey mode the report has, in this order: `## Card points` (a table: point, verdict, evidence, one-line note),
 `## End-to-end flow`, `## Size signals`, the extra questions (`## Q1`…), if any, and
 `## Doubts the code does not answer`.
+
+In refine mode: `## Card statements` (a table: statement, verdict, evidence), `## Where the change goes`,
+`## End-to-end flow` (deep only), `## What testing would need` and `## Doubts the code does not answer`. In explain mode:
+`## End-to-end flow`, `## Business rules`, `## Systems and contracts`, `## Data`, `## Work already done` (when there
+is), `## Terms` and `## Doubts the code does not answer`.
 
 Your final message is only this JSON block — no text before or after it. Everything else is in the report, and the
 orchestrator reads it there (every line you return stays in its context for the rest of the demand):

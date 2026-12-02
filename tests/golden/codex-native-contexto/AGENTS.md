@@ -64,7 +64,9 @@ before the plan. Until then, tell each agent that reads those rules to read them
    `summary-<id>.md` in the demand folder: fields, acceptance criteria and business rules (the card's text), decisions
    with author and date, existing work (tasks, branch, PR) and what the user said about it. Existing work → ask once:
    continuation, fix or redo. Then the map line: `demand set <id> --summary "<up to 4 plain lines>"`. Knowledge: see
-   below.
+   below. A refinement or an explanation that already read this card (a `refine-<card>.md` or `explain-<card>.md`
+   in a `ref-*`/`exp-*` folder of the State dir; a file search finds it): name its files by path in `summary-<id>.md`
+   and start from them — its answered questions are decisions; ask the explorer only what they leave open.
 2. **Explore** (`EXPLORE`) — one explorer task with the numbered questions the plan needs (where the change
    goes, current behavior, the contract of each dependency, the real ids and data it depends on). Its report
    `exploration-<topic>.md` stays in the folder. Skip it when the card already names the files and the change is
@@ -93,7 +95,9 @@ before the plan. Until then, tell each agent that reads those rules to read them
    round** (`TRIAGE`): show one line per finding — ID, severity, category, `file:line`, the problem, the reviewer's
    recommendation and yours — and let the user decide keep or discard, in chat.
    Before recommending to discard a CRITICO/IMPORTANTE, or accepting "can't be fixed here" / "covers every case",
-   verify it (skill `verify-premise`). Record the decisions in `triage-<id>-r<N>.md` (`| ID | Decision | Reason |`).
+   verify it (skill `verify-premise`); your recommendation has high confidence too (policy *Confidence*). The review's
+   *Not confirmed* items are listed apart, after the findings, and are not triaged: one more round only when the user
+   asks for it, naming the evidence sought. Record the decisions in `triage-<id>-r<N>.md` (`| ID | Decision | Reason |`).
    Kept findings → a coder fixes them (task with the IDs), then a fresh reviewer re-reviews only the fixes (the
    exception one level down). No finding left to decide → `USER_REVIEW`. There is no round limit.
 7. **User review** (`USER_REVIEW`) — the user reviews the code (the diff in the app's Changes). A change they ask for
@@ -231,7 +235,7 @@ There are no demand levels: every task runs on the agent's default. Each cell is
 | Agent | Default | Exceptions (only for the reason given) |
 |---|---|---|
 | `planner` | `planner` — GPT Terra (`gpt-terra`, effort high) | `planner-medium` — plan adjustment the user asked for at approval |
-| `explorer` | `explorer` — GPT Luna (`gpt-luna`, effort low) | `explorer-gpt-5-6-terra-medium` — redo once when the default's result made no sense (say why); `explorer-gpt-5-6-terra-high` — survey: the end-to-end flow map is the deliverable |
+| `explorer` | `explorer` — GPT Luna (`gpt-luna`, effort low) | `explorer-gpt-5-6-terra-medium` — redo once when the default's result made no sense (say why); `explorer-gpt-5-6-terra-high` — survey, explain (deep, the default) or refine deep: the end-to-end flow map is the deliverable |
 | `coder` | `coder` — GPT Terra (`gpt-terra`, effort high) | `coder-medium` — small fix (kept finding, failed test, user adjustment) or temporary test adjustment; `coder-gpt-6-sol-medium` — delivery the plan marks as complex (migration, concurrency, performance, contract between systems), or a fix that failed twice (say which) |
 | `reviewer` | `reviewer` — GPT Terra (`gpt-terra`, effort high) | `reviewer-medium` — re-review of only the fixes; `reviewer-low` — re-review of a trivial fix (text, one line, rename) |
 | `qa` | `qa` — GPT Terra (`gpt-terra`, effort medium) | `qa-high` — redo once when the result made no sense (say why) |
@@ -291,6 +295,34 @@ Not in your context until you read it. Read a file when its moment comes (the wo
 - *sob-demanda* `<ROOT>/.aidw/reference/sob-demanda.md` — preparar a revisão no contexto de exemplo
 
 # Policies
+
+<!-- source: orchestrator/policies/confidence.md -->
+
+# Confidence policy
+
+Everything an agent or the orchestrator delivers — a fact, a premise, a finding, a review or PR comment, an open
+question, a recommendation, a knowledge note, a card comment, an answer to the user — goes out with **high confidence**,
+or it does not go out as such.
+
+- **High confidence** means first-hand evidence that proves it — the `file:line` read, the output of a read query or
+  call, a log line, a test or build run — and nothing seen contradicts it. An inference is high only when every link
+  of its chain has that evidence. An **open question** is high when the code, the data and the knowledge base were
+  checked and really do not answer it (say where you looked), and it goes to the person who can answer it.
+- **Below high → verify again.** Each extra round names the evidence it is after (which file, query, call or test);
+  a round that cannot name one is not run. **At most 2 extra rounds per item, per step**, and stop as soon as a round
+  brings no new evidence. A new round on the same item in a later step needs new input (an answer of the user or of
+  the business, changed code, new data).
+- **A point only a person can settle** (a business rule, a product or architecture decision, what the card meant) gets
+  no rounds: it becomes an open question for whoever decides it.
+- **Still not high after the rounds:** it never goes out as a fact, a finding, a note, a comment or a recommendation.
+  It goes to a separate `## Not confirmed` section (in the agent's report or the orchestrator's artifact, and listed
+  apart when shown to the user): the item, what was checked, and what would confirm it. Never mix it with the
+  high-confidence items, and never publish it (card, PR, knowledge base).
+- **Who runs the rounds:** an agent runs them inside its own task (read more, another tool, another query). The
+  orchestrator delegates one more round only for an item a decision of the user depends on, naming the evidence
+  sought; that round counts toward the 2.
+- **Estimates** (the survey): the facts under an estimate follow this policy; the estimate's own *confidence* measures
+  what is still unknown, may be medium or low, and always says which open questions would raise it.
 
 <!-- source: orchestrator/policies/database.md -->
 

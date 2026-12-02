@@ -158,6 +158,8 @@ like the survey's): only the agents the mode uses, no development workflows. The
 | `/aidw:investigate <evidence>` | `inv-<slug>` (or `bug-<n>`) | explorer, documenter | `investigation-<id>.md`: the cause proven (or the next hypothesis), the impact and the options; then you choose: Bug, technical debt, fix now or nothing |
 | `/aidw:card <idea>` | `card-<slug>` | explorer (when the text must state code), documenter | `workitem-<id>.md`: the draft and the fields; created on the board only with your OK |
 | `/aidw:kb-review [scope]` | `kb-review-<date>` | explorer | `kb-review-<id>.md`: per note what holds, what changed and what is gone; the notes change with your OK, then `kb index` and `kb check` |
+| `/aidw:refine <cards or sprint> [deep]` | `ref-<card or slug>` | explorer (default; the flow-map exception in `deep`) | `refine-<card>.md` per card — in one sentence, readiness, card × code, where it touches, risks and the open questions by who answers — and `refine-<id>.md`, the batch index; no estimate |
+| `/aidw:explain <card(s) or flow> [light]` | `exp-<card or slug>` | explorer (the flow-map exception; the default in `light`) | `explain-<topic>.md`: the context, the flow end to end, the business rules, the state of the work, *To take it over*, a glossary and the open questions |
 
 Read-only for code and environments; a write any of them would need comes back as a proposal, as the policies say.
 

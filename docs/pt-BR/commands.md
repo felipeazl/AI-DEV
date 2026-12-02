@@ -14,6 +14,8 @@ estado da demanda, worktrees, contextos e base de conhecimento).
 | `/aidw:investigate <erro, log ou registro>` | `$aidw-investigate` | Investiga um problema antes de haver card: o explorador prova a causa-raiz, o `investigation-<id>.md` traz o diagnóstico e as opções e, se for defeito, o documentador redige o Bug ou a dívida técnica (demanda `inv-<slug>`); criar só com o seu OK |
 | `/aidw:card <ideia ou problema>` | `$aidw-card` | Redige uma User Story ou uma dívida técnica com base no código (`workitem-<id>.md`, demanda `card-<slug>`); criada no board só com o seu OK dos campos |
 | `/aidw:kb-review [sistema, nota ou número]` | `$aidw-kb-review` | Revisa a base de conhecimento contra o código: `kb check`, as notas mais antigas (ou as pedidas), cada fato confirmado ou corrigido com `arquivo:linha`; as notas só mudam com o seu OK (demanda `kb-review-<data>`) |
+| `/aidw:refine <card, cards ou sprint> [profundo]` | `$aidw-refine` | Prepara o refinamento de demandas futuras: explica cada card em linguagem simples, confere no código o que ele pressupõe, diz se está pronto e levanta as dúvidas para produto, Tech Lead ou outro time (`refine-<card>.md`, com um índice para um lote; demanda `ref-<card ou slug>`); leve por padrão, `profundo` mapeia o fluxo; sem estimativa, só leitura |
+| `/aidw:explain <card(s) ou fluxo> [leve]` | `$aidw-explain` | Explica uma demanda ou um fluxo — um card que você vai assumir de outra pessoa, um card para entender, como um fluxo funciona hoje: o fluxo de ponta a ponta com `arquivo:linha`, as regras de negócio, o trabalho já feito (Tasks, branch, PR), *Para assumir* e as dúvidas (`explain-<tema>.md`, demanda `exp-<card ou slug>`); só leitura |
 | `/aidw:list [all\|<dias>\|drop <id>…]` | `$aidw-list` | As demandas abertas do contexto ativo (não fechadas pelo `/aidw:done` nem `dropped`), em grupos: sua vez, esperando fora do AiDW (code review, QA, UX), pausadas, paradas há mais de 14 dias; com as PRs e como retomar. Oferece fechar as abandonadas e os testes como `dropped`, só com o seu OK. Não entra no modo orquestrador |
 | `/aidw:exit` | `$aidw-exit` | Grava a etapa e o próximo passo (`paused`) e devolve o chat ao normal |
 | `/aidw:diff [repo\|exit]` | — | Leva a sessão para o worktree de um repositório da demanda; o painel de diff segue ([demands-and-worktrees.md](demands-and-worktrees.md#ver-o-diff-de-cada-repositório)) |
@@ -27,7 +29,7 @@ estado da demanda, worktrees, contextos e base de conhecimento).
 | `/metrics` | — | Abre o painel Métricas |
 | `/review-tests` | — | Abre o painel Testes e Review (Dúvidas no levantamento); só informativo |
 
-`/aidw:go`, `/aidw:survey`, `/aidw:fix`, `/aidw:ask`, `/aidw:investigate`, `/aidw:card`, `/aidw:kb-review`, `/aidw:list`, `/aidw:exit` e `/aidw:done` só rodam quando você chama. As skills que os agentes usam ficam
+`/aidw:go`, `/aidw:survey`, `/aidw:fix`, `/aidw:ask`, `/aidw:investigate`, `/aidw:card`, `/aidw:kb-review`, `/aidw:refine`, `/aidw:explain`, `/aidw:list`, `/aidw:exit` e `/aidw:done` só rodam quando você chama. As skills que os agentes usam ficam
 fora do menu `/` no Claude (`user-invocable: false`); o Codex mostra toda skill `$aidw-*`.
 
 ## Linha de comando (`python aidw.py …`)
@@ -91,7 +93,7 @@ Opções do `demand set`:
 | `kb search <palavras> [--limit n] [--json]` | Notas com todas as palavras, sem acento nem caixa; título e palavras-chave pesam mais |
 | `kb check [--json]` | Links quebrados, nomes repetidos, frontmatter, sistemas inexistentes, sistema sem nota, órfãs, texto com cara de segredo; avisa nota com mais de 150 linhas ou sem conferência há 6 meses (também roda no `context check`) |
 | `kb index` | Regenera o `index.md`: as notas por tipo e o glossário dos conceitos |
-| `kb collect <demanda> [--json]` | Junta o que a demanda aprendeu (as seções *Knowledge base* dos relatórios, o `learnings-<id>.md`, as notas do resumo, as decisões do plano) no `collect-<id>.md`, para o `/aidw:done` |
+| `kb collect <demanda> [--json]` | Junta o que a demanda aprendeu (as seções *Knowledge base* dos relatórios, o `learnings-<id>.md`, as notas do resumo, as decisões do plano, as dúvidas respondidas do levantamento, do refinamento ou do entendimento) no `collect-<id>.md`, para o `/aidw:done` |
 
 ### Usados pelo orquestrador e pelos mods
 

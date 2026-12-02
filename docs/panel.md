@@ -56,7 +56,7 @@ AiDW us-1234 Review ● waits for you        context ▰▰▰▱▱ 41% · 82k 
 | Tests and Review | **Tests and Review** · `/review-tests` | tabs Review · Tests | Comments | becomes **Questions** |
 
 The use (development, PR review, survey) comes from the demand's files; the lean modes (question, investigation, new
-card, knowledge review), from the demand id's prefix (`ask-`, `inv-`, `card-`, `kb-review-`). A demand that finished
+card, knowledge review), from the demand id's prefix (`ask-`, `inv-`, `card-`, `kb-review-`, `ref-`, `exp-`). A demand that finished
 its survey and moved on already shows as development, even before the plan is written.
 
 - **Each panel is its own pane** ("AiDW · General", "AiDW · Metrics", "AiDW · Tests and Review" or "AiDW · Questions");

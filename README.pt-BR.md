@@ -115,6 +115,8 @@ Abra um chat do Claude Code, de preferência na pasta do repositório, e chame:
 /aidw:fix us-1234 bug 5678    ← bug devolvido pelo QA: o caminho curto na demanda
 /aidw:ask como funciona X?    ← pergunta sobre o código, respondida com arquivo:linha
 /aidw:investigate <erro>      ← causa-raiz de um problema e, se for defeito, o Bug redigido
+/aidw:refine 1234 1235        ← prepara o refinamento: cada card explicado, pronto ou não, e as dúvidas
+/aidw:explain 1234            ← explica uma demanda (ou um fluxo) de ponta a ponta, para entender ou assumir
 ```
 
 O orquestrador detecta o projeto, abre a demanda (ou **retoma da etapa gravada**), cria o worktree, leva o chat para
@@ -127,6 +129,8 @@ código, passos manuais, PR), as ações travadas, as dúvidas reais e o que sai
 |---|---|---|
 | `/aidw:go [demanda]` | `$aidw-go` | Assume o chat como orquestrador e conduz a demanda |
 | `/aidw:survey <card ou texto>` | `$aidw-survey` | Levantamento antes de implementar: valida cada ponto do card no código, mapeia o fluxo, estima esforço, story points e complexidade |
+| `/aidw:refine <cards ou sprint>` | `$aidw-refine` | Prepara o refinamento de demandas futuras: cada card explicado, conferido no código, a prontidão e as dúvidas para produto e Tech Lead |
+| `/aidw:explain <card ou fluxo>` | `$aidw-explain` | Explica uma demanda ou um fluxo de ponta a ponta — para entender ou assumir — com as regras de negócio, o trabalho já feito e as dúvidas |
 | `/aidw:list` | `$aidw-list` | Lista as demandas abertas, em grupos por de quem é a vez |
 | `/aidw:exit` | `$aidw-exit` | Grava onde parou e devolve o chat ao modo normal |
 | `/aidw:diff [repo\|exit]` | — | Leva o painel de diff para o próximo repositório da demanda; `exit` volta para a pasta da demanda |

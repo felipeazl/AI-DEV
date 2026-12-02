@@ -14,6 +14,8 @@ diagnosis, demand state, worktrees, contexts and the knowledge base).
 | `/aidw:investigate <error, log or record>` | `$aidw-investigate` | Investigates a problem before there is a card: the explorer proves the root cause, `investigation-<id>.md` gives the diagnosis and the options and, if it is a defect, the documenter drafts the Bug or the technical debt (demand `inv-<slug>`); created only with your OK |
 | `/aidw:card <idea or problem>` | `$aidw-card` | Drafts a User Story or a technical debt grounded in the code (`workitem-<id>.md`, demand `card-<slug>`); created on the board only with your OK of the fields |
 | `/aidw:kb-review [system, note or number]` | `$aidw-kb-review` | Rechecks the knowledge base against the code: `kb check`, the oldest notes (or those named), each fact confirmed or corrected with `file:line`; the notes change only with your OK (demand `kb-review-<date>`) |
+| `/aidw:refine <card, cards or sprint> [deep]` | `$aidw-refine` | Prepares the refinement of future demands: explains each card in plain words, checks what it assumes against the code, says whether it is ready and raises the questions for product, the Tech Lead or another team (`refine-<card>.md`, an index for a batch; demand `ref-<card or slug>`); light by default, `deep` maps the flow; no estimate, read-only |
+| `/aidw:explain <card(s) or flow> [light]` | `$aidw-explain` | Explains a demand or a flow — a card to take over from someone else, a card to understand, how a flow works today: the flow end to end with `file:line`, the business rules, the work already done (Tasks, branch, PR), *To take it over* and the open questions (`explain-<topic>.md`, demand `exp-<card or slug>`); read-only |
 | `/aidw:list [all\|<days>\|drop <id>…]` | `$aidw-list` | The open demands of the active context (not closed by `/aidw:done` nor `dropped`), grouped: your turn, waiting outside AiDW (code review, QA, UX), paused, idle for more than 14 days; with the PRs and how to resume. Offers to close abandoned ones and tests as `dropped`, only with your OK. Does not enter orchestrator mode |
 | `/aidw:exit` | `$aidw-exit` | Records the step and the next action (`paused`) and returns the chat to normal |
 | `/aidw:diff [repo\|exit]` | — | Moves the session to a demand repository's worktree; the diff panel follows ([demands-and-worktrees.md](demands-and-worktrees.md#see-each-repositorys-diff)) |
@@ -27,7 +29,7 @@ diagnosis, demand state, worktrees, contexts and the knowledge base).
 | `/metrics` | — | Opens the Metrics panel |
 | `/review-tests` | — | Opens the Tests and Review panel (Questions in a survey); read-only |
 
-`/aidw:go`, `/aidw:survey`, `/aidw:fix`, `/aidw:ask`, `/aidw:investigate`, `/aidw:card`, `/aidw:kb-review`, `/aidw:list`, `/aidw:exit` and `/aidw:done` run only when you call them. The skills the agents use are
+`/aidw:go`, `/aidw:survey`, `/aidw:fix`, `/aidw:ask`, `/aidw:investigate`, `/aidw:card`, `/aidw:kb-review`, `/aidw:refine`, `/aidw:explain`, `/aidw:list`, `/aidw:exit` and `/aidw:done` run only when you call them. The skills the agents use are
 hidden from the `/` menu on Claude (`user-invocable: false`); Codex shows every `$aidw-*` skill.
 
 ## Command line (`python aidw.py …`)
@@ -91,7 +93,7 @@ With no command, `aidw.py` runs `setup`. Commands that take `--json` print machi
 | `kb search <words> [--limit n] [--json]` | Notes with all the words, accent- and case-insensitive; title and keywords weigh more |
 | `kb check [--json]` | Broken links, repeated names, frontmatter, unknown systems, systems without a note, orphans, secret-looking text; warns on notes over 150 lines or unchecked for 6 months (also runs in `context check`) |
 | `kb index` | Regenerates `index.md`: notes by type and the concepts glossary |
-| `kb collect <demand> [--json]` | Gathers what the demand learned (the reports' *Knowledge base* sections, `learnings-<id>.md`, the summary's notes, the plan's decisions) into `collect-<id>.md`, for `/aidw:done` |
+| `kb collect <demand> [--json]` | Gathers what the demand learned (the reports' *Knowledge base* sections, `learnings-<id>.md`, the summary's notes, the plan's decisions, the answered questions of a survey, refinement or explanation) into `collect-<id>.md`, for `/aidw:done` |
 
 ### Used by the orchestrator and the mods
 

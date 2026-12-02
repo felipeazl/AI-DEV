@@ -48,9 +48,12 @@ export type View = 'general' | 'metrics' | 'decide'
  * The panels (panel v4): each one is its own pane, opened by the strip button or the command, never by itself. Inside
  * each one, the tabs of the kind; with two or more panels open, the app shows tabs between them.
  */
-/** The lean modes (`/aidw:ask`, `investigate`, `card`, `kb-review`): the same tabs for each one. */
-const lean = (tabs: [string, Key][]): Record<'ask' | 'investigate' | 'card' | 'kb-review', [string, Key][]> =>
-  ({ ask: tabs, investigate: tabs, card: tabs, 'kb-review': tabs })
+/** The lean modes (`/aidw:ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`): the same tabs for each one. */
+const lean = (tabs: [string, Key][]): Record<'ask' | 'investigate' | 'card' | 'kb-review' | 'refine' | 'explain', [string, Key][]> =>
+  ({ ask: tabs, investigate: tabs, card: tabs, 'kb-review': tabs, refine: tabs, explain: tabs })
+
+/** The kinds whose decision panel is the open questions: the survey, the refinement and the explanation. */
+const QUESTION_KINDS = new Set<DemandKind>(['survey', 'refine', 'explain'])
 
 // Titles and tab labels are i18n keys; `viewTitle` and `visibleTabs` give them in the UI language.
 export const VIEWS: Record<View, { title: Key; command: string; tabs: Record<DemandKind, [string, Key][]> }> = {
@@ -78,13 +81,15 @@ export const VIEWS: Record<View, { title: Key; command: string; tabs: Record<Dem
       'pr-review': [['comments', 'tab.comments']],
       survey: [['questions', 'tab.questions']],
       ...lean([]),
+      refine: [['questions', 'tab.questions']],
+      explain: [['questions', 'tab.questions']],
     },
   },
 }
 
-/** The panel name for the demand kind: in a survey, the tests and review panel is the questions one. */
+/** The panel name for the demand kind: in a survey, a refinement or an explanation, the tests and review panel is the questions one. */
 export function viewTitle(view: View, kind: DemandKind): string {
-  return view === 'decide' && kind === 'survey' ? t('tab.questions') : t(VIEWS[view].title)
+  return view === 'decide' && QUESTION_KINDS.has(kind) ? t('tab.questions') : t(VIEWS[view].title)
 }
 
 /** Old tab and panel ids (Portuguese, before the English rename), old names (`/panel fluxo`) and aliases → the tab id. */
@@ -556,7 +561,7 @@ export function Panel(ui: UI, v: ViewState, act: Actions) {
     ? v.tab
     : ((v.view === 'decide' ? tabs.find(([id]) => tabCount(v, id) > 0)?.[0] : undefined) ?? tabs[0]?.[0] ?? '')
   const body = !tab
-    ? <Text color={C.dim}>{v.view === 'decide' ? (s.kind === 'survey' ? t('panel.noQuestions') : t('panel.noTestsOrReview')) : t('panel.noData')}</Text>
+    ? <Text color={C.dim}>{v.view === 'decide' ? (QUESTION_KINDS.has(s.kind) ? t('panel.noQuestions') : t('panel.noTestsOrReview')) : t('panel.noData')}</Text>
     : tab === 'metrics'
       ? Metrics(ui, v)
       : tab === 'review'
@@ -685,7 +690,7 @@ function numbers(ui: UI, s: Snapshot) {
     const published = list.filter(f => f.published).length
     rows.push(stat(ui, 'n-pr', t('num.prs'), String(prsOf(s).length || '—')))
     if (list.length) rows.push(stat(ui, 'n-pub', t('num.published'), t('num.of', { n: published, total: list.length }), { meter: pct(published, list.length) }))
-  } else if (s.kind === 'survey' && s.doubts.length) {
+  } else if (QUESTION_KINDS.has(s.kind) && s.doubts.length) {
     const open = s.doubts.filter(d => !answered(d)).length
     rows.push(stat(ui, 'n-d', t('num.openQuestions'), t('num.of', { n: open, total: s.doubts.length }), open ? { color: C.amber } : {}))
   }

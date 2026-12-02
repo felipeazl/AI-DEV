@@ -56,7 +56,7 @@ AiDW us-1234 Revisão ● espera você        contexto ▰▰▰▱▱ 41% · 82
 | Testes e Review | **Testes e Review** · `/review-tests` | abas Revisão · Testes | Comentários | vira **Dúvidas** |
 
 O uso (desenvolvimento, revisão de PR, levantamento) vem dos arquivos da demanda; os modos enxutos (pergunta,
-investigação, card novo, revisão da base), do prefixo do id da demanda (`ask-`, `inv-`, `card-`, `kb-review-`). Uma
+investigação, card novo, revisão da base), do prefixo do id da demanda (`ask-`, `inv-`, `card-`, `kb-review-`, `ref-`, `exp-`). Uma
 demanda que fechou o levantamento e seguiu já aparece como desenvolvimento, mesmo antes de o plano ser gravado.
 
 - **Cada painel é um pane próprio** ("AiDW · Geral", "AiDW · Métricas", "AiDW · Testes e Review" ou "AiDW · Dúvidas");

@@ -41,9 +41,9 @@ export type DemandFile = { id?: string; title?: string; step?: string; status?: 
   /** Steps outside the context the demand goes through (`demand set --extra-step`). */
   extra_steps?: string[] }
 
-/** The lean modes (`/aidw:ask`, `investigate`, `card`, `kb-review`) open their demand with their own id prefix. */
+/** The lean modes (`/aidw:ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`) open their demand with their own id prefix. */
 const LEAN_PREFIX: [string, DemandKind][] = [['ask-', 'ask'], ['inv-', 'investigate'], ['card-', 'card'],
-  ['kb-review-', 'kb-review']]
+  ['kb-review-', 'kb-review'], ['ref-', 'refine'], ['exp-', 'explain']]
 
 /** Development, PR review, survey or a lean mode — demand.json does not record the workflow; the id and files tell. */
 export function kindOf(demand: DemandFile, files: string[]): DemandKind {
@@ -113,6 +113,8 @@ const PHASES: Record<DemandKind, Phase[]> = {
   investigate: LEAN_PHASES,
   card: LEAN_PHASES,
   'kb-review': LEAN_PHASES,
+  refine: LEAN_PHASES,
+  explain: LEAN_PHASES,
 }
 
 /** A phase/stage name in the UI language (an external step's own name passes through). */
@@ -161,6 +163,8 @@ const STAGES: Record<DemandKind, Stage[]> = {
   investigate: LEAN_PHASES.map(p => ({ ...p, group: 'aidw' as const })),
   card: LEAN_PHASES.map(p => ({ ...p, group: 'aidw' as const })),
   'kb-review': LEAN_PHASES.map(p => ({ ...p, group: 'aidw' as const })),
+  refine: LEAN_PHASES.map(p => ({ ...p, group: 'aidw' as const })),
+  explain: LEAN_PHASES.map(p => ({ ...p, group: 'aidw' as const })),
 }
 
 /**

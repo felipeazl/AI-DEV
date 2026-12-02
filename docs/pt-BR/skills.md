@@ -9,13 +9,13 @@ a passo em toda demanda, sem depender de o modelo lembrar.
 | Tipo | Como se reconhece | Quem chama | Exemplos |
 |---|---|---|---|
 | **Administração (uso direto)** | frontmatter `aidw: admin` | você, a qualquer momento, também fora de uma demanda | `context`, `done`, `knowledge` |
-| **Gerada pelo plugin** | escrita pelo `install` | você | `go`, `survey`, `fix`, `ask`, `investigate`, `card`, `kb-review`, `exit`, `diff` |
+| **Gerada pelo plugin** | escrita pelo `install` | você | `go`, `survey`, `fix`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`, `diff` |
 | **De fluxo** | as demais (`user-invocable: false` no plugin: fora do menu `/`) | o orquestrador ou um agente, quando a etapa pede | `to-spec`, `code-review` |
 
 Uma skill de fluxo **só vale dentro de uma demanda** conduzida pelo orquestrador; a descrição dela começa com
 `[AiDW] Only inside a demand run by the AiDW orchestrator.` para o Claude não usá-la em outro lugar.
 `disable-model-invocation: true` impede que o modelo chame a skill sozinho (`go`, `survey`, `fix`, `ask`, `investigate`,
-`card`, `kb-review`, `exit` e `done` só rodam quando você chama).
+`card`, `kb-review`, `refine`, `explain`, `exit` e `done` só rodam quando você chama).
 
 ## As skills do núcleo
 
@@ -30,6 +30,8 @@ Uma skill de fluxo **só vale dentro de uma demanda** conduzida pelo orquestrado
 | `investigate <evidência>` | A causa-raiz de um erro, log ou registro em estado errado (`investigation-<id>.md`) e, se for defeito, o Bug ou a dívida técnica redigidos pelo documenter. Prompt enxuto: explorer e documenter |
 | `card <ideia ou problema>` | Uma User Story ou dívida técnica com base no código (`workitem-<id>.md`), criada só com o seu OK dos campos. Prompt enxuto: explorer e documenter |
 | `kb-review [escopo]` | Revisa a base de conhecimento contra o código (`kb check` e as notas mais antigas) e atualiza as notas com o seu OK. Prompt enxuto: só o explorer |
+| `refine <cards ou sprint> [profundo]` | Prepara o refinamento de demandas futuras: cada card explicado, conferido no código, a prontidão e as dúvidas para produto, Tech Lead ou outro time. Sem estimativa. Prompt enxuto: só o explorer |
+| `explain <card(s) ou fluxo> [leve]` | Explica uma demanda ou um fluxo de ponta a ponta — as regras de negócio, o trabalho já feito e o que fazer para assumir — com as dúvidas. Prompt enxuto: só o explorer |
 | `list` | As demandas abertas, em grupos por de quem é a vez; fecha as abandonadas como `dropped` com o seu OK |
 | `exit` | Grava a etapa e o próximo passo (`paused`) e devolve o chat ao normal |
 | `diff [repo\|exit]` | Só no Claude. Leva a sessão para o worktree de um repositório da demanda; o painel de diff segue ([demands-and-worktrees.md](demands-and-worktrees.md#ver-o-diff-de-cada-repositório)) |

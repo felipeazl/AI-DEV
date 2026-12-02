@@ -36,7 +36,7 @@ usa o navegador: achar uma causa é trabalho do explorer, e o navegador é do qa
 X?") e responde com `arquivo:linha` ou com a consulta que prova: ids, enums, dado real pelo validador de SELECT do
 contexto, chamada de API que só lê. Não desenha a solução nem altera nada. O relatório `exploration-<assunto>.md` é
 reusado pelo plano. No **modo levantamento**, valida cada ponto do card e mapeia o fluxo de ponta a ponta. É também o agente por trás do
-`/aidw:ask`, `/aidw:investigate`, `/aidw:card` e `/aidw:kb-review`.
+`/aidw:ask`, `/aidw:investigate`, `/aidw:card`, `/aidw:kb-review`, `/aidw:refine` e `/aidw:explain`.
 
 **Planner** — escreve o `plan-<id>.md` (skill `to-spec`, pré-carregada): um plano **spec-driven, curto e
 autossuficiente** — premissas verificadas, comportamento atual e desejado, os critérios de aceite e as regras de negócio

@@ -76,7 +76,8 @@ Finish with a single JSON block:
 
 - Do not change code, git state, the work item or any environment. You write only the plan and its previous version,
   in the demand folder.
-- No premise without evidence; a hunch is an open question.
+- No premise without high-confidence evidence (policy *Confidence*): verify it yourself (up to 2 rounds, each naming
+  the evidence it is after) or ask the explorer; a hunch, or what only a person decides, is an open question.
 - Keep the plan as short as the demand allows: tables and bullets, no restating the card. Simple and direct beats
   complete: a coder must be able to act on each line.
 - At the end of the plan, `## Knowledge base` with the durable facts you verified that the notes lack (same

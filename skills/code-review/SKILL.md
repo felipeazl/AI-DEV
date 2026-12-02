@@ -60,7 +60,11 @@ A finding born from an item cites the item's ID. An item whose trigger is not in
   and say why.
 - **Evidence for coverage claims:** do not write "covers every case" or "stops on any close" without naming the code
   path for each case, including exceptions.
-- **No speculation as fact:** uncertain findings go to `DOUBTS` with a concrete question.
+- **High confidence only** (policy *Confidence*): a finding needs the failure scenario or attack path proven in the
+  code (`file:line` of each step) or by a run. A suspicion below high gets up to 2 extra rounds, each naming the
+  evidence it is after (read the caller, the test, the config; run the build or the test), and stops when a round
+  brings nothing new. Still below high → `## Not confirmed` (what you suspect, what you checked, what would confirm it),
+  never a finding. What only a person can decide (a rule, an intent) → `DOUBTS` with a concrete question.
 - **Pre-existing:** a problem the change did not introduce or worsen is marked "not a regression of this change"; it is a
   finding only when the change touches it or makes it worse.
 - **Escape** — when the task says the fix is for a bug the QA returned or a change the team's code review asked for,
@@ -70,8 +74,8 @@ A finding born from an item cites the item's ID. An item whose trigger is not in
   its sharper wording instead of a new item). If no (visible only at runtime, in data or in the environment), one
   line saying why, and no item.
 - **Recommendation:** every finding says `keep` or `discard` and why, in one line — the user and the orchestrator
-  decide each one with it. Recommend `discard` honestly (low confidence, pre-existing and untouched, cost beyond the
-  benefit).
+  decide each one with it. Recommend `discard` honestly (pre-existing and untouched, cost beyond the benefit); low
+  confidence is not a finding at all.
 
 ## Severity
 
@@ -88,7 +92,7 @@ One entry per finding, in the Reviewer OUTPUT defined in the Reviewer's agent de
 
 ```json
 {"id": "R1-01", "severity": "CRITICO", "category": "quality | bug | security", "status": "open", "file": "path",
- "line": 120, "problem": "...", "why": "...", "fix": "...", "fix_in_scope": true, "confidence": "high | medium",
+ "line": 120, "problem": "...", "why": "...", "fix": "...", "fix_in_scope": true, "confidence": "high",
  "recommendation": "keep | discard", "recommendation_why": "..."}
 ```
 
@@ -96,7 +100,7 @@ Every round, write the full review (all findings with status, and the doubts) as
 (default `<state dir>/reviews/<ticket>-r<N>.md`), then return the OUTPUT JSON with the complete findings list in your
 final message. If the active context defines a review template, use it. Otherwise the Markdown has: identification
 (scope, branch, round); findings (category / what / why it matters — the failure scenario or the attack path / suggested
-fix / recommendation, with `file:line`); doubts; **points checked without findings** (one line each, including the
+fix / recommendation, with `file:line`); doubts; `## Not confirmed`; **points checked without findings** (one line each, including the
 probes and security categories you ran); risk notes; and a summary table by severity with whether the cycle can close.
 
 Either way, three things the AiDW panel reads (Claude Code):

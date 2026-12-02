@@ -58,7 +58,9 @@ before the plan. Until then, tell each agent that reads those rules to read them
    `summary-<id>.md` in the demand folder: fields, acceptance criteria and business rules (the card's text), decisions
    with author and date, existing work (tasks, branch, PR) and what the user said about it. Existing work → ask once:
    continuation, fix or redo. Then the map line: `demand set <id> --summary "<up to 4 plain lines>"`. Knowledge: see
-   below.
+   below. A refinement or an explanation that already read this card (a `refine-<card>.md` or `explain-<card>.md`
+   in a `ref-*`/`exp-*` folder of the State dir; a file search finds it): name its files by path in `summary-<id>.md`
+   and start from them — its answered questions are decisions; ask the explorer only what they leave open.
 2. **Explore** (`EXPLORE`) — one {{agent:explorer}} task with the numbered questions the plan needs (where the change
    goes, current behavior, the contract of each dependency, the real ids and data it depends on). Its report
    `exploration-<topic>.md` stays in the folder. Skip it when the card already names the files and the change is
@@ -87,7 +89,9 @@ before the plan. Until then, tell each agent that reads those rules to read them
    round** (`TRIAGE`): show one line per finding — ID, severity, category, `file:line`, the problem, the reviewer's
    recommendation and yours — and let the user decide keep or discard, in chat.
    Before recommending to discard a CRITICO/IMPORTANTE, or accepting "can't be fixed here" / "covers every case",
-   verify it (skill `verify-premise`). Record the decisions in `triage-<id>-r<N>.md` (`| ID | Decision | Reason |`).
+   verify it (skill `verify-premise`); your recommendation has high confidence too (policy *Confidence*). The review's
+   *Not confirmed* items are listed apart, after the findings, and are not triaged: one more round only when the user
+   asks for it, naming the evidence sought. Record the decisions in `triage-<id>-r<N>.md` (`| ID | Decision | Reason |`).
    Kept findings → a coder fixes them (task with the IDs), then a fresh reviewer re-reviews only the fixes (the
    exception one level down). No finding left to decide → `USER_REVIEW`. There is no round limit.
 7. **User review** (`USER_REVIEW`) — the user reviews the code (the diff in the app's Changes). A change they ask for

@@ -1,7 +1,7 @@
 // The picture of the demand that the panels and the strip show, built from the folder's files. Pure: `wanted` says
 // which files to read, register.tsx reads and hands over the texts, `buildSnapshot` builds it.
 
-import type { CoverageItem, Finding, ManualStep, PrTriage, Repo, Snapshot } from '../types'
+import type { CoverageItem, Doubt, Finding, ManualStep, PrTriage, Repo, Snapshot } from '../types'
 import { budgetFor, parseDelegations, parseOrchestrator, roundFor } from './aidw'
 import {
   decisionOf,
@@ -48,6 +48,8 @@ const TEST_SCRIPT = rx(`^${fam('testScript')}.*\\.md$`)
 const TEST_PLAN = rx(`^${fam('testPlan')}-.*\\.md$`)
 const SURVEY = rx(`^${fam('survey')}-.*\\.md$`)
 const POINTS = rx(`^${fam('points')}-.*\\.md$`)
+// the per-card (or per-topic) files of a refinement or an explanation; the batch index has no open questions
+const QUESTIONS = /^(?:refine|explain)-.*\.md$/
 const COVERAGE = rx(`^${fam('coverage')}-.*\\.md$`)
 const E2E = rx(`^${fam('e2e')}.*\\.md$`)
 
@@ -84,6 +86,7 @@ export function wanted(files: string[]): string[] {
   add(first(files, TEST_SCRIPT))
   add(first(files, SURVEY))
   add(first(files, POINTS))
+  for (const f of files) if (QUESTIONS.test(f)) add(f)
   add(first(files, COVERAGE))
   add(latest(files, REPORT)?.file)
   for (const f of files) if (E2E.test(f)) add(f)
@@ -240,11 +243,21 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
     effort: parseEffort(lev),
     split: parseSplit(lev),
     estimate: lev ? parseEstimate(lev) : null,
-    doubts: parseDoubts(lev),
+    doubts: lev ? parseDoubts(lev) : questionsOf(files.filter(f => QUESTIONS.test(f)).sort(), f => text(f)),
     touches: parseSection(lev, R('{touches}')),
     surveyFile,
     testMarks: null,
   }
+}
+
+/**
+ * The questions of a refinement or an explanation: one file per card or topic. With more than one, each question
+ * carries its card (`us-1234 D2`) and the card leads its theme, so the answered ones still read as answered.
+ */
+function questionsOf(files: string[], text: (f: string) => string): Doubt[] {
+  const per = files.map(f => ({ card: f.replace(/^(?:refine|explain)-/, '').replace(/\.md$/, ''), doubts: parseDoubts(text(f)) }))
+  const many = per.filter(p => p.doubts.length).length > 1
+  return per.flatMap(p => p.doubts.map(d => many ? { ...d, id: `${p.card} ${d.id}`, group: `${p.card} · ${d.group}` } : d))
 }
 
 /** The steps at which the delivery is already implemented (the code exists, even if not tested yet). */

@@ -337,6 +337,22 @@ describe('painel v3', () => {
     }
   })
 
+  test('refinamento e entendimento: dúvidas de cada card no painel de dúvidas', async () => {
+    const card = (n: number) => ['# Refinamento', '', '## Dúvidas', '', '**Escopo**',
+      `- **D1. Pergunta ${n}?** contexto *Para:* PO`, '', '**Respondidas em 01/12**', '- **D2.** sim (PO, 01/12). *Para:* PO',
+      '', '## Fontes', 'x'].join('\n')
+    const files = ['refine-us-1.md', 'refine-us-2.md', 'refine-ref-sprint-48.md']
+    const texts = { 'refine-us-1.md': card(1), 'refine-us-2.md': card(2), 'refine-ref-sprint-48.md': '# Refinamento\n\n## Quem responde\n**PO** — us-1 D1' }
+    const s = buildSnapshot({ dir: 'C:/x/ref-sprint-48', demand: { id: 'ref-sprint-48', step: 'ANSWER' }, files, texts })
+    expect(s.kind).toBe('refine')
+    expect(s.doubts.map(d => d.id)).toEqual(['us-1 D1', 'us-1 D2', 'us-2 D1', 'us-2 D2'])
+    expect(s.doubts.filter(d => /respondid/i.test(d.group)).length).toBe(2)
+    expect(visibleTabs(s, 'decide').map(([tab]) => tab)).toEqual(['questions'])
+    const one = buildSnapshot({ dir: 'C:/x/exp-us-3', demand: { id: 'exp-us-3', step: 'ANSWER' }, files: ['explain-us-3.md'], texts: { 'explain-us-3.md': card(3) } })
+    expect(one.kind).toBe('explain')
+    expect(one.doubts.map(d => d.id)).toEqual(['D1', 'D2'])
+  })
+
   test('riscos da estimativa: subtópicos, na linha ou a seção antiga', async () => {
     const lines = (...l: string[]) => l.join('\n')
     const lev = lines('- **Confiança:** média.', '- **Riscos:**', '  - **Texto como contrato:** testes.', '  - **UX:** sem desenho.', '', '### Fora')

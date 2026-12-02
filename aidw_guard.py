@@ -31,7 +31,7 @@ RUNTIME = ROOT / ".aidw" / "runtime.json"
 MARKETPLACE = ROOT / ".aidw" / "marketplace"
 CODEX_SKILLS = Path(os.environ.get("AIDW_CODEX_SKILLS_DIR") or Path.home() / ".agents" / "skills")
 # Claude: /aidw:go · Codex: $aidw-go (the other orchestrator skills also enter the mode); exit and done end the mode
-MODE_SKILLS = ("go", "survey", "fix", "ask", "investigate", "card", "kb-review")
+MODE_SKILLS = ("go", "survey", "fix", "ask", "investigate", "card", "kb-review", "refine", "explain")
 MODE_RE = re.compile(r"^\s*(?:/(aidw[\w-]*):|\$(aidw)-)(" + "|".join(MODE_SKILLS) + r"|exit|done)(?![\w-])(.*)",
                      re.S)
 PATCH_FILE_RE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.M)
@@ -220,7 +220,8 @@ def user_prompt_submit(data: dict) -> None:
 def mode_of_demand(demand: str) -> str:
     """The skill a session bound without `mode` resumes with (the terminal's `session bind`, which the hook does not
     see): the lean modes have their own demand prefix; anything else is `go`."""
-    for prefix, mode in (("ask-", "ask"), ("inv-", "investigate"), ("card-", "card"), ("kb-review-", "kb-review")):
+    for prefix, mode in (("ask-", "ask"), ("inv-", "investigate"), ("card-", "card"), ("kb-review-", "kb-review"),
+                         ("ref-", "refine"), ("exp-", "explain")):
         if demand.startswith(prefix):
             return mode
     return "go"
