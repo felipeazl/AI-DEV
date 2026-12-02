@@ -106,6 +106,34 @@ LEAN_MODES: dict[str, dict] = {
                  "worktree, plan or code; the notes change only with the user's OK. The demand is "
                  "`kb-review-<YYYY-MM-DD>` (today; if it already exists, `-2`).",
     },
+    "refine": {
+        "md": ROOT / "orchestrator" / "REFINE.md", "roles": ("explorer",), "inline": (),
+        "title": "AiDW refine",
+        "description": "Refinement of demands that will come in later (one card, several or a sprint): explains each "
+                       "card in plain words, checks what it assumes against the code, says whether it is ready and "
+                       "raises the questions for product, the Tech Lead or another team. No estimate; read-only.",
+        "intro": "**Refine:** this call prepares the team's technical and business refinement of one or more future "
+                 "demands. The request is one card (id or link), a list of cards or a sprint/iteration, optionally "
+                 "with `deep` (or the same word in the user's language) to map the flow end to end; with no request, "
+                 "ask which. Read-only: no worktree, plan, code or estimate (that is `/aidw:survey`). The demand is "
+                 "`ref-<card id>` for one card (e.g. `ref-us-1234`, with the context's id convention) and "
+                 "`ref-<slug>` for a batch, a short slug of the sprint or the list (e.g. `ref-sprint-48`; if it "
+                 "already exists, `-2`).",
+    },
+    "explain": {
+        "md": ROOT / "orchestrator" / "EXPLAIN.md", "roles": ("explorer",), "inline": (),
+        "title": "AiDW explain",
+        "description": "Explains a demand or a flow — a card to take over from someone else, a card to understand, or "
+                       "how a flow works today: the flow end to end in the code, the business rules, the state of the "
+                       "work already done and the open questions. Read-only.",
+        "intro": "**Explain:** this call explains one or more cards (often one the user will take over from someone "
+                 "else) or a flow of the system described in words. The request is the card(s) (id or link) or the "
+                 "flow, optionally with `light` (or the same word in the user's language) for a quick explanation "
+                 "without the flow map; with no request, ask which. Read-only: no worktree, checkout, plan, code or "
+                 "estimate. The demand is `exp-<card id>` for one card (e.g. `exp-us-1234`, with the context's id "
+                 "convention) and `exp-<slug>` for a flow or several cards, a short slug of the subject (if it "
+                 "already exists, `-2`).",
+    },
 }
 # `fix`: the full orchestrator, started on the short path (reference *short-path*) of an existing demand.
 FIX_INTRO = ("**Fix (short path):** this call is a fix after delivery, on a demand that already exists — a bug the "
@@ -198,7 +226,7 @@ DELEGATION_MODES = ("native", "headless")
 ACTIONS = {"EXPLORE", "PLAN", "PLAN_APPROVAL", "PLAN_FIX", "IMPLEMENT", "TEST_PLAN", "REVIEW", "TRIAGE", "CODER_FIX",
            "USER_REVIEW", "TEST", "TEST_ADJUST", "MANUAL_TEST", "PR", "ESTIMATE", "FINAL_REVIEW", "DONE",
            "HUMAN_APPROVAL", "RETURN", "CODE_REVIEW", "QA_TEST",
-           "ANSWER"}  # the lean modes (ask, investigate, card, kb-review): the answer is with the user
+           "ANSWER"}  # the lean modes (ask, investigate, card, kb-review, refine, explain): the answer is with the user
 # Steps of the old flow: `demand set` still accepts them, so a demand opened before flow v3 can finish in the
 # plugin it started in (the panel puts them in the equivalent phase).
 LEGACY_STEPS = {"SPEC", "PLAN_REVIEW", "TICKETS", "PREPARE_REVIEW", "ORCHESTRATOR_TEST", "DOCS"}
@@ -2463,7 +2491,7 @@ def guard_skill(text: str) -> str:
     `aidw: admin` is a tool for the agents and the orchestrator, not a command: it gets `user-invocable: false`
     (hidden from the `/` menu; the model still calls it through the Skill tool). The user's commands are the
     `aidw: admin` skills and the generated ones (`go`, `survey`, `fix`, `ask`, `investigate`, `card`, `kb-review`,
-    `exit`, `diff`)."""
+    `refine`, `explain`, `exit`, `diff`)."""
     lines = text.split("\n")
     if not lines or lines[0].strip() != "---":
         return text
@@ -2486,7 +2514,8 @@ def guard_skill(text: str) -> str:
 def orchestrator_skill(plugin: str, ctx: dict | None, orchestrator_md: str, skill_path: Path,
                        provider: str = "claude", survey: bool = False, mode: str = "") -> str:
     """`go`; `survey`, the survey-only orchestrator (lean `orchestrator_md`); `fix`, the full orchestrator started
-    on the short path; or another lean mode of LEAN_MODES (`ask`, `investigate`, `card`, `kb-review`)."""
+    on the short path; or another lean mode of LEAN_MODES (`ask`, `investigate`, `card`, `kb-review`, `refine`,
+    `explain`)."""
     aidw = aidw_command(True)
     codex = provider == "codex"
     leave = "$aidw-exit" if codex else f"/{plugin}:exit"
@@ -4910,6 +4939,29 @@ CHECKLIST_CANDIDATE_RE = re.compile(r"^##\s+(?:Checklist candidate|Candidat[ao] 
                                     re.M | re.I)
 
 
+# The answered questions of a survey, a refinement or an explanation: the `**Answered on <dd/mm>**` group of its
+# open questions (survey-, refine-, explain-), one line each with the answer and who decided.
+ANSWERED_FILE_RE = re.compile(r"^(?:survey|levantamento|refine|explain)-.*\.md$", re.I)
+ANSWERED_GROUP_RE = re.compile(r"^\s*\*\*(?:Answered|Respondidas?)\b[^*]*\*\*\s*$", re.I)
+
+
+def answered_questions(text: str) -> str:
+    """Every `**Answered on …**` / `**Respondidas em …**` group: its title and its lines, up to the next bold group
+    line or heading."""
+    out: list[str] = []
+    inside = False
+    for line in text.split("\n"):
+        if ANSWERED_GROUP_RE.match(line):
+            inside = True
+            out.append(line.strip())
+            continue
+        if inside and (line.startswith("#") or re.match(r"^\s*\*\*[^*]+\*\*\s*$", line)):
+            inside = False
+        if inside and line.strip():
+            out.append(line.rstrip())
+    return "\n".join(out)
+
+
 def md_section(text: str, heading: re.Pattern) -> str:
     """The body of the `## …` section that matches `heading`, up to the next `## ` (or the end)."""
     m = heading.search(text)
@@ -5046,7 +5098,8 @@ def effort_lines(e: dict) -> list[str]:
 def kb_collect(ctx: dict | None, demand: str, out) -> int:
     """Gathers in a single file what the demand learned, so /aidw:done starts from it instead of rereading every
     artifact: the *Knowledge base* sections of the agents' reports, the `learnings-<id>.md` (what was born in the
-    chat), the notes the summary cited and the plan's decisions. Writes `collect-<id>.md` in the demand folder."""
+    chat), the notes the summary cited, the plan's decisions and the answered questions of a survey, a refinement or
+    an explanation. Writes `collect-<id>.md` in the demand folder."""
     folder = state_dir(ctx) / demand
     if not folder.is_dir():
         return out({"ok": False, "errors": [f"demand folder does not exist: {folder.as_posix()}"]},
@@ -5071,6 +5124,10 @@ def kb_collect(ctx: dict | None, demand: str, out) -> int:
             candidate = md_section(text, CHECKLIST_CANDIDATE_RE)
             if candidate:
                 found.append(f"(checklist candidate — an escape the review could have caught)\n{candidate}")
+            if ANSWERED_FILE_RE.match(f.name):
+                answered = answered_questions(text)
+                if answered:
+                    found.append(f"(questions answered by product, the Tech Lead or another team — decisions)\n{answered}")
             body = "\n\n".join(x for x in found if x)
         if body:
             parts += [f"## {f.name}", "", body, ""]
@@ -5083,7 +5140,7 @@ def kb_collect(ctx: dict | None, demand: str, out) -> int:
     header = [f"# What demand {demand} learned", "",
               "Generated by `aidw.py kb collect` for `/aidw:done`: only the *Knowledge base* and *Checklist candidate* "
               "sections of the reports, "
-              "the `learnings`, the summary's notes and the plan's decisions. Open the whole artifact only when a fact "
+              "the `learnings`, the summary's notes, the plan's decisions and the answered questions. Open the whole artifact only when a fact "
               "needs more context.", ""]
     target.write_text("\n".join(header + (parts or ["Nothing recorded in the demand's artifacts.", ""])),
                       encoding="utf-8", newline="\n")

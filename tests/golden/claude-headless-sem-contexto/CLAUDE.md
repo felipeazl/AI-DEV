@@ -62,7 +62,9 @@ before the plan. Until then, tell each agent that reads those rules to read them
    `summary-<id>.md` in the demand folder: fields, acceptance criteria and business rules (the card's text), decisions
    with author and date, existing work (tasks, branch, PR) and what the user said about it. Existing work → ask once:
    continuation, fix or redo. Then the map line: `demand set <id> --summary "<up to 4 plain lines>"`. Knowledge: see
-   below.
+   below. A refinement or an explanation that already read this card (a `refine-<card>.md` or `explain-<card>.md`
+   in a `ref-*`/`exp-*` folder of the State dir; a file search finds it): name its files by path in `summary-<id>.md`
+   and start from them — its answered questions are decisions; ask the explorer only what they leave open.
 2. **Explore** (`EXPLORE`) — one explorer task with the numbered questions the plan needs (where the change
    goes, current behavior, the contract of each dependency, the real ids and data it depends on). Its report
    `exploration-<topic>.md` stays in the folder. Skip it when the card already names the files and the change is
@@ -225,7 +227,7 @@ There are no demand levels: every task runs on the agent's default. Each cell is
 | Agent | Default | Exceptions (only for the reason given) |
 |---|---|---|
 | `planner` | Claude Sonnet (`claude-sonnet`, effort high) | medium — plan adjustment the user asked for at approval |
-| `explorer` | Claude Haiku (`claude-haiku`, effort low) | medium + model `sonnet` (`claude-sonnet`) — redo once when the default's result made no sense (say why); high + model `sonnet` (`claude-sonnet`) — survey: the end-to-end flow map is the deliverable |
+| `explorer` | Claude Haiku (`claude-haiku`, effort low) | medium + model `sonnet` (`claude-sonnet`) — redo once when the default's result made no sense (say why); high + model `sonnet` (`claude-sonnet`) — survey, explain (deep, the default) or refine deep: the end-to-end flow map is the deliverable |
 | `coder` | Claude Sonnet (`claude-sonnet`, effort high) | medium — small fix (kept finding, failed test, user adjustment) or temporary test adjustment; medium + model `opus` (`claude-opus`) — delivery the plan marks as complex (migration, concurrency, performance, contract between systems), or a fix that failed twice (say which) |
 | `reviewer` | Claude Sonnet (`claude-sonnet`, effort high) | medium — re-review of only the fixes; low — re-review of a trivial fix (text, one line, rename) |
 | `qa` | Claude Sonnet (`claude-sonnet`, effort medium) | high — redo once when the result made no sense (say why) |

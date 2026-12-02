@@ -13,8 +13,8 @@ Os mods falam o `[ui] language` do `aidw.config.toml` (uma tag `pt*` mostra em p
 
 Os mods do AiDW ficam ligados **só no modo orquestrador**:
 
-- **Ligar:** `/aidw:go`, `/aidw:survey`, `/aidw:fix`, `/aidw:ask`, `/aidw:investigate`, `/aidw:card` ou
-  `/aidw:kb-review` registram a sessão em `state/sessions.json`, e o `aidw-mods` confere esse registro a cada mensagem.
+- **Ligar:** `/aidw:go`, `/aidw:survey`, `/aidw:fix`, `/aidw:ask`, `/aidw:investigate`, `/aidw:card`,
+  `/aidw:kb-review`, `/aidw:refine` ou `/aidw:explain` registram a sessão em `state/sessions.json`, e o `aidw-mods` confere esse registro a cada mensagem.
   Quem grava é a skill, com `aidw.py session bind` (lê `CLAUDE_CODE_SESSION_ID`), e o hook do guard, onde o cliente
   manda o comando de barra para ele (o app desktop manda, o terminal não).
 - **Qual demanda:** o registro guarda o contexto, o id e a pasta da demanda (`session bind --demand <id>`, e todo

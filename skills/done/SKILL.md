@@ -84,7 +84,10 @@ the decisions, what was learned with the link to the note that received each fac
 the findings that matter for the system and whether the PR was approved. Survey: the estimate and the open doubts.
 Investigation (`inv-*`): the symptom, the cause (proven or not) and the item drafted or created. Card (`card-*`): the
 item created and its source. A question (`ask-*`) and a knowledge review (`kb-review-*`) get **no** demand note: their
-facts go to the notes they belong to (the review already edited them; check only that `kb check` is clean).
+facts go to the notes they belong to (the review already edited them; check only that `kb check` is clean). A
+refinement (`ref-*`) or an explanation (`exp-*`) gets no note of its own either: the flows, rules and terms the
+explorer confirmed go to the system and concept notes, and each decision of product or the Tech Lead that answered a
+question goes to the decision notes (or to the note of the system it rules), citing the card.
 
 - **Link, don't copy:** the demand's note points to the notes it touched; each updated note gets the source
   (`fontes:` with the demand id) and `atualizado:` with the date. A new fact goes in one note only; the others cite

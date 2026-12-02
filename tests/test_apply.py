@@ -1286,7 +1286,9 @@ class SessionModeTest(unittest.TestCase):
             lean = {"ask": ("`ask-<slug>`", "answer-<id>.md", ()),
                     "investigate": ("`inv-<slug>`", "investigation-<id>.md", ("`aidw:documenter`",)),
                     "card": ("`card-<slug>`", "workitem-<id>.md", ("`aidw:documenter`",)),
-                    "kb-review": ("`kb-review-<YYYY-MM-DD>`", "kb-review-<id>.md", ())}
+                    "kb-review": ("`kb-review-<YYYY-MM-DD>`", "kb-review-<id>.md", ()),
+                    "refine": ("`ref-<slug>`", "refine-<card>.md", ()),
+                    "explain": ("`exp-<slug>`", "explain-<topic>.md", ())}
             for mode, (demand_id, artifact, roles) in lean.items():
                 text = files[f"plugins/aidw/skills/{mode}/SKILL.md"].decode("utf-8")
                 self.assertIn(f"name: {mode}", text)
@@ -1575,6 +1577,25 @@ class KnowledgeTest(unittest.TestCase):
             self.assertIn("(notes cited by the summary)", text)
             self.assertNotIn("never collected", text, "the metrics are not collected")
             self.assertNotEqual(run_aidw(root, "kb", "collect", "does-not-exist").returncode, 0)
+
+            # a refinement: the answered questions of each card are decisions; the open ones are not collected
+            ref = root / "contexts" / "exemplo" / "demandas" / "ref-sprint-48"
+            ref.mkdir(parents=True)
+            (ref / "refine-us-1.md").write_text(
+                "# Refinamento\n\n## Dúvidas\n\n**Escopo**\n- **D1. Ainda aberta?** contexto *Para:* PO\n\n"
+                "**Respondidas em 01/12**\n- **D2.** Só os 5 campos do card (PO, 01/12). *Para:* PO\n\n"
+                "## Fontes\nsummary-us-1.md\n", encoding="utf-8")
+            (ref / "refine-ref-sprint-48.md").write_text("# Refinamento\n\n## Quem responde\n**PO** — us-1 D1\n",
+                                                         encoding="utf-8")
+            out = run_aidw(root, "kb", "collect", "ref-sprint-48")
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            text = (ref / "collect-ref-sprint-48.md").read_text(encoding="utf-8")
+            self.assertIn("## refine-us-1.md", text)
+            self.assertIn("Só os 5 campos do card (PO, 01/12)", text)
+            self.assertIn("**Respondidas em 01/12**", text)
+            self.assertNotIn("Ainda aberta", text, "open questions are not decisions")
+            self.assertNotIn("summary-us-1.md", text, "the next heading ends the group")
+            self.assertNotIn("refine-ref-sprint-48.md", text, "the index has no answered group")
 
     def test_collect_reads_old_artifact_names(self) -> None:
         """A demand from before the rename (Portuguese file names and headings) is still collected."""

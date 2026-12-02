@@ -158,6 +158,8 @@ decide; o `/aidw:done` fecha.
 | `/aidw:investigate <evidência>` | `inv-<slug>` (ou `bug-<n>`) | explorer, documenter | `investigation-<id>.md`: a causa provada (ou a próxima hipótese), o impacto e as opções; depois você escolhe: Bug, dívida técnica, corrigir agora ou nada |
 | `/aidw:card <ideia>` | `card-<slug>` | explorer (quando o texto afirma algo do código), documenter | `workitem-<id>.md`: o rascunho e os campos; criado no board só com o seu OK |
 | `/aidw:kb-review [escopo]` | `kb-review-<data>` | explorer | `kb-review-<id>.md`: por nota, o que vale, o que mudou e o que sumiu; as notas mudam com o seu OK, depois `kb index` e `kb check` |
+| `/aidw:refine <cards ou sprint> [profundo]` | `ref-<card ou slug>` | explorer (padrão; a exceção do mapa do fluxo em `profundo`) | `refine-<card>.md` por card — em uma frase, prontidão, card × código, onde toca, riscos e as dúvidas por quem responde — e `refine-<id>.md`, o índice do lote; sem estimativa |
+| `/aidw:explain <card(s) ou fluxo> [leve]` | `exp-<card ou slug>` | explorer (a exceção do mapa do fluxo; o padrão em `leve`) | `explain-<tema>.md`: o contexto, o fluxo de ponta a ponta, as regras de negócio, o estado do trabalho, *Para assumir*, um glossário e as dúvidas |
 
 Só leitura em código e ambientes; uma escrita que qualquer um deles precisasse volta como proposta, como dizem as
 policies.

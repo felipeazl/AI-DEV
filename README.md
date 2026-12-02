@@ -115,6 +115,8 @@ Open a Claude Code chat, preferably in the repository folder, and call:
 /aidw:fix us-1234 bug 5678    ← a bug the QA returned: the short path on the demand
 /aidw:ask how does X work?    ← a question about the code, answered with file:line
 /aidw:investigate <error>     ← root cause of a problem and, if it is a defect, the Bug drafted
+/aidw:refine 1234 1235        ← prepares the refinement: each card explained, ready or not, and the questions
+/aidw:explain 1234            ← explains a demand (or a flow) end to end, to understand it or take it over
 ```
 
 The orchestrator detects the project, opens the demand (or **resumes from the recorded step**), creates the worktree,
@@ -132,6 +134,8 @@ findings, your code review, manual steps, PR), locked actions, real doubts and a
 | `/aidw:investigate <evidence>` | `$aidw-investigate` | Root cause of an error, log or stuck record and, if it is a defect, the Bug or debt drafted |
 | `/aidw:card <idea>` | `$aidw-card` | Drafts a User Story or technical debt grounded in the code; created with your OK |
 | `/aidw:kb-review [scope]` | `$aidw-kb-review` | Rechecks the knowledge base against the code; notes change with your OK |
+| `/aidw:refine <cards or sprint>` | `$aidw-refine` | Prepares the refinement of future demands: each card explained, checked against the code, its readiness and the questions for product and the Tech Lead |
+| `/aidw:explain <card or flow>` | `$aidw-explain` | Explains a demand or a flow end to end — to understand it or take it over — with the business rules, the work already done and the open questions |
 | `/aidw:list` | `$aidw-list` | Lists the open demands, grouped by whose turn it is |
 | `/aidw:exit` | `$aidw-exit` | Records where it stopped and returns the chat to normal |
 | `/aidw:diff [repo\|exit]` | — | Moves the diff panel to the demand's next repository; `exit` returns to the demand folder |
@@ -201,7 +205,7 @@ Change model and effort: [docs/agents.md](docs/agents.md#change-model-and-effort
 ### Skills
 
 `to-spec` (planner), `code-review` (reviewer), `verify-premise`, `prepare-worktree`, `database-safe`, plus the commands
-`go`, `survey`, `fix`, `ask`, `investigate`, `card`, `kb-review`, `exit`, `diff`, `done`, `knowledge`, `context`. See [docs/skills.md](docs/skills.md).
+`go`, `survey`, `fix`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`, `diff`, `done`, `knowledge`, `context`. See [docs/skills.md](docs/skills.md).
 
 ### Contexts
 

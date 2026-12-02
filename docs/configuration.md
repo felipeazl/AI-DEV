@@ -206,7 +206,7 @@ Changes here apply to everyone who uses AiDW: do them by PR.
 | `config/models.toml` | Model catalog per provider: `model_id` (on Claude, the alias), `label`, `tiers` (`top`/`mid`/`fast`), accepted `efforts`, `min_cli`, `alias` |
 | `orchestrator/config/routing.toml` | `[rules]` (`state` → action) and `[[effort.variants.<role>]]` (the exceptions: `effort`, optional `model`, `when`) |
 | `config/mcp.toml` | MCP catalog: command or URL, `auth`, `allow`, the roles that may use each (`agents`), `use_when` and `triggers` |
-| `orchestrator/ORCHESTRATOR.md` · `SURVEY.md` · `ASK.md` · `INVESTIGATE.md` · `CARD.md` · `KB_REVIEW.md` | The orchestrator's core, and the lean orchestrators of `/aidw:survey`, `ask`, `investigate`, `card` and `kb-review` |
+| `orchestrator/ORCHESTRATOR.md` · `SURVEY.md` · `ASK.md` · `INVESTIGATE.md` · `CARD.md` · `KB_REVIEW.md` · `REFINE.md` · `EXPLAIN.md` | The orchestrator's core, and the lean orchestrators of `/aidw:survey`, `ask`, `investigate`, `card`, `kb-review`, `refine` and `explain` |
 | `orchestrator/reference/` | What the orchestrator reads on demand (`short-path`, `testing`, `pr-review`, `pr-triage`, `survey`) |
 | `orchestrator/policies/` | Generic policies: git, database, production, secrets, permissions |
 | `agents/`, `skills/`, `workflows/` | Agents, skills and workflows |

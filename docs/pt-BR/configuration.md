@@ -205,7 +205,7 @@ Mudanças aqui valem para todos que usam o AiDW: faça por PR.
 | `config/models.toml` | Catálogo de modelos por provedor: `model_id` (no Claude, o apelido), `label`, `tiers` (`top`/`mid`/`fast`), `efforts` aceitos, `min_cli`, `alias` |
 | `orchestrator/config/routing.toml` | `[rules]` (`state` → ação) e `[[effort.variants.<papel>]]` (as exceções: `effort`, `model` opcional, `when`) |
 | `config/mcp.toml` | Catálogo de MCPs: comando ou URL, `auth`, `allow`, os papéis que podem usar (`agents`), `use_when` e `triggers` |
-| `orchestrator/ORCHESTRATOR.md` · `SURVEY.md` · `ASK.md` · `INVESTIGATE.md` · `CARD.md` · `KB_REVIEW.md` | O núcleo do orquestrador e os orquestradores enxutos do `/aidw:survey`, `ask`, `investigate`, `card` e `kb-review` |
+| `orchestrator/ORCHESTRATOR.md` · `SURVEY.md` · `ASK.md` · `INVESTIGATE.md` · `CARD.md` · `KB_REVIEW.md` · `REFINE.md` · `EXPLAIN.md` | O núcleo do orquestrador e os orquestradores enxutos do `/aidw:survey`, `ask`, `investigate`, `card`, `kb-review`, `refine` e `explain` |
 | `orchestrator/reference/` | O que o orquestrador lê sob demanda (`short-path`, `testing`, `pr-review`, `pr-triage`, `survey`) |
 | `orchestrator/policies/` | Políticas genéricas: git, banco, produção, segredos, permissões |
 | `agents/`, `skills/`, `workflows/` | Agentes, skills e workflows |

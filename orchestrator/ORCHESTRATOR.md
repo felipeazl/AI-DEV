@@ -58,7 +58,9 @@ before the plan. Until then, tell each agent that reads those rules to read them
    `summary-<id>.md` in the demand folder: fields, acceptance criteria and business rules (the card's text), decisions
    with author and date, existing work (tasks, branch, PR) and what the user said about it. Existing work → ask once:
    continuation, fix or redo. Then the map line: `demand set <id> --summary "<up to 4 plain lines>"`. Knowledge: see
-   below.
+   below. A refinement or an explanation that already read this card (a `refine-<card>.md` or `explain-<card>.md`
+   in a `ref-*`/`exp-*` folder of the State dir; a file search finds it): name its files by path in `summary-<id>.md`
+   and start from them — its answered questions are decisions; ask the explorer only what they leave open.
 2. **Explore** (`EXPLORE`) — one {{agent:explorer}} task with the numbered questions the plan needs (where the change
    goes, current behavior, the contract of each dependency, the real ids and data it depends on). Its report
    `exploration-<topic>.md` stays in the folder. Skip it when the card already names the files and the change is
