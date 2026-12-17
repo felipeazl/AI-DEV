@@ -2,18 +2,10 @@
   "codex": {
     "files": {
       "<TMP>\\codex-home\\agents\\aidw-planner.toml": "<sha>",
-      "<TMP>\\codex-home\\agents\\aidw-planner-medium.toml": "<sha>",
       "<TMP>\\codex-home\\agents\\aidw-explorer.toml": "<sha>",
-      "<TMP>\\codex-home\\agents\\aidw-explorer-gpt-5-6-terra-medium.toml": "<sha>",
-      "<TMP>\\codex-home\\agents\\aidw-explorer-gpt-5-6-terra-high.toml": "<sha>",
       "<TMP>\\codex-home\\agents\\aidw-coder.toml": "<sha>",
-      "<TMP>\\codex-home\\agents\\aidw-coder-medium.toml": "<sha>",
-      "<TMP>\\codex-home\\agents\\aidw-coder-gpt-6-sol-medium.toml": "<sha>",
       "<TMP>\\codex-home\\agents\\aidw-reviewer.toml": "<sha>",
-      "<TMP>\\codex-home\\agents\\aidw-reviewer-medium.toml": "<sha>",
-      "<TMP>\\codex-home\\agents\\aidw-reviewer-low.toml": "<sha>",
       "<TMP>\\codex-home\\agents\\aidw-qa.toml": "<sha>",
-      "<TMP>\\codex-home\\agents\\aidw-qa-high.toml": "<sha>",
       "<TMP>\\codex-home\\agents\\aidw-documenter.toml": "<sha>",
       "<TMP>\\agents-skills\\aidw-code-review\\SKILL.md": "<sha>",
       "<TMP>\\agents-skills\\aidw-context\\references\\create.md": "<sha>",

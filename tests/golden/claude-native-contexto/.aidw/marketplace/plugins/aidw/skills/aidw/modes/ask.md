@@ -98,13 +98,13 @@ whenever you stop for the user.
 
 ## Agents and effort
 
-There are no demand levels: every task runs on the agent's default. Each cell is the `subagent_type` to use: the agent's model with that effort already pinned in its definition (a model in the name means another model, e.g. `explorer-sonnet-medium`).
+Before **every** delegation, run `python "<ROOT>/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]` — it computes the complexity level from the delivery's *Complexity* block, applies the local execution profile and floor, resolves the provider's newest model for the tier and saves the decision to `routes.json`.
 
-| Agent | Default | Exceptions (only for the reason given) |
-|---|---|---|
-| `aidw:explorer` | `aidw:explorer` — Claude Haiku (`claude-haiku`, effort low) | `aidw:explorer-sonnet-medium` — redo once when the default's result made no sense (say why); `aidw:explorer-sonnet-high` — survey, explain (deep, the default) or refine deep: the end-to-end flow map is the deliverable |
+| Agent | Role | Light | Standard | Complex | Floor |
+|---|---|---|---|---|---|
+| `aidw:explorer` | `explorer` | `fast` medium | `fast` medium | `mid` high | — |
 
-Use an exception only for the reason in its cell, and say which one in the delegation. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense). Another model only through an exception of this table or when the user asks.
+Pass the `model` and `effort` returned by `route` to the base agent (`6` agents total; no variant copies). You may raise at most **one** level with `--raise-to <level> --reason "<why>"` and never go below the floor. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense).
 
 ## MCP tools
 

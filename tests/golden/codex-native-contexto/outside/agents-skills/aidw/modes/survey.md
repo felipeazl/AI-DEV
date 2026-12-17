@@ -92,8 +92,8 @@ environment or to the board without the user's OK.
 ## 0. The flow
 
 - **Understand:** `summary-<id>.md`, then every point the card asks or asserts, numbered, in `points-<id>.md`.
-- **Explore** (`EXPLORE`): one aidw-explorer task in survey mode with the survey exception of
-  *Agents and effort*: it validates each point, maps the flow end to end and returns the size signals in
+- **Explore** (`EXPLORE`): one aidw-explorer task in survey mode routed with `route --role explorer --demand <dir> --kind survey`
+  (*Agents and effort*): it validates each point, maps the flow end to end and returns the size signals in
   `exploration-survey.md`.
 - **Estimate** (`ESTIMATE`): apply the rubric and write `survey-<id>.md` in the reference's model exactly (the
   panel reads its tables).
@@ -121,8 +121,8 @@ does not answer becomes an open question.
 
 ## 2. The explorer's task
 
-`task-explorer-survey.md`, for the aidw-explorer on the survey exception of *Agents and effort*
-(Sonnet high: the exploration of the whole flow is the deliverable). It carries:
+`task-explorer-survey.md`, for the aidw-explorer routed with `route --role explorer --demand <dir> --kind survey`
+(`mid` high: the exploration of the whole flow is the deliverable). It carries:
 
 - the paths of `summary-<id>.md` and `points-<id>.md` (do not paste the content);
 - the likely systems and the repositories from *Systems* (and the ones they consume, from *Depends on*); if you do not
@@ -297,13 +297,13 @@ If the demand is implemented later, `$aidw go` reuses `summary-<id>.md`, `points
 
 ## Agents and effort
 
-There are no demand levels: every task runs on the agent's default. Each cell is the agent (role) to spawn: the agent's model with that effort already pinned in its definition (a model in the name means another model, e.g. `explorer-sonnet-medium`).
+Before **every** delegation, run `python "<ROOT>/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]` — it computes the complexity level from the delivery's *Complexity* block, applies the local execution profile and floor, resolves the provider's newest model for the tier and saves the decision to `routes.json`.
 
-| Agent | Default | Exceptions (only for the reason given) |
-|---|---|---|
-| `aidw-explorer` | `aidw-explorer` — GPT Luna (`gpt-luna`, effort low) | `aidw-explorer-gpt-5-6-terra-medium` — redo once when the default's result made no sense (say why); `aidw-explorer-gpt-5-6-terra-high` — survey, explain (deep, the default) or refine deep: the end-to-end flow map is the deliverable |
+| Agent | Role | Light | Standard | Complex | Floor |
+|---|---|---|---|---|---|
+| `aidw-explorer` | `explorer` | `fast` medium | `fast` medium | `mid` high | — |
 
-Use an exception only for the reason in its cell, and say which one in the delegation. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense). Another model only through an exception of this table or when the user asks.
+Pass the `model` and `effort` returned by `route` to the base agent (`6` agents total; no variant copies). You may raise at most **one** level with `--raise-to <level> --reason "<why>"` and never go below the floor. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense).
 
 ## MCP tools
 

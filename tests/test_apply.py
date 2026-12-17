@@ -257,38 +257,29 @@ class OrchestratorReferenceTest(unittest.TestCase):
             self.assertTrue(any("reference name 'etapa'" in e for e in rep.errors), rep.errors)
 
     def test_agents_and_variants(self) -> None:
-        """Flow v3 (decision, 2026-10-23): no levels; each agent on its default and only the routing.toml
-        exceptions (go down on a re-review, go up when the result made no sense, the survey's explorer); nothing above
-        high; the api, bugs and security agents are gone; on Codex, each model's equivalent by tier."""
-        expected = {  # role: {variant: model/effort}
-            "planner": {"planner": "sonnet/high", "planner-medium": "sonnet/medium"},
-            "explorer": {"explorer": "haiku/low", "explorer-sonnet-medium": "sonnet/medium",
-                         "explorer-sonnet-high": "sonnet/high"},
-            "coder": {"coder": "sonnet/high", "coder-medium": "sonnet/medium", "coder-opus-medium": "opus/medium"},
-            "reviewer": {"reviewer": "sonnet/high", "reviewer-medium": "sonnet/medium", "reviewer-low": "sonnet/low"},
-            "qa": {"qa": "sonnet/medium", "qa-high": "sonnet/high"},
-            "documenter": {"documenter": "haiku/medium"},
-        }
+        """Plan v4 (F4): 6 base agents (no variant duplicate files); per-delegation tier/effort matrix with floors
+        in routing.toml; on Codex, three distinct tiers."""
+        expected_roles = {"planner", "explorer", "coder", "reviewer", "qa", "documenter"}
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
             root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             aidw = load_aidw(root)
             rep = aidw.Report(quiet=True)
             b = aidw.build(aidw.load_config(), aidw.load_catalog(), rep)
             self.assertEqual(rep.errors, [])
-            self.assertEqual(set(b["resolved"]) - {"orchestrator"}, set(expected), "api, bugs and security are gone")
-            for role, variants in expected.items():
-                got = {n: f"{v['model']['key']}/{v['effort']}" for n, v in b["resolved"][role]["variants"].items()}
-                self.assertEqual(got, variants, role)
-                for n, v in b["resolved"][role]["variants"].items():
-                    if n != b["resolved"][role]["name"]:
-                        self.assertTrue(v["when"], f"{n}: the exception says when it applies")
-            efforts = {v["effort"] for a in b["resolved"].values() for v in a.get("variants", {}).values()}
-            self.assertFalse(efforts & {"xhigh", "max"}, "nothing above high")
+            self.assertEqual(set(b["resolved"]) - {"orchestrator"}, expected_roles, "api, bugs and security are gone")
+            self.assertEqual(aidw.variant_cells(b["resolved"]), {r: [r] for r in expected_roles},
+                             "only the 6 base agents exist")
+            plug = aidw.build_plugin(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))
+            agent_files = [k for k in plug["files"] if "/agents/" in k]
+            self.assertEqual(len(agent_files), 6, f"6 agent files in plugin, not 14: {agent_files}")
+            codex_inst = aidw.build_codex_install(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))
+            codex_roles = [p.name for p in codex_inst["files"] if p.suffix == ".toml"]
+            self.assertEqual(len(codex_roles), 6, f"6 Codex role files, not 14: {codex_roles}")
             orq = b["orchestrator_md"]
             self.assertIn("## Agents and effort", orq)
-            self.assertIn("`reviewer-medium` — re-review of only the fixes", orq)
-            self.assertNotIn("Effort per task", orq)
-            self.assertNotIn("Level:", orq)
+            self.assertIn("route --role <role>", orq)
+            self.assertIn("`top` medium", orq)
+            self.assertIn("`mid` high", orq)
             cat = aidw.load_catalog()
             tiers = {t: aidw.tier_model(cat, "codex", t) for t in ("top", "mid", "fast")}
             self.assertEqual(len(set(tiers.values())), 3, f"three tiers on Codex: {tiers}")
@@ -464,7 +455,7 @@ class MigrateTest(unittest.TestCase):
             self.assertEqual(b["resolved"]["planner"]["effort"], "high")
             orq = b["orchestrator_md"]
             self.assertIn("the `explorer` agent", orq)
-            self.assertIn("`coder-medium`", orq, "the small-fix exception")
+            self.assertIn("route --role <role>", orq, "per-delegation routing table in the prompt")
             self.assertIn("- Bug → `development`", orq)
             self.assertIn("- Estimate → `survey`", orq)
             self.assertIn("Old-name survey of the context.", orq, "the renamed context file replaces the core one")
@@ -1566,9 +1557,10 @@ class ContextTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
             root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             ctx_dir = root / "contexts" / "exemplo"
-            (ctx_dir / "routing.toml").write_text('[rules]\nreview_approved = "TEST"   # the team tests first\n'
-                                                  'tests_passed = "PR"\n\n[[effort.variants.reviewer]]\neffort = "low"\n'
-                                                  'when = "only the context\'s"\n', encoding="utf-8")
+            (ctx_dir / "routing.toml").write_text(
+                '[rules]\nreview_approved = "TEST"   # the team tests first\n'
+                'tests_passed = "PR"\n\n[routing.matrix.qa]\ncomplex = { tier = "top", effort = "medium" }\n',
+                encoding="utf-8")
             (ctx_dir / "workflows").mkdir()
             (ctx_dir / "workflows" / "bugfix.yaml").write_text(
                 "name: bugfix\ndescription: The context's bug.\nsteps:\n  - id: implement\n    agent: coder\n",
@@ -1582,9 +1574,9 @@ class ContextTest(unittest.TestCase):
             self.assertEqual(rep.errors, [])
             self.assertEqual(b["routing"]["rules"]["review_approved"], "TEST", "the context's value replaces")
             self.assertEqual(b["routing"]["rules"]["plan_ready"], "PLAN_APPROVAL", "the rest comes from the core")
-            self.assertEqual(list(b["resolved"]["reviewer"]["variants"]), ["reviewer", "reviewer-low"],
-                             "the context's list replaces the core's")
-            self.assertIn("coder-medium", b["resolved"]["coder"]["variants"], "the rest comes from the core")
+            mat = aidw.routing_matrix(b["routing"])
+            self.assertEqual(mat["qa"]["complex"], {"tier": "top", "effort": "medium"}, "context matrix override")
+            self.assertEqual(mat["coder"]["complex"], {"tier": "top", "effort": "medium"}, "the rest comes from core")
             orq = b["orchestrator_md"]
             # the merged rules reach the prompt, one line each, with the comment of whoever defined the rule
             self.assertIn("a key of the *Routing rules* table below", orq)
@@ -1721,9 +1713,10 @@ class ContextTest(unittest.TestCase):
             wt.aidw_json(root, *base, "--label", "other", "--tokens", "50")
             rows = [x for x in f.read_text(encoding="utf-8").splitlines() if x.startswith("| 2")]
             self.assertEqual([x.split(" | ")[4] for x in rows], ["lev", "other"], "no repeated or glued row")
-            self.assertNotIn("| Level |", f.read_text(encoding="utf-8"), "a new metrics.md has no Level column")
-            code, r = wt.aidw_json(root, *base, "--level", "padrao", "--label", "x")
-            self.assertEqual(code, 2, "--level is gone (flow v3 has no levels)")
+            self.assertIn("| Plan limits | Level | Signals |", f.read_text(encoding="utf-8"),
+                          "v4 metrics.md appends Level and Signals at the end")
+            code, r = wt.aidw_json(root, *base, "--level", "standard", "--signals", "files=3", "--label", "x")
+            self.assertEqual((code, r["level"]), (0, "standard"), "v4 record accepts --level and --signals")
             code, r = wt.aidw_json(root, "record", "--demand", str(demand), "--label", "x")
             self.assertEqual((code, r["ok"]), (1, False), "without --orchestrator, --agent is required")
 
@@ -2295,6 +2288,203 @@ class ConfigTest(unittest.TestCase):
             again = run_aidw(root, "apply")
             for word in ("created", "updated", "removed"):
                 self.assertNotIn(f"[ok]    {word}", again.stdout, "the 2nd apply changes nothing")
+
+
+class RoutingAndRulerTest(unittest.TestCase):
+    """Plan v4 (F4): model family ruler (`models`), complexity parser, floors/escalation, local execution
+    profiles, cross-provider review, round stickiness, `routes.json`, `metrics.md` level/signals and `--report`."""
+
+    def test_model_ruler_newest_version_chat_only_and_unknown_family(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            codex_home = root.parent / "codex-home"
+            codex_home.mkdir(parents=True)
+            (codex_home / "models_cache.json").write_text(json.dumps({
+                "models": [
+                    {"slug": "gpt-6.3-astra", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}]},
+                    {"slug": "gpt-6-sol", "supported_reasoning_levels": [{"effort": "medium"}, {"effort": "high"}]},
+                    {"slug": "gpt-6.2-sol", "supported_reasoning_levels": [{"effort": "medium"}, {"effort": "high"}]},
+                    {"slug": "gpt-6.1-terra", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "medium"}, {"effort": "high"}]},
+                    {"slug": "gpt-6-luna", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "medium"}]},
+                    {"slug": "gpt-7-nova", "supported_reasoning_levels": [{"effort": "high"}]},
+                ]
+            }), encoding="utf-8")
+            wt = WorktreeTest()
+            code, data = wt.aidw_json(root, "models", "--json")
+            self.assertEqual(code, 0, data)
+            codex = data["providers"]["codex"]
+            self.assertTrue(codex["available"])
+            self.assertEqual(codex["tiers"]["top"]["model_id"], "gpt-6.2-sol", "newest version of family sol wins")
+            self.assertEqual(codex["tiers"]["mid"]["model_id"], "gpt-6.1-terra")
+            self.assertEqual(codex["tiers"]["fast"]["model_id"], "gpt-6-luna")
+            self.assertIn("gpt-6.3-astra", codex["chat_only"]["models"], "astra stays chat-only, never for agents")
+            self.assertEqual(codex["unknown_families"], {"nova": ["gpt-7-nova"]}, "new family is flagged")
+            self.assertFalse(data["providers"]["gemini"]["available"], "never assumes Gemini without a catalog")
+
+            # One-line user override puts `nova` into `top`
+            cfg_file = root / "aidw.config.toml"
+            cfg_file.write_text(cfg_file.read_text(encoding="utf-8") + '\n[models.codex]\ntop = "nova"\n',
+                                encoding="utf-8")
+            code, data2 = wt.aidw_json(root, "models", "--json")
+            self.assertEqual(code, 0)
+            self.assertEqual(data2["providers"]["codex"]["tiers"]["top"]["model_id"], "gpt-7-nova")
+            self.assertNotIn("nova", data2["providers"]["codex"]["unknown_families"])
+
+            # With a capabilities file carrying Gemini families, Gemini resolves dynamically
+            caps = root.parent / "caps.json"
+            caps.write_text(json.dumps({
+                "providers": [
+                    {"provider": "antigravity", "providerInstanceId": "antigravity", "canRunChildTask": True,
+                     "models": [{"id": "gemini-3.5-carbon"}, {"id": "gemini-4-neon"}, {"id": "gemini-4-hydrogen"}]}
+                ]
+            }), encoding="utf-8")
+            code, data3 = wt.aidw_json(root, "models", "--capabilities", str(caps), "--json")
+            self.assertEqual(code, 0)
+            gem = data3["providers"]["gemini"]
+            self.assertTrue(gem["available"])
+            self.assertEqual((gem["tiers"]["top"]["model_id"], gem["tiers"]["mid"]["model_id"],
+                              gem["tiers"]["fast"]["model_id"]),
+                             ("gemini-3.5-carbon", "gemini-4-neon", "gemini-4-hydrogen"))
+
+    def test_route_complexity_floors_and_escalation(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            demand = root / "contexts" / "exemplo" / "demandas" / "us-42"
+            demand.mkdir(parents=True)
+            (demand / "demand.json").write_text(json.dumps({"id": "us-42", "step": "IMPLEMENT"}), encoding="utf-8")
+            (demand / "plan-us-42.md").write_text(
+                "# Plan v1\n\n## Deliveries\n"
+                "### E1 — App: rename label\n"
+                "- Covers: CA1 · Depends on: — · Worktree: C:/wt/us-42/App · Build: `dotnet build`\n"
+                "- Complexity: files=1, systems=1, signals=[none]\n"
+                "- Files: `src/Label.cs:10` — rename\n\n"
+                "### E2 — Api: auth token migration\n"
+                "- Covers: CA2 · Depends on: E1 · Worktree: C:/wt/us-42/Api · Build: `dotnet build`\n"
+                "- Complexity: files=4, systems=1, signals=[auth, migration]\n"
+                "- Files: `src/Auth.cs:20` — migrate token\n",
+                encoding="utf-8")
+            wt = WorktreeTest()
+
+            # E1 (light): coder -> mid medium; E2 (complex): coder -> top medium (opus)
+            code, r1 = wt.aidw_json(root, "route", "--role", "coder", "--demand", str(demand),
+                                    "--delivery", "E1", "--json")
+            self.assertEqual((code, r1["level"], r1["tier"], r1["model"], r1["effort"]),
+                             (0, "light", "mid", "sonnet", "medium"))
+            code, r2 = wt.aidw_json(root, "route", "--role", "coder", "--demand", str(demand),
+                                    "--delivery", "E2", "--json")
+            self.assertEqual((code, r2["level"], r2["tier"], r2["model"], r2["effort"]),
+                             (0, "complex", "top", "opus", "medium"))
+            self.assertIn("auth", r2["signals"])
+            self.assertIn("migration", r2["signals"])
+            self.assertTrue((demand / "routes.json").is_file(), "route persists routes.json for aidw-mods")
+
+            # First-round reviewer floor: even on light E1, reviewer stays at mid high (floor)
+            code, rev1 = wt.aidw_json(root, "route", "--role", "reviewer", "--demand", str(demand),
+                                      "--delivery", "E1", "--round", "1", "--json")
+            self.assertEqual((code, rev1["level"], rev1["tier"], rev1["effort"]), (0, "light", "mid", "high"))
+            # Fix re-review (round 2, trivial) drops to mid low
+            code, rev2 = wt.aidw_json(root, "route", "--role", "reviewer", "--demand", str(demand),
+                                      "--delivery", "E1", "--round", "2", "--kind", "trivial", "--json")
+            self.assertEqual((code, rev2["tier"], rev2["effort"]), (0, "mid", "low"))
+
+            # Escalation: requires --reason, allows +1 level only, refuses lowering or +2 jump
+            code, bad_no_reason = wt.aidw_json(root, "route", "--role", "coder", "--demand", str(demand),
+                                               "--delivery", "E1", "--raise-to", "standard", "--json")
+            self.assertEqual(code, 2)
+            self.assertIn("--reason", bad_no_reason["error"])
+            code, bad_jump = wt.aidw_json(root, "route", "--role", "coder", "--demand", str(demand),
+                                          "--delivery", "E1", "--raise-to", "complex", "--reason", "too far", "--json")
+            self.assertEqual(code, 2)
+            code, bad_lower = wt.aidw_json(root, "route", "--role", "coder", "--demand", str(demand),
+                                           "--delivery", "E2", "--raise-to", "standard", "--reason", "cheaper", "--json")
+            self.assertEqual(code, 2)
+            code, raised = wt.aidw_json(root, "route", "--role", "coder", "--demand", str(demand),
+                                        "--delivery", "E1", "--raise-to", "standard", "--reason", "edge cases", "--json")
+            self.assertEqual((code, raised["level"], raised["raised"], raised["effort"]), (0, "standard", True, "high"))
+
+    def test_profiles_cross_provider_review_stickiness_and_report(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            caps = root.parent / "caps.json"
+            caps.write_text(json.dumps({
+                "providers": [
+                    {"provider": "claudeAgent", "providerInstanceId": "claudeAgent", "canRunChildTask": True,
+                     "models": [{"id": "opus"}, {"id": "sonnet"}, {"id": "haiku"}]},
+                    {"provider": "antigravity", "providerInstanceId": "antigravity", "canRunChildTask": True,
+                     "models": [{"id": "gemini-4-carbon"}, {"id": "gemini-4-neon"}, {"id": "gemini-4-hydrogen"}]},
+                    {"provider": "codex", "providerInstanceId": "codex", "canRunChildTask": True,
+                     "models": [{"id": "gpt-6.3-astra"}, {"id": "gpt-6.2-sol"}, {"id": "gpt-6.1-terra"},
+                                {"id": "gpt-6-luna"}]},
+                ]
+            }), encoding="utf-8")
+            wt = WorktreeTest()
+            demand = root / "contexts" / "exemplo" / "demandas" / "us-99"
+            demand.mkdir(parents=True)
+
+            # 1) Profile `work` with claude + gemini (no Codex): coder on Claude (native), reviewer & docs on Gemini (t3)
+            cfg_file = root / "aidw.config.toml"
+            cfg_file.write_text(
+                '[ui]\nlanguage = "en"\n[workspace]\nproject_dirs = []\n'
+                '[execution]\nprofile = "work"\nproviders = ["claude", "gemini"]\n', encoding="utf-8")
+            code, dev = wt.aidw_json(root, "route", "--role", "coder", "--demand", str(demand), "--delivery", "E1",
+                                     "--host", "t3-code", "--chat-provider", "claude", "--capabilities", str(caps), "--json")
+            self.assertEqual((code, dev["provider"], dev["method"]), (0, "claude", "native"))
+            code, rev = wt.aidw_json(root, "route", "--role", "reviewer", "--demand", str(demand), "--delivery", "E1",
+                                     "--round", "1", "--host", "t3-code", "--chat-provider", "claude",
+                                     "--capabilities", str(caps), "--json")
+            self.assertEqual((code, rev["provider"], rev["model_id"], rev["method"]),
+                             (0, "gemini", "gemini-4-neon", "t3"))
+            code, doc = wt.aidw_json(root, "route", "--role", "documenter", "--demand", str(demand),
+                                     "--host", "t3-code", "--chat-provider", "claude",
+                                     "--capabilities", str(caps), "--json")
+            self.assertEqual((code, doc["provider"], doc["model_id"], doc["method"]),
+                             (0, "gemini", "gemini-4-hydrogen", "t3"))
+
+            # Round stickiness: round 2 keeps round 1's provider (gemini) when available, switches cleanly if unavailable
+            code, rev_r2 = wt.aidw_json(root, "route", "--role", "reviewer", "--demand", str(demand), "--delivery", "E1",
+                                        "--round", "2", "--host", "t3-code", "--chat-provider", "claude",
+                                        "--capabilities", str(caps), "--json")
+            self.assertEqual((code, rev_r2["provider"]), (0, "gemini"))
+            code, rev_fb = wt.aidw_json(root, "route", "--role", "reviewer", "--demand", str(demand), "--delivery", "E1",
+                                        "--round", "2", "--host", "t3-code", "--chat-provider", "claude", "--json")
+            self.assertEqual((code, rev_fb["provider"], rev_fb["method"]), (0, "claude", "native"))
+            self.assertTrue(any("same-provider review" in w for w in rev_fb["warnings"]), rev_fb["warnings"])
+
+            # 2) Profile `personal` NEVER selects Claude even if Claude is in capabilities and providers
+            cfg_file.write_text(
+                '[ui]\nlanguage = "en"\n[workspace]\nproject_dirs = []\n'
+                '[execution]\nprofile = "personal"\nproviders = ["claude", "codex", "gemini"]\n', encoding="utf-8")
+            for role in ("planner", "coder", "reviewer", "explorer", "qa", "documenter"):
+                code, r = wt.aidw_json(root, "route", "--role", role, "--host", "t3-code", "--chat-provider", "codex",
+                                       "--capabilities", str(caps), "--no-save", "--json")
+                self.assertEqual(code, 0, r)
+                self.assertNotEqual(r["provider"], "claude", f"personal must never select Claude ({role})")
+                self.assertNotIn("astra", r["model_id"], f"astra is chat-only ({role})")
+
+            # 3) Record picks up routes.json level/signals and route --report aggregates metrics + triage
+            cfg_file.write_text(
+                '[ui]\nlanguage = "en"\n[workspace]\nproject_dirs = []\n'
+                '[execution]\nprofile = "native"\nproviders = []\n', encoding="utf-8")
+            wt.aidw_json(root, "route", "--role", "coder", "--demand", str(demand), "--delivery", "E1",
+                         "--signal", "migration", "--json")
+            code, rec = wt.aidw_json(root, "record", "--agent", "coder", "--label", "e1", "--demand", str(demand),
+                                     "--state", "implementation_complete", "--tokens", "42000", "--tool-uses", "8",
+                                     "--duration-ms", "12000", "--usage-model", "claude-opus-5-5", "--input", "1000",
+                                     "--cache-write", "2000", "--cache-read", "38000", "--output", "1000")
+            self.assertEqual((code, rec["level"], rec["model"]), (0, "complex", "opus"))
+            metrics_txt = (demand / "metrics.md").read_text(encoding="utf-8")
+            self.assertIn("| Level | Signals |", metrics_txt)
+            self.assertIn("| complex | migration |", metrics_txt)
+            (demand / "review-us-99-r1.md").write_text("### R1-01 — CRITICO — `a.cs:1`\n", encoding="utf-8")
+            (demand / "triage-us-99-r1.md").write_text(
+                "| ID | Decision | Reason |\n|---|---|---|\n| R1-01 | keep | real bug |\n| R1-02 | discard | noise |\n",
+                encoding="utf-8")
+            code, rep = wt.aidw_json(root, "route", "--report", "--json")
+            self.assertEqual(code, 0)
+            row = next(r for r in rep["rows"] if r["level"] == "complex" and r["agent"] == "coder")
+            self.assertEqual((row["delegations"], row["review_rounds"], row["kept_findings"], row["discarded_findings"]),
+                             (1, 1, 1, 1))
+            self.assertGreater(row["cost_usd"], 0)
 
 
 if __name__ == "__main__":

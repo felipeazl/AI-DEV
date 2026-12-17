@@ -9,8 +9,7 @@ user asks: a fix, not a new demand. `summary-bug-<n>.md` (or `summary-adjust-<sl
 the evidence and the criterion it breaks; when the item does not already name the cause (`file:line`, the comment's
 line), the explorer finds it — one task with the numbered questions, never this chat grepping code or reading reports
 (each result stays in this context and is re-read on every action); a review comment that names its line goes to the
-coder as it is; a coder with a short task (the
-exception for small fixes); a review of only the fix (`review-<id>-<item>-r<N>.md`, with
+coder as it is; a coder with a short task (`route --role coder --demand <dir> --kind fix`); a review of only the fix (`review-<id>-<item>-r<N>.md`, with
 `demand set <id> --loop <item>`; `--loop -` at the end), its findings to the user — for a bug the QA returned or a
 change the team's code review asked for, the review task says it is an **escape** (skill `code-review`), so the
 reviewer adds a *Checklist candidate* that `/aidw:done` takes to the user; the qa retests only the affected

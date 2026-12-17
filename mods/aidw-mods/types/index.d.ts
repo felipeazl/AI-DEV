@@ -37,6 +37,10 @@ export type Delegation = {
   tokens: number
   /** Cost in USD when the metrics file has it (Codex and headless); Claude's native subagent does not report it. */
   cost: number | null
+  /** Complexity level recorded by `aidw.py route` / `record` (plan v4). */
+  level?: string
+  /** Complexity signals recorded by `aidw.py route` / `record` (plan v4). */
+  signals?: string
 }
 
 /** A line of the orchestrator metrics file: the main chat in one session, with one model. */
@@ -229,7 +233,7 @@ export type RunningAgent = {
 }
 
 /** An AiDW delegation waiting to be recorded in the metrics file (a background agent's, until it ends). */
-export type Pending = { agent: string; label: string; demand: string }
+export type Pending = { agent: string; label: string; demand: string; model?: string; effort?: string }
 
 /** A plan usage window (5h, 7d), from `$.session.usage().rateLimits`. */
 /** The four usage numbers of an answer (or the sum of several) and the model that answered. */

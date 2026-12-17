@@ -77,9 +77,10 @@ The sections below are the shared instructions of the orchestrator modes; they d
 
 ## How to delegate
 
-The agents are **native Codex sub-agents** installed as roles (`~/.codex/agents/aidw-*.toml`): spawn them with `spawn_agent`.
+The agents are **native Codex sub-agents** installed as roles (`~/.codex/agents/aidw-*.toml`, one per role): spawn them with `spawn_agent`.
 
-- `agent_type`: the agent's default from *Agents and effort* (e.g. `aidw-coder`), or one of its exceptions when its reason applies (e.g. `aidw-coder-medium`) — each role carries the agent's standing instructions with its model and effort pinned. That is how you choose the effort: never pass `model` or `reasoning_effort` (another model only when the user asks for it).
+- First, run `python "<ROOT>/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]` to resolve the model and reasoning effort for this task.
+- `agent_type`: the base role from *Agents and effort* (e.g. `aidw-coder`); pass `model` and `reasoning_effort` returned by `route` (never invent a model on your own).
 - `fork_turns: "none"` (a full-history fork rejects `agent_type`).
 - `task_name`: `<agent>-<label>` (e.g. `aidw-coder-t1-r1`), unique in the demand.
 - `message`: `Task: <task file>. Demand folder: <demand dir>. Worktree: <path>. Finish with the JSON of your OUTPUT section.` plus the MCP choice.

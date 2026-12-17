@@ -9,8 +9,8 @@ environment or to the board without the user's OK.
 ## 0. The flow
 
 - **Understand:** `summary-<id>.md`, then every point the card asks or asserts, numbered, in `points-<id>.md`.
-- **Explore** (`EXPLORE`): one aidw-explorer task in survey mode with the survey exception of
-  *Agents and effort*: it validates each point, maps the flow end to end and returns the size signals in
+- **Explore** (`EXPLORE`): one aidw-explorer task in survey mode routed with `route --role explorer --demand <dir> --kind survey`
+  (*Agents and effort*): it validates each point, maps the flow end to end and returns the size signals in
   `exploration-survey.md`.
 - **Estimate** (`ESTIMATE`): apply the rubric and write `survey-<id>.md` in the reference's model exactly (the
   panel reads its tables).
@@ -38,8 +38,8 @@ does not answer becomes an open question.
 
 ## 2. The explorer's task
 
-`task-explorer-survey.md`, for the aidw-explorer on the survey exception of *Agents and effort*
-(Sonnet high: the exploration of the whole flow is the deliverable). It carries:
+`task-explorer-survey.md`, for the aidw-explorer routed with `route --role explorer --demand <dir> --kind survey`
+(`mid` high: the exploration of the whole flow is the deliverable). It carries:
 
 - the paths of `summary-<id>.md` and `points-<id>.md` (do not paste the content);
 - the likely systems and the repositories from *Systems* (and the ones they consume, from *Depends on*); if you do not

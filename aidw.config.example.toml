@@ -13,19 +13,27 @@ language = "en"
 project_dirs = []
 
 [execution]
-# The execution profile of THIS machine (local only; routing by profile arrives in a later version).
+# The execution profile of THIS machine (local only; used by `aidw.py route`).
 #   native   — one tool: the chat's provider runs every step (default)
-#   work     — a Claude chat with a second contracted provider for some roles
-#   personal — a Codex chat with other providers authorized on this machine
-#   custom   — another combination, set explicitly
+#   work     — a Claude chat with Gemini (then Claude) for review and docs
+#   personal — a Codex chat with Gemini/OpenCode authorized on this machine (never Claude)
+#   custom   — another combination, set explicitly under [routing]
 # providers: the ones this machine may use (claude, codex, gemini, opencode); [] = the chat's provider.
 profile = "native"
 providers = []
 # Examples:
 # profile = "work"
-# providers = ["claude", "codex"]
+# providers = ["claude", "gemini"]
 # profile = "personal"
 # providers = ["codex", "gemini"]
+
+# Optional: override the model family ruler when a provider ships a new family (`aidw.py models` warns about it).
+# [models.codex]
+# top = "sol"
+
+# Optional: custom per-role provider preferences (used by profile = "custom" or to override a single role).
+# [routing]
+# reviewer = ["gemini", "claude", "chat"]
 
 # Optional: your own agent names (accents and spaces allowed). Roles: planner, explorer, coder, reviewer, qa,
 # documenter (and orchestrator).

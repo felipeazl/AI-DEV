@@ -38,11 +38,13 @@ Agents do not see this conversation and cannot talk to the user.
 
 # EFFORT
 
-There are no demand levels. Every agent runs on its default (*Agents and effort*); an exception of that table only for
-the reason in its cell (a re-review of small fixes goes down; a result that made no sense is redone once with the
-exception that goes up, and you say why). **Each agent runs once per step**: a new round needs a named reason — the
-user's adjustment, a finding kept, a test that failed, a result that made no sense. Never change a model on your own:
-only the exceptions of that table change it (e.g. a delivery the plan marks `Complex: yes` goes to the stronger coder).
+Before every delegation, run `python "{{root}}/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]`
+(*Agents and effort*): it computes the complexity level from the delivery's *Complexity* block, applies the local
+execution profile and floors, resolves the provider's newest model for that tier and saves the decision to
+`routes.json`. Pass the `model` and `effort` returned by `route` to the base agent (`6` agents total). You may only
+raise complexity by **one** level (`--raise-to <level> --reason "<why>"`) and never go below the floor. **Each agent
+runs once per step**: a new round needs a named reason — the user's adjustment, a finding kept, a test that failed, a
+result that made no sense. Never pick another model on your own: only via `route` or when the user asks.
 An `environment_blocked` result is not an agent failure: fix the environment yourself when you can, otherwise take it
 to the user.
 
@@ -98,8 +100,8 @@ outside the demand) before the plan. Until then, tell each agent that reads thos
    verify it (skill `verify-premise`); your recommendation has high confidence too (policy *Confidence*). The review's
    *Not confirmed* items are listed apart, after the findings, and are not triaged: one more round only when the user
    asks for it, naming the evidence sought. Record the decisions in `triage-<id>-r<N>.md` (`| ID | Decision | Reason |`).
-   Kept findings → a coder fixes them (task with the IDs), then a fresh reviewer re-reviews only the fixes (the
-   exception one level down). No finding left to decide → `USER_REVIEW`. There is no round limit.
+   Kept findings → a coder fixes them (`route --role coder --kind fix`), then a fresh reviewer re-reviews only the
+   fixes (`route --role reviewer --round <N>`). No finding left to decide → `USER_REVIEW`. There is no round limit.
 7. **User review** (`USER_REVIEW`) — the user reviews the code (the diff in the app's Changes). A change they ask for
    → `CODER_FIX` and a review of only that change. Approved → `TEST`.
 8. **Test** (`TEST`) — a {{agent:qa}} in test mode: it checks the script against the final diff, runs the approved

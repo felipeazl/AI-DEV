@@ -705,3 +705,43 @@ test('new English file names and headings: plan, metrics, review, triage and tes
   await has(decide, /^Next · T2$/)
   await decide.unmount()
 })
+
+test('plano v4: trava do mod valida chamada contra routes.json e repassa model/effort ao record', async ($, on) => {
+  const f = fake(on, { orchestrating: true, demand: 'us-2', language: 'en' })
+  f.files['C:/AiDW/.aidw/runtime.json'] = JSON.stringify({
+    ...RUNTIME,
+    route_mode: true,
+    variants: { planejador: ['planejador'], codificador: ['codificador'], revisor: ['revisor'] },
+    agents: {
+      orchestrator: { name: 'orchestrator', enabled: true },
+      planner: { name: 'planejador', enabled: true, model: 'sonnet', effort: 'high' },
+      coder: { name: 'codificador', display: 'Codificador', enabled: true, model: 'sonnet', effort: 'high' },
+      reviewer: { name: 'revisor', enabled: true, model: 'sonnet', effort: 'high' },
+    },
+  })
+  await $.session.start(START('us-2'))
+  const call = (over: Record<string, unknown> = {}) => ({
+    tool: 'Agent' as const,
+    description: 'Code E1',
+    subagent_type: 'aidw:codificador',
+    prompt: `Task: ${STATE}/us-2/plan-us-2.md. Demand folder: ${STATE}/us-2.`,
+    ...over,
+  })
+  // without routes.json → refused
+  expect(why(await $.tool.call(call({ model: 'opus', effort: 'medium' } as never)))).toContain('aidw.py route --role coder')
+  expect(f.runs).toEqual([])
+
+  // write routes.json choosing opus + medium for complex delivery
+  f.files[`${STATE}/us-2/routes.json`] = JSON.stringify({
+    active: { coder: { role: 'coder', agent: 'codificador', level: 'complex', model: 'opus', model_id: 'opus', effort: 'medium' } },
+  })
+  // mismatched model → refused
+  expect(why(await $.tool.call(call({ model: 'sonnet', effort: 'medium' } as never)))).toContain('model `sonnet` does not match')
+  // matching model + effort → passes and forwards --model / --effort to aidw.py record
+  const ran = await $.tool.call(call({ model: 'opus', effort: 'medium' } as never))
+  expect(why(ran)).toBe('')
+  expect(f.runs.length).toBe(1)
+  const argv = f.runs[0] ?? []
+  expect(argv[argv.indexOf('--model') + 1]).toBe('opus')
+  expect(argv[argv.indexOf('--effort') + 1]).toBe('medium')
+})

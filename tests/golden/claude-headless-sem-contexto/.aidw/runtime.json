@@ -150,31 +150,138 @@
   ],
   "variants": {
     "planner": [
-      "planner",
-      "planner-medium"
+      "planner"
     ],
     "explorer": [
-      "explorer",
-      "explorer-sonnet-medium",
-      "explorer-sonnet-high"
+      "explorer"
     ],
     "coder": [
-      "coder",
-      "coder-medium",
-      "coder-opus-medium"
+      "coder"
     ],
     "reviewer": [
-      "reviewer",
-      "reviewer-medium",
-      "reviewer-low"
+      "reviewer"
     ],
     "qa": [
-      "qa",
-      "qa-high"
+      "qa"
     ],
     "documenter": [
       "documenter"
     ]
+  },
+  "route_mode": true,
+  "execution": {
+    "profile": "native",
+    "providers": [
+      "claude"
+    ]
+  },
+  "routing_matrix": {
+    "planner": {
+      "light": {
+        "tier": "mid",
+        "effort": "high"
+      },
+      "standard": {
+        "tier": "mid",
+        "effort": "high"
+      },
+      "complex": {
+        "tier": "top",
+        "effort": "high"
+      },
+      "floor": {
+        "tier": "mid",
+        "effort": "high"
+      }
+    },
+    "coder": {
+      "light": {
+        "tier": "mid",
+        "effort": "medium"
+      },
+      "standard": {
+        "tier": "mid",
+        "effort": "high"
+      },
+      "complex": {
+        "tier": "top",
+        "effort": "medium"
+      }
+    },
+    "reviewer": {
+      "light": {
+        "tier": "mid",
+        "effort": "high"
+      },
+      "standard": {
+        "tier": "mid",
+        "effort": "high"
+      },
+      "complex": {
+        "tier": "top",
+        "effort": "high"
+      },
+      "floor": {
+        "tier": "mid",
+        "effort": "high"
+      }
+    },
+    "reviewer_fix": {
+      "light": {
+        "tier": "mid",
+        "effort": "low"
+      },
+      "standard": {
+        "tier": "mid",
+        "effort": "medium"
+      },
+      "complex": {
+        "tier": "mid",
+        "effort": "medium"
+      }
+    },
+    "explorer": {
+      "light": {
+        "tier": "fast",
+        "effort": "medium"
+      },
+      "standard": {
+        "tier": "fast",
+        "effort": "medium"
+      },
+      "complex": {
+        "tier": "mid",
+        "effort": "high"
+      }
+    },
+    "qa": {
+      "light": {
+        "tier": "mid",
+        "effort": "medium"
+      },
+      "standard": {
+        "tier": "mid",
+        "effort": "medium"
+      },
+      "complex": {
+        "tier": "mid",
+        "effort": "high"
+      }
+    },
+    "documenter": {
+      "light": {
+        "tier": "fast",
+        "effort": "medium"
+      },
+      "standard": {
+        "tier": "fast",
+        "effort": "medium"
+      },
+      "complex": {
+        "tier": "fast",
+        "effort": "medium"
+      }
+    }
   },
   "panel": true,
   "external_steps": []

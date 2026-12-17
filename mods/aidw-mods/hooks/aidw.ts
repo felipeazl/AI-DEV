@@ -97,6 +97,8 @@ export function parseDelegations(text: string): MetricsRow[] {
       seconds: num((c[8] ?? '').replace(/s$/, '')),
       tokens: num(c[9]) + num(c[10]),
       cost: usd(c[11]),
+      ...(c[13] && c[13] !== '—' ? { level: c[13] } : {}),
+      ...(c[14] && c[14] !== '—' ? { signals: c[14] } : {}),
     })
   }
   return out
@@ -238,12 +240,16 @@ export type AgentDef = { name: string; display?: string; model?: string; effort?
  * The name, model and effort of a variant (`busca`, `busca-sonnet-medium`, `dev-medium`): what the name does not say
  * comes from the base agent in runtime.json; a model swapped without effort in the name has no effort.
  */
-export function agentSpec(variant: string, agents: AgentDef[]): { display: string; model: string; effort: string } {
+export function agentSpec(
+  variant: string,
+  agents: AgentDef[],
+  override?: { model?: string; effort?: string },
+): { display: string; model: string; effort: string } {
   const v = variant.split(':').pop() ?? variant
   const base = agents
     .filter(a => v === a.name || v.startsWith(`${a.name}-`))
     .sort((a, b) => b.name.length - a.name.length)[0]
-  if (!base) return { display: v, model: '', effort: '' }
+  if (!base) return { display: v, model: cap(override?.model ?? ''), effort: override?.effort ?? '' }
   let model = base.model ?? ''
   let effort = base.effort ?? ''
   const rest = v.slice(base.name.length).split('-').filter(Boolean)
@@ -253,5 +259,7 @@ export function agentSpec(variant: string, agents: AgentDef[]): { display: strin
     effort = ''
   }
   effort = rest.find(x => EFFORTS.has(x)) ?? effort
+  if (override?.model) model = override.model
+  if (override?.effort) effort = override.effort
   return { display: base.display || cap(base.name), model: cap(model), effort }
 }

@@ -53,11 +53,13 @@ Agents do not see this conversation and cannot talk to the user.
 
 # EFFORT
 
-There are no demand levels. Every agent runs on its default (*Agents and effort*); an exception of that table only for
-the reason in its cell (a re-review of small fixes goes down; a result that made no sense is redone once with the
-exception that goes up, and you say why). **Each agent runs once per step**: a new round needs a named reason — the
-user's adjustment, a finding kept, a test that failed, a result that made no sense. Never change a model on your own:
-only the exceptions of that table change it (e.g. a delivery the plan marks `Complex: yes` goes to the stronger coder).
+Before every delegation, run `python "<ROOT>/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]`
+(*Agents and effort*): it computes the complexity level from the delivery's *Complexity* block, applies the local
+execution profile and floors, resolves the provider's newest model for that tier and saves the decision to
+`routes.json`. Pass the `model` and `effort` returned by `route` to the base agent (`6` agents total). You may only
+raise complexity by **one** level (`--raise-to <level> --reason "<why>"`) and never go below the floor. **Each agent
+runs once per step**: a new round needs a named reason — the user's adjustment, a finding kept, a test that failed, a
+result that made no sense. Never pick another model on your own: only via `route` or when the user asks.
 An `environment_blocked` result is not an agent failure: fix the environment yourself when you can, otherwise take it
 to the user.
 
@@ -113,8 +115,8 @@ outside the demand) before the plan. Until then, tell each agent that reads thos
    verify it (skill `verify-premise`); your recommendation has high confidence too (policy *Confidence*). The review's
    *Not confirmed* items are listed apart, after the findings, and are not triaged: one more round only when the user
    asks for it, naming the evidence sought. Record the decisions in `triage-<id>-r<N>.md` (`| ID | Decision | Reason |`).
-   Kept findings → a coder fixes them (task with the IDs), then a fresh reviewer re-reviews only the fixes (the
-   exception one level down). No finding left to decide → `USER_REVIEW`. There is no round limit.
+   Kept findings → a coder fixes them (`route --role coder --kind fix`), then a fresh reviewer re-reviews only the
+   fixes (`route --role reviewer --round <N>`). No finding left to decide → `USER_REVIEW`. There is no round limit.
 7. **User review** (`USER_REVIEW`) — the user reviews the code (the diff in the app's Changes). A change they ask for
    → `CODER_FIX` and a review of only that change. Approved → `TEST`.
 8. **Test** (`TEST`) — a aidw-qa in test mode: it checks the script against the final diff, runs the approved
@@ -240,18 +242,19 @@ failures; never rename, hide or merge them. Say which workflow step you are in w
 
 ## Agents and effort
 
-There are no demand levels: every task runs on the agent's default. Each cell is the agent (role) to spawn: the agent's model with that effort already pinned in its definition (a model in the name means another model, e.g. `explorer-sonnet-medium`).
+Before **every** delegation, run `python "<ROOT>/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]` — it computes the complexity level from the delivery's *Complexity* block, applies the local execution profile and floor, resolves the provider's newest model for the tier and saves the decision to `routes.json`.
 
-| Agent | Default | Exceptions (only for the reason given) |
-|---|---|---|
-| `aidw-planner` | `aidw-planner` — GPT Terra (`gpt-terra`, effort high) | `aidw-planner-medium` — plan adjustment the user asked for at approval |
-| `aidw-explorer` | `aidw-explorer` — GPT Luna (`gpt-luna`, effort low) | `aidw-explorer-gpt-5-6-terra-medium` — redo once when the default's result made no sense (say why); `aidw-explorer-gpt-5-6-terra-high` — survey, explain (deep, the default) or refine deep: the end-to-end flow map is the deliverable |
-| `aidw-coder` | `aidw-coder` — GPT Terra (`gpt-terra`, effort high) | `aidw-coder-medium` — small fix (kept finding, failed test, user adjustment) or temporary test adjustment; `aidw-coder-gpt-6-sol-medium` — delivery the plan marks as complex (migration, concurrency, performance, contract between systems), or a fix that failed twice (say which) |
-| `aidw-reviewer` | `aidw-reviewer` — GPT Terra (`gpt-terra`, effort high) | `aidw-reviewer-medium` — re-review of only the fixes; `aidw-reviewer-low` — re-review of a trivial fix (text, one line, rename) |
-| `aidw-qa` | `aidw-qa` — GPT Terra (`gpt-terra`, effort medium) | `aidw-qa-high` — redo once when the result made no sense (say why) |
-| `aidw-documenter` | `aidw-documenter` — GPT Luna (`gpt-luna`, effort medium) | — |
+| Agent | Role | Light | Standard | Complex | Floor |
+|---|---|---|---|---|---|
+| `aidw-planner` | `planner` | `mid` high | `mid` high | `top` high | `mid` high |
+| `aidw-explorer` | `explorer` | `fast` medium | `fast` medium | `mid` high | — |
+| `aidw-coder` | `coder` | `mid` medium | `mid` high | `top` medium | — |
+| `aidw-reviewer` | `reviewer` | `mid` high | `mid` high | `top` high | `mid` high |
+| `aidw-reviewer` (fix re-review) | `reviewer` | `mid` low | `mid` medium | `mid` medium | — |
+| `aidw-qa` | `qa` | `mid` medium | `mid` medium | `mid` high | — |
+| `aidw-documenter` | `documenter` | `fast` medium | `fast` medium | `fast` medium | — |
 
-Use an exception only for the reason in its cell, and say which one in the delegation. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense). Another model only through an exception of this table or when the user asks.
+Pass the `model` and `effort` returned by `route` to the base agent (`6` agents total; no variant copies). You may raise at most **one** level with `--raise-to <level> --reason "<why>"` and never go below the floor. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense).
 
 ## Workflows
 

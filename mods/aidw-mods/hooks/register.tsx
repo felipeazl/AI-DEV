@@ -13,10 +13,10 @@ import {
 } from './aidw'
 import type { AgentDef } from './aidw'
 import type { DemandFile, ExternalStep } from './artifacts'
-import { checkDelegation } from './guards'
+import { agentOf, checkDelegation } from './guards'
 import { parseUiLanguage, setLang, t } from './i18n'
 import { DIR_NAME } from './names'
-import type { Runtime } from './guards'
+import type { RouteDecision, Runtime } from './guards'
 import { redact, redactValue } from './secrets'
 import { buildSnapshot, stateNote, wanted } from './snapshot'
 import { Band, Panel, pendingCount, tabHasData, viewFor, viewTitle, visibleTabs } from './views'
@@ -157,23 +157,35 @@ async function stateDir($: EngineInterface): Promise<string | null> {
   return typeof r.state_dir === 'string' ? norm(r.state_dir) : null
 }
 
-/** The name, model and effort of the variant, for the agent card in the strip. */
-async function specOf($: EngineInterface, variant: string) {
+/** The name, model and effort of the agent (call overrides > route > base agent in runtime.json), for the strip card. */
+async function specOf($: EngineInterface, variant: string, override?: { model?: string; effort?: string }) {
   const agents = Object.values(((await runtimeJson($)).agents ?? {}) as Record<string, AgentDef>)
-  return agentSpec(variant, agents)
+  return agentSpec(variant, agents, override)
 }
 
-/** The level table and the enabled agents, for the delegation locks. */
+/** The level table, defaults and enabled agents, for the delegation locks. */
 async function loadRuntime($: EngineInterface): Promise<Runtime | null> {
   const r = await runtimeJson($)
   // without `variants` (a runtime.json from before flow v3), the lock is off until the next `aidw.py apply`
   const variants = r.variants as Runtime['variants'] | undefined
   if (!variants) return null
-  const on = Object.entries((r.agents ?? {}) as Record<string, { name: string; enabled: boolean }>)
+  const on = Object.entries((r.agents ?? {}) as Record<string, { name: string; enabled: boolean; model?: string; effort?: string }>)
     .filter(([role, a]) => a.enabled && role !== 'orchestrator')
   const agents = on.map(([, a]) => a.name)
   const roles = Object.fromEntries(on.map(([role, a]) => [a.name, role]))
-  return { variants, agents, roles }
+  const defaults = Object.fromEntries(on.map(([, a]) => [a.name, { model: a.model, effort: a.effort }]))
+  return { variants, agents, roles, defaults, routeMode: r.route_mode === true }
+}
+
+/** Latest `aidw.py route` decision for `role` in `<demand>/routes.json`, or null when missing. */
+async function loadDemandRoute($: EngineInterface, demand: string, role: string): Promise<RouteDecision | null> {
+  if (!demand || !role) return null
+  try {
+    const data = JSON.parse(await $.fs.read(`${norm(demand)}/routes.json`)) as { active?: Record<string, RouteDecision> }
+    return data.active?.[role] ?? null
+  } catch {
+    return null
+  }
 }
 
 // The folder picture at the last refresh (name, size and date of each file): the clock compares with it and only re-reads
@@ -366,6 +378,8 @@ async function record(
   const argv = [
     python, `${root}/aidw.py`, 'record',
     '--agent', p.agent, '--label', p.label, '--demand', p.demand,
+    ...(p.model ? ['--model', p.model] : []),
+    ...(p.effort ? ['--effort', p.effort] : []),
     '--tokens', String(tokens), '--tool-uses', String(tools), '--duration-ms', String(Math.round(ms)),
     ...(state ? ['--state', state] : []),
     ...costArgs(sum),
@@ -589,14 +603,22 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
     const d = parseDelegation(e.prompt)
     const isOn = await read($, active)
+    const effort = (e as { effort?: string }).effort
+    let route: RouteDecision | null = null
     if (isOn) {
       await loadLanguage($)
       const rt = await loadRuntime($)
       if (rt) {
+        const subType = e.subagent_type ?? 'general-purpose'
+        const ag = agentOf(subType, rt)
+        const role = ag ? rt.roles[ag] : ''
+        if (d?.demand && role) route = await loadDemandRoute($, d.demand, role)
         const why = checkDelegation({
-          subagentType: e.subagent_type ?? 'general-purpose',
+          subagentType: subType,
           prompt: e.prompt,
           model: e.model,
+          effort,
+          route,
           runtime: rt,
           userPrompts,
         })
@@ -605,10 +627,18 @@ export const register: Register = (on, options) => {
     }
     if (!d || !isOn) return next(e)
     const agent = e.subagent_type ?? 'general-purpose'
-    const p: Pending = { agent, label: labelFor(d.task, agent, e.description), demand: d.demand }
+    const effModel = e.model ?? route?.model ?? route?.model_id
+    const effEffort = effort ?? route?.effort
+    const p: Pending = {
+      agent,
+      label: labelFor(d.task, agent, e.description),
+      demand: d.demand,
+      ...(effModel ? { model: effModel } : {}),
+      ...(effEffort ? { effort: effEffort } : {}),
+    }
     const key = e.tool_use_id
     const since = await $.clock.now()
-    const spec = await specOf($, agent)
+    const spec = await specOf($, agent, { model: effModel, effort: effEffort })
     await update($, running, list => [...list, { key, agent: agent.split(':').pop() ?? agent, label: p.label, since, ...spec }])
     if ((await read($, snap))?.dir !== norm(d.demand)) await refresh($, d.demand)
 

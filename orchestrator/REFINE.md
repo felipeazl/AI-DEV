@@ -56,9 +56,9 @@ Bugs; Tasks are left out — and, above ~8 cards, show the list and ask once whe
 2. **Explore** (`EXPLORE`) — one `task-explorer-<card>.md` per card, in **refine mode**, report
    `exploration-<card>.md`: the paths of `summary-<card>.md`, the likely systems from *Systems* (and *Depends on*),
    the knowledge notes that matter, and "No MCP tools needed" unless a clear trigger applies.
-   - **Light** (the default): the agent's default. It answers only where the change goes (system, repository, the main
+   - **Light** (the default): route with `route --role explorer --demand <dir> --kind light`. It answers only where the change goes (system, repository, the main
      files), what exists today that the card relies on, and whether each statement the card takes for granted holds.
-   - **Deep** (`deep` in the request): the explorer exception for the end-to-end flow map (*Agents and effort*); it
+   - **Deep** (`deep` in the request): route with `route --role explorer --demand <dir> --kind deep` (*Agents and effort*); it
      also maps the current flow end to end with `file:line`.
    `exploration_complete` → `ANSWER` when every card is back; `environment_blocked` → fix it yourself when you can,
    otherwise take it to the user. A missing `state` is a failed result: delegate once more asking only for the missing

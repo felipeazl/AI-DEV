@@ -121,6 +121,19 @@ describe('estado da demanda', () => {
     ])
   })
 
+  test('reads the v4 metrics.md with trailing Level and Signals columns', async () => {
+    const md = [
+      '| Date | Agent | Model | Effort | Label | State | Turns or tools | Duration | Input tokens (with cache) | Output tokens | Cost (USD) | Plan limits | Level | Signals |',
+      '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|',
+      '| 2026-12-17 | coder | opus | medium | E1 | implementation_complete | 5 | 40s | 50,000 | — | 0.4200 | — | complex | migration, files=4 |',
+    ].join('\n')
+    expect(parseMetrics(md)).toEqual({ rows: 1, tokens: 50_000 })
+    const row = parseDelegations(md)[0]
+    expect([row?.agent, row?.model, row?.effort, row?.cost, row?.level, row?.signals]).toEqual([
+      'coder', 'opus', 'medium', 0.42, 'complex', 'migration, files=4',
+    ])
+  })
+
   test('rodada da revisão do código e do plano', async () => {
     const files = ['review-131190-r1.md', 'review-131190-r4.md', 'plan-review-131190-r2.md', 'plan-131190.md']
     expect(roundFor('CODER_FIX', files)).toEqual({ round: 4, kind: 'review' })
@@ -181,5 +194,6 @@ test('agentSpec: o modelo e o effort vêm da variante e do agente base', () => {
   expect(agentSpec('busca', agents)).toEqual({ display: 'Busca', model: 'Haiku', effort: '' })
   expect(agentSpec('aidw:busca-sonnet-medium', agents)).toEqual({ display: 'Busca', model: 'Sonnet', effort: 'medium' })
   expect(agentSpec('dev-medium', agents)).toEqual({ display: 'Dev', model: 'Sonnet', effort: 'medium' })
+  expect(agentSpec('aidw:dev', agents, { model: 'opus', effort: 'medium' })).toEqual({ display: 'Dev', model: 'Opus', effort: 'medium' })
   expect(agentSpec('general-purpose', agents)).toEqual({ display: 'general-purpose', model: '', effort: '' })
 })

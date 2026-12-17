@@ -68,9 +68,9 @@ Bugs; Tasks are left out — and, above ~8 cards, show the list and ask once whe
 2. **Explore** (`EXPLORE`) — one `task-explorer-<card>.md` per card, in **refine mode**, report
    `exploration-<card>.md`: the paths of `summary-<card>.md`, the likely systems from *Systems* (and *Depends on*),
    the knowledge notes that matter, and "No MCP tools needed" unless a clear trigger applies.
-   - **Light** (the default): the agent's default. It answers only where the change goes (system, repository, the main
+   - **Light** (the default): route with `route --role explorer --demand <dir> --kind light`. It answers only where the change goes (system, repository, the main
      files), what exists today that the card relies on, and whether each statement the card takes for granted holds.
-   - **Deep** (`deep` in the request): the explorer exception for the end-to-end flow map (*Agents and effort*); it
+   - **Deep** (`deep` in the request): route with `route --role explorer --demand <dir> --kind deep` (*Agents and effort*); it
      also maps the current flow end to end with `file:line`.
    `exploration_complete` → `ANSWER` when every card is back; `environment_blocked` → fix it yourself when you can,
    otherwise take it to the user. A missing `state` is a failed result: delegate once more asking only for the missing
@@ -211,13 +211,13 @@ whenever you stop for the user.
 
 ## Agents and effort
 
-There are no demand levels: every task runs on the agent's default. Each cell is the agent (role) to spawn: the agent's model with that effort already pinned in its definition (a model in the name means another model, e.g. `explorer-sonnet-medium`).
+Before **every** delegation, run `python "<ROOT>/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]` — it computes the complexity level from the delivery's *Complexity* block, applies the local execution profile and floor, resolves the provider's newest model for the tier and saves the decision to `routes.json`.
 
-| Agent | Default | Exceptions (only for the reason given) |
-|---|---|---|
-| `aidw-explorer` | `aidw-explorer` — GPT Luna (`gpt-luna`, effort low) | `aidw-explorer-gpt-5-6-terra-medium` — redo once when the default's result made no sense (say why); `aidw-explorer-gpt-5-6-terra-high` — survey, explain (deep, the default) or refine deep: the end-to-end flow map is the deliverable |
+| Agent | Role | Light | Standard | Complex | Floor |
+|---|---|---|---|---|---|
+| `aidw-explorer` | `explorer` | `fast` medium | `fast` medium | `mid` high | — |
 
-Use an exception only for the reason in its cell, and say which one in the delegation. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense). Another model only through an exception of this table or when the user asks.
+Pass the `model` and `effort` returned by `route` to the base agent (`6` agents total; no variant copies). You may raise at most **one** level with `--raise-to <level> --reason "<why>"` and never go below the floor. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense).
 
 ## MCP tools
 
