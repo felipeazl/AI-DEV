@@ -13,14 +13,15 @@ Os mods falam o `[ui] language` do `aidw.config.toml` (uma tag `pt*` mostra em p
 
 Os mods do AiDW ficam ligados **só no modo orquestrador**:
 
-- **Ligar:** `/aidw:go`, `/aidw:survey`, `/aidw:fix`, `/aidw:ask`, `/aidw:investigate`, `/aidw:card`,
-  `/aidw:kb-review`, `/aidw:refine` ou `/aidw:explain` registram a sessão em `state/sessions.json`, e o `aidw-mods` confere esse registro a cada mensagem.
-  Quem grava é a skill, com `aidw.py session bind` (lê `CLAUDE_CODE_SESSION_ID`), e o hook do guard, onde o cliente
-  manda o comando de barra para ele (o app desktop manda, o terminal não).
+- **Ligar:** quando o `/aidw` escolhe um modo do orquestrador (`go`, `fix`, `survey`, `ask`, `investigate`, `card`,
+  `kb-review`, `refine`, `explain`), o roteador registra a sessão em `state/sessions.json` com
+  `aidw.py session bind --mode <modo>` (lê `CLAUDE_CODE_SESSION_ID`), e o `aidw-mods` confere esse registro a cada
+  mensagem. O `/aidw exit` e o `/aidw:done` tiram a sessão do modo (`session unbind`, e o hook do guard onde o cliente
+  manda o comando de barra para ele).
 - **Qual demanda:** o registro guarda o contexto, o id e a pasta da demanda (`session bind --demand <id>`, e todo
   `demand set` numa sessão registrada). O mod lê a pasta dali, sem deduzir a demanda do texto, então qualquer id
   funciona. Sem demanda no registro, vale a pasta do chat quando ele abriu na demanda ou num worktree dela.
-- **Desligar:** `/aidw:exit` ou `/aidw:done` tiram a sessão do registro, e os painéis fecham.
+- **Desligar:** `/aidw exit` ou `/aidw:done` tiram a sessão do registro, e os painéis fecham.
 
 Fora do modo orquestrador eles não travam, não gravam, não filtram nem mostram nada.
 
@@ -64,7 +65,7 @@ AiDW us-1234 Revisão ● espera você        contexto ▰▰▰▱▱ 41% · 82
    janelas de uso do plano (7d e 5h), cada um com uma barra fina.
 2. **Os agentes rodando**, um card por agente: nome, modelo e effort, tempo, label e os tokens da última resposta. Sem
    agente, a linha não aparece. Quando os cards não cabem numa linha, viram uma lista.
-3. **Os botões** **Diff** (roda `/aidw:diff`, quando a demanda tem repositório), **Geral**, **Métricas** e **Testes e
+3. **Os botões** **Diff** (roda `/aidw diff`, quando a demanda tem repositório), **Geral**, **Métricas** e **Testes e
    Review** (**Dúvidas** no levantamento), com o número do que espera decisão.
 
 As barras ficam amarelas a partir de 75% e vermelhas a partir de 90%; a partir de 75%, o 7d e o 5h mostram a hora local

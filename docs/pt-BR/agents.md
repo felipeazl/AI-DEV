@@ -36,7 +36,7 @@ usa o navegador: achar uma causa é trabalho do explorer, e o navegador é do qa
 X?") e responde com `arquivo:linha` ou com a consulta que prova: ids, enums, dado real pelo validador de SELECT do
 contexto, chamada de API que só lê. Não desenha a solução nem altera nada. O relatório `exploration-<assunto>.md` é
 reusado pelo plano. No **modo levantamento**, valida cada ponto do card e mapeia o fluxo de ponta a ponta. É também o agente por trás do
-`/aidw:ask`, `/aidw:investigate`, `/aidw:card`, `/aidw:kb-review`, `/aidw:refine` e `/aidw:explain`.
+`/aidw ask`, `/aidw investigate`, `/aidw card`, `/aidw kb-review`, `/aidw refine` e `/aidw explain`.
 
 **Planner** — escreve o `plan-<id>.md` (skill `to-spec`, pré-carregada): um plano **spec-driven, curto e
 autossuficiente** — premissas verificadas, comportamento atual e desejado, os critérios de aceite e as regras de negócio
@@ -74,7 +74,7 @@ entrega; o
 plano fica na pasta da demanda como a spec dos agentes. Depois dos testes, atualiza o README com o que foi feito e
 testado e escreve o `pr-<id>.md` (mensagem de commit, título, descrição, work items, pendências para a QA). Quem faz o
 commit, o push, abre a PR e troca o README no card é o orquestrador, com o seu OK. No modo **work item**
-(`/aidw:investigate`, `/aidw:card`), redige uma User Story ou dívida técnica, criada só com o seu OK dos campos.
+(`/aidw investigate`, `/aidw card`), redige uma User Story ou dívida técnica, criada só com o seu OK dos campos.
 
 ## Modelos e effort
 

@@ -41,7 +41,7 @@ export type DemandFile = { id?: string; title?: string; step?: string; status?: 
   /** Steps outside the context the demand goes through (`demand set --extra-step`). */
   extra_steps?: string[] }
 
-/** The lean modes (`/aidw:ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`) open their demand with their own id prefix. */
+/** The lean modes (`/aidw ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`) open their demand with their own id prefix. */
 const LEAN_PREFIX: [string, DemandKind][] = [['ask-', 'ask'], ['inv-', 'investigate'], ['card-', 'card'],
   ['kb-review-', 'kb-review'], ['ref-', 'refine'], ['exp-', 'explain']]
 

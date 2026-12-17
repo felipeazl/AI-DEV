@@ -21,7 +21,7 @@ const base = (over: Partial<DelegationCheck> = {}): DelegationCheck => ({
   subagentType: 'aidw:codificador',
   prompt: PROMPT,
   runtime: RUNTIME,
-  userPrompts: ['/aidw:go 1'],
+  userPrompts: ['/aidw go 1'],
   ...over,
 })
 

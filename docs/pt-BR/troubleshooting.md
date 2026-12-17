@@ -20,7 +20,7 @@ tudo, não altera nada e termina com **READY** ou **NOT READY** e a lista do que
 | `doctor`: `allowed folder … does not exist` | Um caminho do `[workspace] project_dirs` (ou do contexto) não existe | Clone os repositórios ou corrija o caminho no `aidw.config.toml` |
 | `doctor`: `the worktree root (…) is inside a Git repository` | O `[worktree] root` aponta para dentro de um repositório | Use uma pasta curta fora de qualquer repositório, ex.: `C:/wt` |
 | `install`: `settings.json is not valid JSON` | O `~/.claude/settings.json` quebrou numa edição manual | Corrija o JSON e rode o `install` de novo |
-| `/aidw:go` não aparece, ou o `doctor` diz que o plugin falta ou está desatualizado | Plugin não instalado, ou o chat (ou o app desktop) aberto antes do install | `python aidw.py install` e um chat novo |
+| `/aidw go` não aparece, ou o `doctor` diz que o plugin falta ou está desatualizado | Plugin não instalado, ou o chat (ou o app desktop) aberto antes do install | `python aidw.py install` e um chat novo |
 
 ## Dia a dia
 
@@ -29,9 +29,9 @@ tudo, não altera nada e termina com **READY** ou **NOT READY** e a lista do que
 | Mudei a config e nada mudou | O chat carrega as definições ao abrir | `python aidw.py install` e um chat novo |
 | O chat responde no idioma errado | `[ui] language` sem valor, ou chat aberto antes da mudança | Defina `[ui] language` no `aidw.config.toml`, `install`, chat novo ([configuration.md](configuration.md#idioma)) |
 | O Claude pede aprovação para um comando do `aidw.py` | O caminho foi escrito numa forma não liberada | Use `python "<raiz>/aidw.py" …`; rode o `install` se as regras sumiram |
-| O painel de diff está vazio numa demanda com vários repositórios | O chat está na pasta da demanda, que não é um repositório | `/aidw:diff` para ir a um repositório |
+| O painel de diff está vazio numa demanda com vários repositórios | O chat está na pasta da demanda, que não é um repositório | `/aidw diff` para ir a um repositório |
 | Uma delegação volta recusada com `AiDW (trava da delegação)` (em inglês, `AiDW (delegation lock)`) | O `Agent` quebrou uma regra (célula da tabela, `model`, formato do prompt, insumo colado) | O motivo diz o que corrigir ([mods.md](mods.md#travas-da-delegação)) |
-| A faixa do AiDW não aparece acima do prompt | Sessão fora do modo orquestrador, demanda em `DONE`, faixa escondida ou `aidw-mods` não instalado | `/aidw:go`; `/strip`; `python aidw.py install` e um chat novo ([mods.md](mods.md)) |
+| A faixa do AiDW não aparece acima do prompt | Sessão fora do modo orquestrador, demanda em `DONE`, faixa escondida ou `aidw-mods` não instalado | `/aidw go`; `/strip`; `python aidw.py install` e um chat novo ([mods.md](mods.md)) |
 | Um botão da faixa não abre o painel, ou a faixa está sem botões | A janela está estreita demais para o painel, ou o contexto tem `[mods] panel = false` | Alargue a janela (`/panel`, `/metrics` e `/review-tests` dizem o motivo); tire a linha do `context.toml` e rode o `install` ([panel.md](panel.md)) |
 | Nome de agente inválido ou reservado | Colide com agente do CLI (`plan`, `explore`, `default`…) | Escolha outro `name` |
 | O `worktree remove` recusa | Alteração local ou commit não publicado | Faça commit e push (com o seu OK) ou descarte, e tente de novo |

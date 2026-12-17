@@ -9,7 +9,7 @@ leva o plano à sua aprovação, delega o código, a revisão e os testes, e te 
 achados da revisão, a sua revisão de código, os passos manuais do teste e o OK da PR.
 
 ```text
- Você ─► /aidw:go 1234
+ Você ─► /aidw go 1234
             │
             ▼
       orquestrador ── entende ─► explorer lê o código ─► planner escreve o plano ─► você aprova
@@ -71,7 +71,7 @@ git clone https://github.com/felipeazl/AI-DEV.git C:\AiDW
 cd C:\AiDW
 git clone <url do seu contexto> contexts\<nome>    # opcional: as regras do seu time (docs/pt-BR/contexts.md)
 .\setup.ps1                                       # Linux/macOS: ./setup.sh
-python aidw.py install                            # o /aidw:go passa a existir em qualquer pasta
+python aidw.py install                            # o /aidw passa a existir em qualquer pasta
 .\doctor.ps1                                      # confirma tudo e termina com READY ou NOT READY
 ```
 
@@ -89,14 +89,14 @@ padrão): responda `y` e ele só pergunta quatro coisas:
 2. **MCPs** — Enter mantém todos (navegador, Chrome DevTools, Figma, documentação de bibliotecas).
 3. **Idioma** da conversa.
 4. **Contexto** — as regras do seu time. O time já tem um: clone em `contexts/<nome>/` antes do setup. Ainda não tem:
-   escolha *none*; depois, num chat do Claude Code, o `/aidw:context create` lê seus repositórios, te pergunta sobre
+   escolha *none*; depois, num chat do Claude Code, o `/aidw context create` lê seus repositórios, te pergunta sobre
    eles e monta um ([docs/pt-BR/contexts.md](docs/pt-BR/contexts.md#criar-um-contexto)).
 
 Tudo pode ser mudado depois com `python aidw.py configure` (o wizard completo: modelo e effort de cada agente, agentes
 a desligar, nomes).
 
-Depois do `install`, **abra um chat novo**: o `/aidw:go` aparece em qualquer pasta. Um primeiro teste barato e que
-não altera nada, numa pasta de repositório: `/aidw:ask como X está implementado?`.
+Depois do `install`, **abra um chat novo**: o `/aidw` aparece em qualquer pasta. Um primeiro teste barato e que
+não altera nada, numa pasta de repositório: `/aidw ask como X está implementado?`.
 
 - **Atualizar:** `git pull` no AiDW (e no contexto), depois `python aidw.py install` e um chat novo.
 - **Outra máquina:** clone o AiDW e o contexto, rode `setup` e `install`. O `aidw.config.toml` e os arquivos gerados
@@ -105,18 +105,20 @@ não altera nada, numa pasta de repositório: `/aidw:ask como X está implementa
 
 ## 2. Como usar
 
-Abra um chat do Claude Code, de preferência na pasta do repositório, e chame:
+Abra um chat do Claude Code, de preferência na pasta do repositório, e chame o `/aidw` com o que você quer. Quando a 1ª
+palavra é um modo, vai direto a ele; senão, o AiDW sugere o modo pelo texto e pergunta, com a sugestão primeiro:
 
 ```text
-/aidw:go 1234                 ← id do card, link ou uma descrição do que fazer
-/aidw:go 1234 pr 5678         ← revisa a PR de outra pessoa (sem implementar)
-/aidw:survey 1234             ← levantamento: valida o card no código e estima (sem implementar)
-/aidw:go                      ← sem argumento: retoma a demanda desta pasta
-/aidw:fix us-1234 bug 5678    ← bug devolvido pelo QA: o caminho curto na demanda
-/aidw:ask como funciona X?    ← pergunta sobre o código, respondida com arquivo:linha
-/aidw:investigate <erro>      ← causa-raiz de um problema e, se for defeito, o Bug redigido
-/aidw:refine 1234 1235        ← prepara o refinamento: cada card explicado, pronto ou não, e as dúvidas
-/aidw:explain 1234            ← explica uma demanda (ou um fluxo) de ponta a ponta, para entender ou assumir
+/aidw 1234                    ← id ou link do card: sugere o go (implementar); uma descrição do que fazer também serve
+/aidw go 1234                 ← direto no modo: go
+/aidw go                      ← sem argumento: retoma a demanda desta pasta
+/aidw pr-review 5678          ← revisa a PR de outra pessoa (sem implementar)
+/aidw survey 1234             ← levantamento: valida o card no código e estima (sem implementar)
+/aidw fix us-1234 bug 5678    ← bug devolvido pelo QA: o caminho curto na demanda
+/aidw como funciona X?        ← uma pergunta: sugere o ask, respondida com arquivo:linha
+/aidw investigate <erro>      ← causa-raiz de um problema e, se for defeito, o Bug redigido
+/aidw refine 1234 1235        ← prepara o refinamento: cada card explicado, pronto ou não, e as dúvidas
+/aidw explain 1234            ← explica uma demanda (ou um fluxo) de ponta a ponta, para entender ou assumir
 ```
 
 O orquestrador detecta o projeto, abre a demanda (ou **retoma da etapa gravada**), cria o worktree, leva o chat para
@@ -127,19 +129,13 @@ código, passos manuais, PR), as ações travadas, as dúvidas reais e o que sai
 
 | Claude | Codex | O que faz |
 |---|---|---|
-| `/aidw:go [demanda]` | `$aidw-go` | Assume o chat como orquestrador e conduz a demanda |
-| `/aidw:survey <card ou texto>` | `$aidw-survey` | Levantamento antes de implementar: valida cada ponto do card no código, mapeia o fluxo, estima esforço, story points e complexidade |
-| `/aidw:refine <cards ou sprint>` | `$aidw-refine` | Prepara o refinamento de demandas futuras: cada card explicado, conferido no código, a prontidão e as dúvidas para produto e Tech Lead |
-| `/aidw:explain <card ou fluxo>` | `$aidw-explain` | Explica uma demanda ou um fluxo de ponta a ponta — para entender ou assumir — com as regras de negócio, o trabalho já feito e as dúvidas |
+| `/aidw <modo ou texto>` | `$aidw <modo ou texto>` | A entrada única. Modos: `go`, `fix`, `survey`, `pr-review`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`, `diff` (Claude), `knowledge`, `context` e os que o contexto ativo acrescenta |
 | `/aidw:list` | `$aidw-list` | Lista as demandas abertas, em grupos por de quem é a vez |
-| `/aidw:exit` | `$aidw-exit` | Grava onde parou e devolve o chat ao modo normal |
-| `/aidw:diff [repo\|exit]` | — | Leva o painel de diff para o próximo repositório da demanda; `exit` volta para a pasta da demanda |
 | `/aidw:done` | `$aidw-done` | Fecha a tarefa: grava no contexto o que ela ensinou e faz commit do contexto |
-| `/aidw:knowledge [tema]` | `$aidw-knowledge` | O que a base de conhecimento do contexto sabe sobre um sistema, contrato, conceito ou demanda |
-| `/aidw:context [list\|use <nome>\|create]` | `$aidw-context` | Administra os contextos |
 | `/strip` · `/panel [aba]` · `/metrics` · `/review-tests` | — | Mods: esconder/mostrar a faixa da demanda; abrir os painéis Geral, Métricas e Testes e Review |
 
-Todos os comandos e opções: [docs/pt-BR/commands.md](docs/pt-BR/commands.md).
+O que cada modo faz, e todos os comandos e opções: [docs/pt-BR/commands.md](docs/pt-BR/commands.md). Antes da v4 cada
+modo era um comando próprio (`/aidw:go`, `/aidw:survey`…): agora `/aidw go`, `/aidw survey`…
 
 ### Conversar com o orquestrador
 
@@ -271,7 +267,7 @@ No Codex o AiDW não instala nada disso: valem só as aprovações do próprio C
 | [configuration.md](docs/pt-BR/configuration.md) | `aidw.config.toml` campo a campo, idioma, perfis, arquivos de configuração do núcleo |
 | [commands.md](docs/pt-BR/commands.md) | Todos os comandos do chat e do `aidw.py` |
 | [contexts.md](docs/pt-BR/contexts.md) | Estrutura de um contexto, `context.toml`, políticas, base de conhecimento, criar um |
-| [demands-and-worktrees.md](docs/pt-BR/demands-and-worktrees.md) | Pasta da demanda, worktrees, vários repositórios, `/aidw:diff`, retomar e limpar |
+| [demands-and-worktrees.md](docs/pt-BR/demands-and-worktrees.md) | Pasta da demanda, worktrees, vários repositórios, `/aidw diff`, retomar e limpar |
 | [skills.md](docs/pt-BR/skills.md) | Cada skill, `skills` × `preload`, skills do contexto, escrever uma |
 | [mods.md](docs/pt-BR/mods.md) | Os mods do Claude Code (`aidw-mods`): faixa, métricas, travas da delegação, filtro de segredos |
 | [panel.md](docs/pt-BR/panel.md) | O que cada painel mostra e de onde vem cada dado |

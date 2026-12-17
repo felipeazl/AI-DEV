@@ -221,7 +221,7 @@ reference = [                                              # lidas SÓ quando o 
 ]
 
 [agents.orchestrator]
-include = ["agents/orchestrator.md"]                       # entra na skill go e no CLAUDE.md/AGENTS.md
+include = ["agents/orchestrator.md"]                       # entra no orquestrador (a skill `aidw`)
 reference = [
     { path = "reference/validacao-ux.md", when = "o plano diz `Validação UX: sim`" },
 ]
@@ -337,7 +337,7 @@ O `README.md` da pasta traz as convenções do time; o `index.md` é gerado (`py
 - O orquestrador consulta a base no começo, passa os caminhos nas tarefas e guarda no `learnings-<id>.md` o que foi
   verificado durante a demanda ([workflow.md](workflow.md#a-base-de-conhecimento-no-fluxo)).
 - O `/aidw:done` cria a nota da demanda e atualiza as notas que ela tocou, sem duplicar.
-- O `/aidw:knowledge <tema>` responde o que a base sabe, fora de uma demanda.
+- O `/aidw knowledge <tema>` responde o que a base sabe, fora de uma demanda.
 - O `kb check` (que o `context check` também roda) aponta link quebrado, nome repetido, frontmatter faltando, sistema
   desconhecido, sistema sem nota, nota órfã e texto com cara de segredo ou de documento pessoal; avisa nota com mais de
   150 linhas e nota sem conferência há mais de 6 meses.
@@ -352,7 +352,7 @@ estado das demandas), não o layout de cada máquina.
 ## Criar um contexto
 
 ```text
-/aidw:context create
+/aidw context create
 ```
 
 1. Pergunta o nome, a descrição, o idioma e os repositórios.
@@ -369,9 +369,9 @@ Pela linha de comando, só o esqueleto:
 ## Ativar, validar, listar
 
 ```text
-/aidw:context use <nome>                ← valida, grava [context] active, regenera; abra um chat novo
+/aidw context use <nome>                ← valida, grava [context] active, regenera; abra um chat novo
 python aidw.py context check <nome>     ← build completo com o contexto, repositório próprio, pasta de estado exclusiva, kb check
-python aidw.py context list             ← (ou /aidw:context list)
+python aidw.py context list             ← (ou /aidw context list)
 ```
 
 Só um contexto fica ativo por vez. A pasta de estado de cada contexto é exclusiva: dois contextos nunca dividem demandas.

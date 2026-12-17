@@ -37,7 +37,7 @@ AiDW us-1234 Review ● waits for you        context ▰▰▰▱▱ 41% · 82k 
    tokens, and the 7d and 5h windows.
 2. **Running agents**, one card each (name, model and effort, time, task label, tokens of the latest response), with
    the orange dot. When the cards do not fit in one line, they become a list. With no agent, nothing is shown.
-3. **The buttons**, on one line to the right: **Diff** (when the demand has a repository: runs `/aidw:diff`, the
+3. **The buttons**, on one line to the right: **Diff** (when the demand has a repository: runs `/aidw diff`, the
    app's diff goes to the demand's next repository); **General**; **Metrics** (when a delegation or orchestrator turn is
    recorded); **Tests and Review** (when the demand has a review, a script or PR comments; **Questions** in a survey),
    with the number still waiting for a decision.

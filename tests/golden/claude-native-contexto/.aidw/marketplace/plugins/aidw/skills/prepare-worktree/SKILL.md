@@ -27,7 +27,7 @@ working copy (a hook blocks it). Run it by the absolute path of `aidw.py` shown 
    the ref does not exist, the PR is in another repository, already completed, or has a conflict with its target.
 3. **Move the session (Claude):** a demand with more than one repository gets one `create` per repository.
    - Desktop app: `mcp__ccd_directory__change_directory` to the worktree (one repository) or to the demand folder
-     (more than one); the diff pane follows it, and `/aidw:diff` switches it between the repositories. Then add
+     (more than one); the diff pane follows it, and `/aidw diff` switches it between the repositories. Then add
      the Runtime *Session folders* (the active context's folder) with `mcp__ccd_directory__request_directory`, once
      per session, so the plans and reports open in the app.
    - Terminal: `EnterWorktree` with name `<type-id>` (the AiDW hook returns this worktree).

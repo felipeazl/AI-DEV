@@ -13,8 +13,8 @@ o AiDW roda inteiro, e é para ele que se escreve toda funcionalidade nova.
 | | Claude Code | Codex |
 |---|---|---|
 | O que o `install` entrega | o plugin `aidw` (agentes e variantes, skills, comandos, hooks), o plugin `aidw-mods` e as regras do AiDW no `~/.claude/settings.json` | **só** os agentes `aidw-*` (`~/.codex/agents/aidw-<nome>.toml`) e as skills `aidw-*` (`~/.agents/skills`) |
-| Chamar o orquestrador | `/aidw:go`, `/aidw:survey`, `/aidw:fix`, `/aidw:ask`, `/aidw:investigate`, `/aidw:card`, `/aidw:kb-review`, `/aidw:refine`, `/aidw:explain`, `/aidw:list`, `/aidw:exit`, `/aidw:done` | `$aidw-go`, `$aidw-survey`, `$aidw-fix`, `$aidw-ask`, `$aidw-investigate`, `$aidw-card`, `$aidw-kb-review`, `$aidw-refine`, `$aidw-explain`, `$aidw-list`, `$aidw-exit`, `$aidw-done` |
-| Comandos do usuário | só os comandos acima, mais `diff`, `knowledge` e `context`, no menu `/`; as skills que os agentes usam ficam ocultas (`user-invocable: false`) | toda skill `$aidw-*` aparece (o Codex não esconde skill); os comandos acima só rodam quando chamados (`agents/openai.yaml`) |
+| Chamar o orquestrador | `/aidw <modo ou texto>` (o roteador pergunta o modo quando a 1ª palavra não é um), `/aidw:list`, `/aidw:done` | `$aidw <modo ou texto>` (o roteador pergunta no chat), `$aidw-list`, `$aidw-done` |
+| Comandos do usuário | só os três acima no menu `/`; `knowledge`, `context`, os modos do contexto e as skills que os agentes usam ficam ocultas (`user-invocable: false`) e se chegam pelo `/aidw` | toda skill `$aidw-*` aparece (o Codex não esconde skill); os comandos acima só rodam quando chamados (`agents/openai.yaml`) |
 | Agentes | `aidw:<nome>`, mais uma variante por exceção (modelo e effort fixos) | `aidw-<nome>`, mais um papel por exceção (`aidw-<nome>-<effort>`), com o modelo e o effort fixados em cada TOML |
 | Modelos | apelidos `opus`, `sonnet`, `haiku` (sempre a versão mais nova) | IDs exatos, pelo tier equivalente, entre os liberados para a conta |
 | Workflows (`development`, `pr-review`, `survey`), QA, revisão | ✅ | ✅ (pelas skills) |
@@ -25,7 +25,7 @@ o AiDW roda inteiro, e é para ele que se escreve toda funcionalidade nova.
 | MCP e ferramentas limitados por agente | ✅ `tools`/`disallowedTools` do subagente | — todo agente vê os MCPs do seu `~/.codex/config.toml` |
 | Lembrete depois de compactação, registro do modo orquestrador | ✅ hooks do plugin | — |
 | Mods: faixa e painéis, métricas sozinhas, travas da delegação, filtro de segredos | ✅ `aidw-mods` | — o orquestrador roda o `record` |
-| Levar o chat ao worktree, painel de diff (`/aidw:diff`), pastas da sessão | ✅ | — (`python aidw.py open --provider codex --demand <id>` abre já no worktree) |
+| Levar o chat ao worktree, painel de diff (`/aidw diff`), pastas da sessão | ✅ | — (`python aidw.py open --provider codex --demand <id>` abre já no worktree) |
 | Navegador | Playwright, Chrome DevTools; Claude in Chrome de reserva | `@Chrome` e `@Browser` (app), Playwright (se estiver no seu Codex) |
 
 ### Regra para funcionalidade nova
@@ -99,7 +99,7 @@ de o provedor estar instalado, autenticado e o adaptador passar no teste de cont
 
 Além do que é exclusivo do Claude Code (acima):
 
-- Não há ferramenta para mudar a pasta da sessão nem acrescentar uma no meio da conversa: o `/aidw:diff` e as pastas da
+- Não há ferramenta para mudar a pasta da sessão nem acrescentar uma no meio da conversa: o `/aidw diff` e as pastas da
   sessão não existem lá. O `python aidw.py open --provider codex` abre já no worktree (com `--app`, no app desktop).
 - Os worktrees que o app do Codex cria são dele (`$CODEX_HOME/worktrees`); os da demanda são do AiDW e abrem pelo
   `python aidw.py open`.
@@ -112,7 +112,7 @@ Nada disso é versionado.
 
 | Arquivo | Gerado por | Conteúdo |
 |---|---|---|
-| `.aidw/marketplace/plugins/aidw/` | `install` | O plugin: agentes e variantes, skills, os comandos (`go`, `survey`, `fix`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`, `diff`), referências, hooks |
+| `.aidw/marketplace/plugins/aidw/` | `install` | O plugin: agentes e variantes, skills, a entrada `skills/aidw` (o roteador, com um arquivo por modo em `modes/`) e o `list`, referências, hooks |
 | `.aidw/marketplace/plugins/aidw-mods/` | `install` | Os mods do Claude Code, copiados de `mods/aidw-mods` (sem os testes) com a raiz do AiDW desta máquina |
 | `.aidw/install-manifest.json` | `install` | O que o install acrescentou no Claude e no Codex (para o `uninstall` remover só isso) |
 | `~/.claude/settings.json` (merge) | `install` | Regras `deny`/`ask`/`allow`, pastas liberadas e `env`, só os itens do AiDW |

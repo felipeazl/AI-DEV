@@ -21,7 +21,7 @@ Usage:
 
 One provider per installation ([provider].name): everything runs on Claude Code or everything runs on Codex.
 Claude Code is the main platform; on Codex, only the agents and the skills (docs/claude-and-codex.md).
-The orchestrator is the chat (`/aidw:go` in any folder, from the installed plugin); each agent is a native subagent
+The orchestrator is the chat (`/aidw <text>` in any folder, from the installed plugin); each agent is a native subagent
 with its model and effort pinned in its definition. `delegate` runs one agent as a CLI process (the headless
 executor), from the definitions `apply`/`install` write under .aidw/.
 """
@@ -52,98 +52,56 @@ MODELS_FILE = ROOT / "config" / "models.toml"
 MCP_CATALOG_FILE = ROOT / "config" / "mcp.toml"
 ROUTING_FILE = ROOT / "orchestrator" / "config" / "routing.toml"
 ORCHESTRATOR_MD = ROOT / "orchestrator" / "ORCHESTRATOR.md"
-SURVEY_MD = ROOT / "orchestrator" / "SURVEY.md"  # the survey-only orchestrator (survey skill)
-# included whole in the survey prompt (old names too: a context may still ship its estimation scale as
-# `regua-estimativa`)
-SURVEY_REFS = ("survey", "levantamento", "estimation-scale", "regua-estimativa")
-# The lean orchestrator modes: one command (skill) each, with a short prompt of its own (`md`), only the roles it
-# delegates to and no workflows. `survey` keeps its own skill text (orchestrator_skill); the others share the generic
-# one, with `title`, `description` and `intro`. Their demands record the steps UNDERSTAND → EXPLORE → ANSWER and
-# are closed by `/aidw:done`, like a survey.
-LEAN_MODES: dict[str, dict] = {
-    "survey": {"md": SURVEY_MD, "roles": ("explorer",), "inline": SURVEY_REFS},
-    "ask": {
-        "md": ROOT / "orchestrator" / "ASK.md", "roles": ("explorer",), "inline": (),
-        "title": "AiDW ask",
-        "description": "A question about the code or the environment, outside a demand: the explorer answers with "
-                       "`file:line` and evidence, and what is worth keeping can go to the knowledge base. Read-only.",
-        "intro": "**Ask:** this call is a question about the code, a contract or the environment (\"how does X work\", "
-                 "\"who calls Y\", \"where is Z decided\"). The request is the question; with none, ask for it. "
-                 "Read-only: no worktree, plan, code or write to an environment. The demand is `ask-<slug>`, a short "
-                 "slug of the question (if it already exists, `-2`).",
-    },
-    "investigate": {
-        "md": ROOT / "orchestrator" / "INVESTIGATE.md", "roles": ("explorer", "documenter"), "inline": (),
-        "title": "AiDW investigate",
-        "description": "Investigates an error, a log or a stuck record before there is a card: the explorer finds the "
-                       "root cause with evidence (code, read query, log) and, if it is a defect, the documenter drafts "
-                       "the Bug or the technical debt. Read-only; creating the work item only with the user's OK.",
-        "intro": "**Investigate:** this call is the investigation of a problem — an error message, a stack trace, a "
-                 "log excerpt, a record (protocol, request) in a wrong state, \"X stopped working\". The request is "
-                 "that evidence; with none, ask for it (and in which environment it happened). Read-only: no "
-                 "worktree, plan, code or write to an environment. The demand is `inv-<slug>`, a short slug of the "
-                 "problem; when the request names an existing Bug card, its id (`bug-<n>`), so that `{go} <id>` "
-                 "reuses the investigation.",
-    },
-    "card": {
-        "md": ROOT / "orchestrator" / "CARD.md", "roles": ("explorer", "documenter"), "inline": (),
-        "title": "AiDW card",
-        "description": "Drafts a User Story or a technical debt from an idea, a problem found in the code or a "
-                       "conversation: grounded in the code by the explorer when it helps, written by the documenter, "
-                       "created on the board only with the user's OK of the fields.",
-        "intro": "**Card:** this call drafts a new work item — a User Story or a technical debt — from the request (an "
-                 "idea, a problem found in the code, a conversation). With no request, ask what the item is about. "
-                 "No worktree, plan or code. The demand is `card-<slug>`, a short slug of the subject.",
-    },
-    "kb-review": {
-        "md": ROOT / "orchestrator" / "KB_REVIEW.md", "roles": ("explorer",), "inline": (),
-        "title": "AiDW knowledge review",
-        "description": "Reviews the knowledge base against the code: `kb check`, the notes not checked for the "
-                       "longest time (or those of a system), each fact confirmed or corrected by the explorer with "
-                       "`file:line`, and the notes updated with the user's OK.",
-        "intro": "**Knowledge review:** this call rechecks the context's knowledge base against the code. The request "
-                 "may name a system or a note (only those), a number of notes, or nothing (the oldest ones). No "
-                 "worktree, plan or code; the notes change only with the user's OK. The demand is "
-                 "`kb-review-<YYYY-MM-DD>` (today; if it already exists, `-2`).",
-    },
-    "refine": {
-        "md": ROOT / "orchestrator" / "REFINE.md", "roles": ("explorer",), "inline": (),
-        "title": "AiDW refine",
-        "description": "Refinement of demands that will come in later (one card, several or a sprint): explains each "
-                       "card in plain words, checks what it assumes against the code, says whether it is ready and "
-                       "raises the questions for product, the Tech Lead or another team. No estimate; read-only.",
-        "intro": "**Refine:** this call prepares the team's technical and business refinement of one or more future "
-                 "demands. The request is one card (id or link), a list of cards or a sprint/iteration, optionally "
-                 "with `deep` (or the same word in the user's language) to map the flow end to end; with no request, "
-                 "ask which. Read-only: no worktree, plan, code or estimate (that is `/aidw:survey`). The demand is "
-                 "`ref-<card id>` for one card (e.g. `ref-us-1234`, with the context's id convention) and "
-                 "`ref-<slug>` for a batch, a short slug of the sprint or the list (e.g. `ref-sprint-48`; if it "
-                 "already exists, `-2`).",
-    },
-    "explain": {
-        "md": ROOT / "orchestrator" / "EXPLAIN.md", "roles": ("explorer",), "inline": (),
-        "title": "AiDW explain",
-        "description": "Explains a demand or a flow — a card to take over from someone else, a card to understand, or "
-                       "how a flow works today: the flow end to end in the code, the business rules, the state of the "
-                       "work already done and the open questions. Read-only.",
-        "intro": "**Explain:** this call explains one or more cards (often one the user will take over from someone "
-                 "else) or a flow of the system described in words. The request is the card(s) (id or link) or the "
-                 "flow, optionally with `light` (or the same word in the user's language) for a quick explanation "
-                 "without the flow map; with no request, ask which. Read-only: no worktree, checkout, plan, code or "
-                 "estimate. The demand is `exp-<card id>` for one card (e.g. `exp-us-1234`, with the context's id "
-                 "convention) and `exp-<slug>` for a flow or several cards, a short slug of the subject (if it "
-                 "already exists, `-2`).",
-    },
+SURVEY_MD = ROOT / "orchestrator" / "SURVEY.md"  # the survey-only orchestrator (`/aidw survey`)
+# The modes of `/aidw <mode> <request>` (Codex: `$aidw`), in the order the router lists them. Once the mode is chosen,
+# the `aidw` skill reads its file of instructions (`modes/<mode>.md`, next to the skill), rendered from the source here:
+# the frontmatter has the title, the summary of the router table, the usage (`args`), the roles a lean mode delegates
+# to (`roles`; without it, the whole team and the workflows, as in `go`) and the references it includes whole
+# (`inline`); the text before the first heading is the intro. `fix` is `go` started on the short path (`base: go`).
+# `None`: written here (`pr-review` is `go` with the request `pr <...>`; `exit` and `diff` are not orchestrator modes).
+# The skills a user calls (`aidw: admin` or `user-invocable: true`, without `disable-model-invocation`) are modes too.
+ORCH_DIR = ROOT / "orchestrator"
+MODE_SOURCES: dict[str, Path | None] = {
+    "go": ORCHESTRATOR_MD, "fix": ORCH_DIR / "FIX.md", "survey": SURVEY_MD, "pr-review": None,
+    "ask": ORCH_DIR / "ASK.md", "investigate": ORCH_DIR / "INVESTIGATE.md", "card": ORCH_DIR / "CARD.md",
+    "kb-review": ORCH_DIR / "KB_REVIEW.md", "refine": ORCH_DIR / "REFINE.md", "explain": ORCH_DIR / "EXPLAIN.md",
+    "exit": None, "diff": None,
 }
-# `fix`: the full orchestrator, started on the short path (reference *short-path*) of an existing demand.
-FIX_INTRO = ("**Fix (short path):** this call is a fix after delivery, on a demand that already exists — a bug the "
-             "QA team returned, a change the team's code review asked for on the PR, or a small adjustment the user "
-             "asks. Read the reference *short-path* now, before anything else, and follow it: no new plan and no new "
-             "Task. The request is `<demand> <what>`: `bug <n>` (or a Bug card link), `pr` (the comments on the "
-             "demand's open PR) or the adjustment's text; when the demand is missing, it is the folder's or this "
-             "session's. This replaces the resume of step 3: start the short path from the demand's current state "
-             "(its worktree, branch and PR). A demand that does not exist, or never had code (no worktree, no "
-             "branch): it is not a fix — say so and suggest `{go} <id>`.")
+# usage and summary of the modes written here
+GENERATED_MODES = {
+    "pr-review": ("<PR link or number>", "Reviews someone else's PR (`go`'s workflow `pr-review`): no plan or "
+                  "implementation."),
+    "exit": ("", "Leaves orchestrator mode, recording where the demand stopped."),
+    "diff": ("[repo|exit]", "Moves the session (and the diff panel) to the demand's next repository, or the one named."),
+}
+TOOL_MODES = ("exit", "diff")  # they do not enter orchestrator mode (nor `session bind`)
+# The router's suggestion when the first word is not a mode: the first rule whose pattern the request matches
+# (lowercase); the third column is how the router table explains it. A skill mode (e.g. a context's) is suggested
+# when the request names it; with nothing else, `go`.
+ID_PATTERN = r"(?:\b(?:us|bug|task|card|feat|fix|ref|exp|inv)-[\w-]+|\b\d{3,}\b|/_workitems/edit/\d+)"
+ROUTER_RULES: list[tuple[str, str, str]] = [
+    ("pr-review", r"pull[-_ ]?request|/pull/\d+|\bpr\b\s*#?\d+|\b(?:review|revis\w*)\b.*\bprs?\b",
+     "a PR link, `pr <n>` or \"review the PR\""),
+    ("survey", r"\b(?:estimat\w*|estim[ae]\w*|survey|levantamento|story points?|how many points|quantos pontos)\b",
+     "an estimate: \"estimate\", story points, a survey"),
+    ("refine", r"\b(?:refine\w*|refinement|refinamento|refinar|sprint)\b", "a refinement or a sprint"),
+    ("explain", r"\b(?:explain\w*|explica\w*|take over|assumir|entender o card|understand the card)\b",
+     "\"explain\", \"take over\" a card or a flow"),
+    ("card", r"\b(?:create|draft|write|cri\w*|redig\w*|escrev\w*)\b.*\b(?:card|user story|us|technical debt|"
+     r"d[ií]vida t[eé]cnica|work item)\b", "create or draft a User Story or a technical debt"),
+    ("kb-review", r"\b(?:review|revis\w*|check|confer\w*)\b.*\b(?:knowledge base|base de conhecimento|kb|notes|notas)\b",
+     "review the knowledge base or its notes"),
+    ("knowledge", r"\b(?:what do (?:we|you) know|o que (?:a base )?(?:se )?sab\w*|knowledge base|base de conhecimento|"
+     r"knowledge)\b", "what the knowledge base knows about a topic"),
+    ("context", r"\b(?:contexts?|contextos?)\b", "the AiDW contexts (list, use, create)"),
+    ("fix", r"(?=.*\b(?:fix|bug|corrig\w*|ajust\w*|devolv\w*|returned)\b)(?=.*" + ID_PATTERN + ")",
+     "a demand that already has code and a bug, a fix or an adjustment"),
+    ("investigate", r"\b(?:error|erro|exception|exce[çc][ãa]o|stack ?trace|log|falh\w*|fail\w*|stopped working|"
+     r"parou|stuck|travad\w*|preso)\b", "an error, a log, a stack trace or a stuck record"),
+    ("ask", r"\?\s*$|^(?:how|what|where|who|why|which|when|does|is|are|can|como|onde|quem|qual|quais|por ?que|"
+     r"o que|quando|existe)\b", "a question"),
+    ("go", ID_PATTERN, "a card (id or link) or a task to implement"),
+]
 ORCH_REF_DIR = ROOT / "orchestrator" / "reference"   # read on demand by the orchestrator
 POLICIES_DIR = ROOT / "orchestrator" / "policies"
 KB_README_TEMPLATE = ROOT / "orchestrator" / "templates" / "knowledge-README.md"  # `context create`
@@ -1172,7 +1130,7 @@ def ask_context(cfg: dict, step: str) -> None:
     print(f"{prefix}Work context: your team's rules (systems, build commands, conventions, board) in "
           "contexts/<name>/.\n"
           "     Your team has one? Clone it into contexts/<name>/ and run setup again. None yet? Pick none and,\n"
-          "     later, in a Claude Code chat, run /aidw:context create: it reads your repositories and asks you\n"
+          "     later, in a Claude Code chat, run /aidw context create: it reads your repositories and asks you\n"
           "     about them.")
     choice = choose("  Context:", options, current)
     cfg["context"]["active"] = ask_new_context(ui_language(cfg)) if choice == "+" else choice
@@ -1954,26 +1912,15 @@ def orchestrator_reference_section(refs: dict[str, dict], ref_dir: Path = GEN_RE
     return "\n".join(rows)
 
 
-def render_orchestrator(resolved: dict, cfg: dict, ctx: dict | None, tpl: Templater, servers: dict,
-                        skills: dict, routing: dict, refs: dict[str, dict] | None = None, ns: str = "",
-                        ref_dir: Path = GEN_REF_DIR, mode: str = "") -> str:
-    """The CLAUDE.md/AGENTS.md (and the go skill); with a `mode` of LEAN_MODES, the lean prompt of that skill (e.g.
-    `survey`): only the roles it delegates to, no workflows, with its references inline (survey: the procedure and
-    the estimation scale) and nothing else to read on demand but the policies."""
-    orch = resolved[ORCHESTRATOR]
-    refs = refs or {}
-    lean = LEAN_MODES.get(mode)
-    if lean:
-        roles = lean["roles"]
-        resolved = {r: a for r, a in resolved.items() if r == ORCHESTRATOR or r in roles}
-        servers = {k: v for k, v in servers.items() if not v.get("agents") or any(r in v["agents"] for r in roles)}
-        policies = set(policy_files(ctx))
-        inline = [refs[n]["body"] for n in lean["inline"] if n in refs]
-        listed = {n: r for n, r in refs.items() if r["source"] in policies}
-    else:
-        inline, listed = [], refs
+def mode_source(path: Path) -> tuple[dict[str, str], str, str]:
+    """A mode's source: its frontmatter, the intro (the text before the first heading) and the rest."""
+    meta, text = read_frontmatter(path)
+    m = re.search(r"(?m)^# ", text)
+    return meta, (text[:m.start()] if m else text).strip(), (text[m.start():] if m else "").strip()
+
+
+def team_section(resolved: dict, cfg: dict, ns: str) -> str:
     provider, mode = cfg["provider"]["name"], cfg["delegation"]["mode"]
-    codex_native = provider == "codex" and mode == "native"
     first_col = {"headless": "Agent (`--agent`)", "native": "Agent"}[mode]
     with_definition = not (provider == "claude" and mode == "native")
     team = [f"| {first_col} | Display name | Role | Model | Default effort |"
@@ -1988,18 +1935,17 @@ def render_orchestrator(resolved: dict, cfg: dict, ctx: dict | None, tpl: Templa
         team.append(f"| `{ns}{a['name']}` | {a['display']} | {role} | {a['model']['name']} "
                     f"(`{model_tag(a['model'])}`) | {eff} |" + (f" {definition} |" if with_definition else "")
                     + f" {status} |")
-    source_file = "CLAUDE.md" if provider == "claude" else "AGENTS.md"
-    cmd = "install" if ns else "apply"
+    return "\n".join(["## Team", "", *team])
+
+
+def render_orchestrator_common(resolved: dict, cfg: dict, ctx: dict | None, tpl: Templater, skills: dict,
+                               refs: dict[str, dict], ns: str = "") -> str:
+    """What every orchestrator mode shares, written once in the `aidw` skill (and, without a plugin, at the end of
+    `orchestrator_md`): runtime, how to delegate, skills, systems, policies and the context's own text."""
+    orch = resolved[ORCHESTRATOR]
+    provider, mode = cfg["provider"]["name"], cfg["delegation"]["mode"]
     parts = [
-        f"<!-- {GENERATED_MARK} {cmd} — "
-        f"{'skill ' + (mode if lean else 'go') if ns else source_file + ' (orchestrator)'}; "
-        f"do not edit. Sources: orchestrator/{lean['md'].name if lean else ORCHESTRATOR_MD.name}, "
-        "orchestrator/policies/ and the active context; run "
-        f"`python aidw.py {cmd}` after changing them. -->",
-        CODEX_SUBAGENT_GUARD if codex_native else "",
-        tpl.include(lean["md"] if lean else ORCHESTRATOR_MD).replace(
-            "{{routing_rules}}", routing_rules_table(routing, ctx)),
-        *inline,
+        CODEX_SUBAGENT_GUARD if provider == "codex" and mode == "native" else "",
         "\n".join(["## Runtime", "",
                    f"- You are `{orch['name']}` — {orch['display']} (role `orchestrator`), the main chat.",
                    (f"- Your model: the one selected in this chat (recommended: {model_label(orch)})"
@@ -2008,14 +1954,9 @@ def render_orchestrator(resolved: dict, cfg: dict, ctx: dict | None, tpl: Templa
                    *runtime_lines(cfg, ctx, orchestrator=True),
                    *([f"- This chat may be in any folder: run the AiDW commands by absolute path "
                       f"(`{aidw_command(True)} ...`)."] if ns else [])]),
-        "\n".join(["## Team", "", *team]),
         delegation_section(cfg, resolved, global_mode=bool(ns)),
-        effort_table(resolved, routing, cfg, ns),
-        "" if lean else workflows_section(ctx),
         skills_section(orch["skills"], skills, provider, ns=ns),
-        mcp_orchestrator_section(servers, resolved),
         systems_section(ctx, detailed=False),
-        orchestrator_reference_section(listed, ref_dir),
         "# Policies",
         *[tpl.include(p) for p in policy_files(ctx, ORCHESTRATOR) if p not in {r["source"] for r in refs.values()}],
     ]
@@ -2024,6 +1965,40 @@ def render_orchestrator(resolved: dict, cfg: dict, ctx: dict | None, tpl: Templa
         parts.append(f"# Context: {ctx['description']}")
         parts += [tpl.include(p) for p in context_files(ctx, ORCHESTRATOR)]
     return "\n\n".join(parts) + "\n"
+
+
+def render_mode(mode: str, resolved: dict, cfg: dict, ctx: dict | None, tpl: Templater, servers: dict,
+                routing: dict, refs: dict[str, dict] | None = None, ns: str = "", ref_dir: Path = GEN_REF_DIR) -> str:
+    """The instructions of one orchestrator mode with a source (`go`, `survey` and the lean ones), without its intro:
+    the mode's text, its team, efforts, MCPs and references. A lean mode (`roles` in the frontmatter) sees only the
+    roles it delegates to, no workflows, its references inline (survey: the procedure and the estimation scale) and
+    nothing else to read on demand but the policies."""
+    path = MODE_SOURCES[mode]
+    meta, _, body = mode_source(path)
+    refs = refs or {}
+    roles = csv_field(meta.get("roles", ""))
+    if roles:
+        resolved = {r: a for r, a in resolved.items() if r == ORCHESTRATOR or r in roles}
+        servers = {k: v for k, v in servers.items() if not v.get("agents") or any(r in v["agents"] for r in roles)}
+        policies = set(policy_files(ctx))
+        inline = [refs[n]["body"] for n in csv_field(meta.get("inline", "")) if n in refs]
+        listed = {n: r for n, r in refs.items() if r["source"] in policies}
+    else:
+        inline, listed = [], refs
+    cmd = "install" if ns else "apply"
+    parts = [
+        f"<!-- {GENERATED_MARK} {cmd} — mode {mode}; do not edit. Sources: orchestrator/{path.name}, "
+        f"orchestrator/policies/ and the active context; run `python aidw.py {cmd}` after changing them. -->",
+        f"<!-- source: {rel(path)} -->\n\n" + tpl.render(body, path).replace(
+            "{{routing_rules}}", routing_rules_table(routing, ctx)),
+        *inline,
+        team_section(resolved, cfg, ns),
+        effort_table(resolved, routing, cfg, ns),
+        "" if roles else workflows_section(ctx),
+        mcp_orchestrator_section(servers, resolved),
+        orchestrator_reference_section(listed, ref_dir),
+    ]
+    return "\n\n".join(x for x in parts if x) + "\n"
 
 
 def render_claude_subagent(role: str, a: dict, meta: dict, prompt: str, effort: str, name: str,
@@ -2310,14 +2285,20 @@ def build(cfg: dict, catalog: dict, rep: Report, ns: str = "", ref_dir: Path = G
             meta, prompt = render_agent(role, a, cfg, ctx, tpl, servers, skills, routing, ns)
             agents[role] = {"meta": meta, "prompt": prompt}
     refs = orchestrator_references(ctx, tpl)
-    orchestrator_md = render_orchestrator(resolved, cfg, ctx, tpl, servers, skills, routing, refs, ns, ref_dir)
-    modes_md = {m: render_orchestrator(resolved, cfg, ctx, tpl, servers, skills, routing, refs, ns, ref_dir, mode=m)
-                for m in LEAN_MODES}
+    common_md = render_orchestrator_common(resolved, cfg, ctx, tpl, skills, refs, ns)
+    modes = {}
+    for m, path in MODE_SOURCES.items():
+        if path is not None:
+            meta, intro, _ = mode_source(path)
+            modes[m] = {**meta, "intro": tpl.render(intro, path),
+                        "md": "" if meta.get("base") else
+                        render_mode(m, resolved, cfg, ctx, tpl, servers, routing, refs, ns, ref_dir)}
     if rep.errors:
         return None
+    # `orchestrator_md`: all that `go` gets (its mode and the shared part), in one text
     return {"ctx": ctx, "skills": skills, "resolved": resolved, "routing": routing, "servers": servers,
-            "agents": agents, "orchestrator_md": orchestrator_md, "survey_md": modes_md["survey"],
-            "modes_md": modes_md, "orchestrator_refs": refs}
+            "agents": agents, "common_md": common_md, "modes": modes,
+            "orchestrator_md": modes["go"]["md"] + "\n" + common_md, "orchestrator_refs": refs}
 
 
 def write_runtime(cfg: dict, b: dict, dry: bool, rep: Report) -> None:
@@ -2465,120 +2446,240 @@ def is_admin_skill(path: Path) -> bool:
     return read_frontmatter(path)[0].get("aidw") == "admin"
 
 
+def shipped_skills(b: dict) -> dict[str, Path]:
+    """The skills the install ships: the orchestrator's, the enabled agents' and the `aidw: admin` ones."""
+    resolved = b["resolved"]
+    used = set(resolved[ORCHESTRATOR]["skills"]) | {n for a in resolved.values() if a["enabled"] for n in a["skills"]}
+    used |= {n for n, d in b["skills"].items() if is_admin_skill(d / "SKILL.md")}
+    return {n: b["skills"][n] for n in sorted(used & set(b["skills"]))}
+
+
+def skill_modes(skills: dict[str, Path]) -> dict[str, dict]:
+    """The skills that are modes of `/aidw`: the ones a user calls (`aidw: admin`, like `knowledge` and `context`, or
+    a context's with `user-invocable: true`), except the commands of their own (`disable-model-invocation: true`,
+    like `done`: the model cannot call them). {name: {summary, args}}, by name."""
+    modes = {}
+    for name, d in sorted(skills.items()):
+        meta = read_frontmatter(d / "SKILL.md")[0]
+        if (meta.get("aidw") == "admin" or meta.get("user-invocable") == "true") and \
+                meta.get("disable-model-invocation") != "true" and name not in MODE_SOURCES:
+            description = meta.get("description", "").strip().strip("\"'")
+            modes[name] = {"summary": re.split(r"(?<=\.)\s| — ", description, maxsplit=1)[0],
+                           "args": meta.get("argument-hint", "").strip().strip("\"'")}
+    return modes
+
+
 def guard_skill(text: str) -> str:
     """Puts the AiDW notice at the start of the SKILL.md description, removes the `aidw:` mark from the frontmatter
-    and resolves `{{root}}` (the skill runs in any folder and calls aidw.py by absolute path). A skill without
-    `aidw: admin` is a tool for the agents and the orchestrator, not a command: it gets `user-invocable: false`
-    (hidden from the `/` menu; the model still calls it through the Skill tool). The user's commands are the
-    `aidw: admin` skills and the generated ones (`go`, `survey`, `fix`, `ask`, `investigate`, `card`, `kb-review`,
-    `refine`, `explain`, `exit`, `diff`)."""
+    and resolves `{{root}}` (the skill runs in any folder and calls aidw.py by absolute path). Only a skill with
+    `disable-model-invocation: true` (`done`) stays in the `/` menu: the user's single entry is `/aidw`, which calls
+    the other skills a user may want (`aidw: admin`, a context's `user-invocable: true`) as its modes; the rest are
+    tools for the agents and the orchestrator. The others get `user-invocable: false` (the model still calls them
+    through the Skill tool)."""
     lines = text.split("\n")
     if not lines or lines[0].strip() != "---":
         return text
     end = next((i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), len(lines))
-    admin = any(line.strip() == "aidw: admin" for line in lines[1:end])
+    front = lines[1:end]
+    admin = any(line.strip() == "aidw: admin" for line in front)
+    command = any(line.strip() == "disable-model-invocation: true" for line in front)
     guard = ADMIN_GUARD if admin else PLUGIN_GUARD
-    for i in range(1, end):
-        if lines[i].startswith("description:"):
-            value = lines[i][len("description:"):].strip()
+    for i, line in enumerate(front):
+        if line.startswith("description:"):
+            value = line[len("description:"):].strip()
             quote = value[:1] if value[:1] in "\"'" else ""
             value = value[1:] if quote else value
-            lines[i] = f"description: {quote}{guard} {value}"
-    hidden = not admin and not any(line.startswith("user-invocable:") for line in lines[1:end])
-    if hidden:
-        lines.insert(end, "user-invocable: false")
-    lines = [line for i, line in enumerate(lines) if not (0 < i < end and line.startswith("aidw:"))]
-    return "\n".join(lines).replace("{{root}}", ROOT.as_posix())
+            front[i] = f"description: {quote}{guard} {value}"
+    front = [line for line in front if not line.startswith(("aidw:", "user-invocable:"))]
+    if not command:
+        front.append("user-invocable: false")
+    return "\n".join([lines[0], *front, *lines[end:]]).replace("{{root}}", ROOT.as_posix())
 
 
-def orchestrator_skill(plugin: str, ctx: dict | None, orchestrator_md: str, skill_path: Path,
-                       provider: str = "claude", survey: bool = False, mode: str = "") -> str:
-    """`go`; `survey`, the survey-only orchestrator (lean `orchestrator_md`); `fix`, the full orchestrator started
-    on the short path; or another lean mode of LEAN_MODES (`ask`, `investigate`, `card`, `kb-review`, `refine`,
-    `explain`)."""
-    aidw = aidw_command(True)
+def entry_commands(plugin: str, codex: bool) -> dict[str, str]:
+    """How the user calls AiDW in the chat: the entry and the two commands of their own."""
+    return ({"aidw": "$aidw", "done": "$aidw-done", "list": "$aidw-list"} if codex else
+            {"aidw": f"/{plugin}", "done": f"/{plugin}:done", "list": f"/{plugin}:list"})
+
+
+def codex_commands(text: str) -> str:
+    """The Claude command names of the sources (`/aidw go`, `/aidw:done`) in Codex's form (`$aidw go`)."""
+    return re.sub(r"/aidw:(done|list)\b", r"$aidw-\1", re.sub(r"(?<![\w/])/aidw(?=[\s`])", "$aidw", text))
+
+
+def mode_rows(b: dict, cmd: str, codex: bool = False) -> list[tuple[str, str, str]]:
+    """(mode, usage, summary) of every mode, in the router's order: AiDW's, then the skills'."""
+    rows = []
+    for m in MODE_SOURCES:
+        if codex and m == "diff":  # Claude only
+            continue
+        args, summary = (GENERATED_MODES[m] if m in GENERATED_MODES else
+                         (b["modes"][m].get("args", ""), b["modes"][m].get("summary", "")))
+        rows.append((m, f"{cmd} {m} {args}".strip(), summary))
+    for name, s in skill_modes(shipped_skills(b)).items():
+        rows.append((name, f"{cmd} {name} {s['args']}".strip(), s["summary"]))
+    return rows
+
+
+def suggest_mode(text: str, modes: tuple[str, ...] | list[str] = ()) -> tuple[str, bool]:
+    """The router of `/aidw <text>`, as the `aidw` skill describes it: (mode, direct). `direct` when the first word
+    is a mode (the request is the rest) or the text is empty (`go` resumes); otherwise the suggestion the router
+    asks the user to confirm. `modes`: every mode of this install (default: AiDW's own)."""
+    modes = list(modes or MODE_SOURCES)
+    words = text.split(maxsplit=1)
+    if not words:
+        return "go", True
+    if words[0].lower() in modes:
+        return words[0].lower(), True
+    low = text.lower()
+    for name in modes:  # a skill mode named in the text (e.g. a context's)
+        if name not in MODE_SOURCES and re.search(rf"\b{re.escape(name)}\b", low):
+            return name, False
+    for mode, pattern, _ in ROUTER_RULES:
+        if mode in modes and re.search(pattern, low):
+            return mode, False
+    return "go", False
+
+
+def aidw_skill(plugin: str, b: dict, skill_dir: Path, provider: str = "claude") -> str:
+    """The single entry `/aidw <text>` (Codex: `$aidw`): the router, then the orchestrator's shared instructions."""
     codex = provider == "codex"
-    leave = "$aidw-exit" if codex else f"/{plugin}:exit"
-    survey = survey or mode == "survey"
-    lean = LEAN_MODES[mode] if mode in LEAN_MODES and not survey else None
-    fix = mode == "fix"
-    name = "survey" if survey else mode or "go"
-    go_cmd = "$aidw-go" if codex else f"/{plugin}:go"
-    done_cmd = "$aidw-done" if codex else f"/{plugin}:done"
-    request = "the text of the message that called this skill." if codex else "$ARGUMENTS"
-    workspace = "" if survey or lean else ("6. **Code:** the demand's worktree (section *Workspace*). Codex has no "
-                 "`EnterWorktree`: every task takes the worktree's absolute path. `worktree create` writes to the "
-                 "repository's `.git`, which the Codex sandbox leaves read-only: ask for approval (escalation) for "
-                 "that command and for any write outside the session folder (in Codex, AiDW installs no profile or "
-                 "rules). After creating the worktree, ask the user to reopen with "
-                 f"`{aidw} open --provider codex --demand <id>`." if codex else
-                 "6. **Code:** the demand's worktree (section *Workspace*); all of them live in the demand folder "
-                 "(`<worktree root>/<id>/<repository>`). If the session opened in that folder or in one of its "
-                 "worktrees (`demand` in `project detect`, e.g. `aidw open --demand`), stay where you are. Otherwise, "
-                 "in the desktop app, `mcp__ccd_directory__change_directory` to the worktree (one repository) or the "
-                 "demand folder (more than one); with no worktree (read-only, or repositories used in place, as in an "
-                 "imported demand), to the demand's state folder (`<State dir>/<id>`, which every demand has); in the "
-                 "terminal, `EnterWorktree` with the demand id. In the app, after moving (or when staying), "
-                 "add the Runtime *Session folders* with `mcp__ccd_directory__request_directory`, once per "
-                 "session, so plans and reports open in the app. The diff panel shows one repository "
-                 "at a time: `/"
-                 f"{plugin}:diff` switches to the next, `/{plugin}:diff <repo>` goes to one and `/{plugin}:diff exit` "
-                 "returns to the demand folder.")
-    description = (f"{PLUGIN_GUARD} {lean['description']}" if lean else
-                   f"{PLUGIN_GUARD} Fix after delivery on a demand that already has code (short path): a bug the QA "
-                   "team returned, a change asked on the PR or a small adjustment — the fix, a review of only the fix "
-                   "and a retest of the affected steps, with no new plan or Task." if fix else
-                   f"{PLUGIN_GUARD} Survey of a demand before implementing it: the AiDW orchestrator reads the "
-                   "card, an explorer validates each point in the code and maps the flow, and the result is the "
-                   "effort estimate, story points and complexity, with the open questions. Read-only." if survey else
-                   f"{PLUGIN_GUARD} Takes over this session as the AiDW orchestrator and runs a demand "
-                   "end to end: spec, tickets, agents, review and final review.")
-    survey_intro = [
-        "**Survey:** this call is the `survey` workflow (the procedure, the scale and the format are "
-        "below: there is no reference to read). The request is the card (id or link) or the demand's text (without "
-        "a card, the demand is `survey-<slug>`, a short slug of the text); with no request, ask which. Read-only: "
-        "no worktree, plan or code. "
-        "An existing demand: if it is in progress (has a plan), do the survey without changing its `step` or "
-        "`status`; if it already has `survey-<id>.md`, redo it against the current card, reusing the exploration "
-        "where nothing changed. Once done, orchestrator mode ends with it; to implement, the user calls "
-        f"`{'$aidw-go' if codex else '/' + plugin + ':go'} <id>`.", ""] if survey else (
-        [lean["intro"].format(go=go_cmd, done=done_cmd), ""] if lean else
-        [FIX_INTRO.format(go=go_cmd), ""] if fix else [])
-    return "\n".join([
-        "---", f"name: {CODEX_NS + name if codex else name}",
-        f"description: {json.dumps(description, ensure_ascii=False)}",
-        *([] if codex else ["disable-model-invocation: true"]), "---", "",
+    c = entry_commands(plugin, codex)
+    aidw = aidw_command(True)
+    rows = mode_rows(b, c["aidw"], codex)
+    skills = [m for m, *_ in rows if m not in MODE_SOURCES]
+    description = (f"{PLUGIN_GUARD} The AiDW entry: `{c['aidw']} <mode> <request>` starts that mode (go, fix, "
+                   "survey, pr-review, ask, investigate, card, refine, explain…); `" + c["aidw"] + " <text>` "
+                   "suggests the mode and asks.")
+    rules = [f"   {i}. {why} → `{mode}`" for i, (mode, _, why) in enumerate(ROUTER_RULES, 2)
+             if mode in MODE_SOURCES or mode in skills]
+    ask = ("a question in the chat with numbered options" if codex else
+           "AskUserQuestion (if it is deferred, load it with ToolSearch `select:AskUserQuestion`)")
+    skill_call = (f"read `{CODEX_SKILLS_HOME.as_posix()}/{CODEX_NS}<name>/SKILL.md` and follow it, with the request"
+                  if codex else f"call the skill `{plugin}:<name>` with the Skill tool, the request as its `args`")
+    bind = ("" if codex else
+            f"`{aidw} session bind --mode <mode> --request \"<the request, up to 200 characters, without quotes>\"`, "
+            "which turns on orchestrator mode in this session (status band, metrics and the mods' locks) in any "
+            "client; then ")
+    text = "\n".join([
+        "---", "name: aidw", f"description: {json.dumps(description, ensure_ascii=False)}",
+        *([] if codex else ['argument-hint: "[mode] <request>"', "disable-model-invocation: true"]), "---", "",
         f"<!-- {GENERATED_MARK} install; do not edit: change the sources and run `python aidw.py install`. -->", "",
-        "# AiDW survey" if survey else f"# {lean['title']}" if lean else
-        "# AiDW fix (short path)" if fix else "# AiDW orchestrator mode", "",
+        "# AiDW", "",
+        "User request (may be empty): " + ("the text of the message that called this skill, after `$aidw`."
+                                           if codex else "$ARGUMENTS"), "",
+        "## 1. Choose the mode", "",
+        "| Mode | Call | What it does |", "|---|---|---|",
+        *["| `{}` | `{}` | {} |".format(m, usage.replace("|", "\\|"), summary.replace("|", "\\|"))
+          for m, usage, summary in rows], "",
+        "- **The first word is a mode** of the table (any case): go straight to it; the request is the rest.",
+        "- **No request:** `go` (it resumes the demand of this folder or session, or asks which).",
+        "- **Otherwise,** suggest the mode by the first of these that matches the request:",
+        "   1. the name of a mode of the table that is not AiDW's own (a context's, e.g.) → that mode",
+        *rules,
+        f"   {len(rules) + 2}. anything else (a task to implement) → `go`",
+        f"  Then ask the user with {ask}: the suggestion first (recommended), then the two next most likely modes, "
+        "each with a short line from the table; the user may name another mode. The request stays the whole text. "
+        "Do not start anything before the answer.", "",
+        "## 2. Start the mode", "",
+        f"- **Orchestrator modes** (the ones with a file): {bind}read the mode's file, "
+        f"`{(skill_dir / 'modes').as_posix()}/<mode>.md`, and follow it with the request. "
+        f"`pr-review` is `go` with the request `pr <request>`{'' if codex else ' (`--mode go`)'}.",
+        ("- **`exit`:** read its file the same way and follow it; it does not enter orchestrator mode." if codex else
+         "- **`exit` and `diff`:** read the file the same way and follow it; they do not enter orchestrator mode."),
+        f"- **Skill modes** ({', '.join(f'`{s}`' for s in skills) or 'none in this install'}): {skill_call}. "
+        "No orchestrator mode.",
+        f"- `{c['list']}` and `{c['done']}` are commands of their own, not modes.", "",
+        "The sections below are the shared instructions of the orchestrator modes; they do not apply to `exit`, "
+        + ("" if codex else "`diff`, ") + "a skill mode or the commands of their own.", "",
+        b["common_md"].strip(), "",
+    ])
+    return codex_commands(text) if codex else text
+
+
+def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = "claude",
+              language: str = DEFAULT_LANGUAGE) -> str:
+    """`modes/<mode>.md` of the `aidw` skill: what the mode adds to the shared instructions."""
+    codex = provider == "codex"
+    c = entry_commands(plugin, codex)
+    aidw = aidw_command(True)
+    path = skill_dir / "modes" / f"{mode}.md"
+    head = f"<!-- {GENERATED_MARK} install; do not edit: change the sources and run `python aidw.py install`. -->"
+    if mode == "exit":
+        text = "\n".join([
+            head, "", "# Leave orchestrator mode", "",
+            "Leave AiDW orchestrator mode. If a demand is open in this session, record where it stopped: "
+            f"`{aidw} demand set <id> --status paused --note \"<next step>\"` and, if it helps, a short `state.md` "
+            "in its folder. "
+            + ("" if codex else f"Finally, `{aidw} session unbind`, which takes the session out of the mode (in the "
+               "terminal, the hook does not receive the slash command). ")
+            + f"Then answer normally, without the orchestrator rules, until `{c['aidw']}` is called again "
+            f"(`{c['aidw']} go` resumes from the recorded step). Answer the user in {language_label(language)}.", ""])
+        return codex_commands(text) if codex else text
+    if mode == "diff":
+        return diff_mode(plugin, language)
+    m = b["modes"][mode]
+    lean = bool(m.get("roles"))
+    survey = mode == "survey"
+    skill_md = (skill_dir / "SKILL.md").as_posix()
+    request = "The request is the text the router gave this mode (may be empty)."
+    lines = [
+        head, "", f"# {m['title']}", "",
         f"From this message on you are the AiDW orchestrator in this session, until the user calls "
-        f"`{leave}`, closes the task with `{'$aidw-done' if codex else '/' + plugin + ':done'}` or asks to stop. "
-        "User request (may be empty): " + request, "",
-        *survey_intro,
-        f"After a conversation compaction, reread `{skill_path.as_posix()}` before continuing.", "",
+        f"`{c['aidw']} exit`, closes the task with `{c['done']}` or asks to stop. {request}", "",
+        *([m["intro"], ""] if m["intro"] else []),
+    ]
+    if m.get("base"):
+        base = skill_dir / "modes" / f"{m['base']}.md"
+        lines += [
+            f"Now read `{base.as_posix()}` and follow it with this request: its steps and everything after them; the "
+            "text above replaces what it says otherwise.", "",
+            f"After a conversation compaction, reread `{skill_md}`, this file (`{path.as_posix()}`) and "
+            f"`{base.as_posix()}` before continuing.", ""]
+        return codex_commands("\n".join(lines)) if codex else "\n".join(lines)
+    workspace = "" if lean else (
+        "6. **Code:** the demand's worktree (section *Workspace*). Codex has no "
+        "`EnterWorktree`: every task takes the worktree's absolute path. `worktree create` writes to the "
+        "repository's `.git`, which the Codex sandbox leaves read-only: ask for approval (escalation) for "
+        "that command and for any write outside the session folder (in Codex, AiDW installs no profile or "
+        "rules). After creating the worktree, ask the user to reopen with "
+        f"`{aidw} open --provider codex --demand <id>`." if codex else
+        "6. **Code:** the demand's worktree (section *Workspace*); all of them live in the demand folder "
+        "(`<worktree root>/<id>/<repository>`). If the session opened in that folder or in one of its "
+        "worktrees (`demand` in `project detect`, e.g. `aidw open --demand`), stay where you are. Otherwise, "
+        "in the desktop app, `mcp__ccd_directory__change_directory` to the worktree (one repository) or the "
+        "demand folder (more than one); with no worktree (read-only, or repositories used in place, as in an "
+        "imported demand), to the demand's state folder (`<State dir>/<id>`, which every demand has); in the "
+        "terminal, `EnterWorktree` with the demand id. In the app, after moving (or when staying), "
+        "add the Runtime *Session folders* with `mcp__ccd_directory__request_directory`, once per "
+        "session, so plans and reports open in the app. The diff panel shows one repository "
+        f"at a time: `{c['aidw']} diff` switches to the next, `{c['aidw']} diff <repo>` goes to one and "
+        f"`{c['aidw']} diff exit` returns to the demand folder.")
+    lines += [
+        f"After a conversation compaction, reread `{skill_md}` and this file (`{path.as_posix()}`) before "
+        "continuing.", "",
         "## When called: open or resume the demand", "",
         f"1. Run `{aidw} project detect --json` (current folder) and `{aidw} demand list --active --json`"
         + ("." if codex else
-           f"; and `{aidw} session bind`, which turns on orchestrator mode in this session (status band, metrics "
-           "and the mods' locks) in any client. Once the demand is chosen, `session bind --demand <id>` "
-           "(`demand set` already binds the demand it writes)."),
+           ". Once the demand is chosen, `session bind --demand <id>` (`demand set` already binds the demand it "
+           "writes)."),
         ("2. **Which demand:** the id this call gives (above). An active demand of this mode that matches the "
-         "request (`demand list --active`) is resumed instead of opening another." if lean else
-        "2. **Which demand:** the one in the request, if it names one (e.g. `1234` → `us-1234`, `bug-5678`); "
-        "otherwise the folder's (`demand`, when the chat is in a worktree); otherwise the only active one in this "
-        "repository. More than one candidate, or none and no request: ask the user, with the options. **Demand "
-        "without a card** (a free-form improvement, a text request): the id is `<type>-<slug>`, the conventional "
-        "commits type (`feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `chore`) and a short slug of the "
-        "request, e.g. `feat-panel-v5`, `fix-terminal-registry`; if it already exists, `-2`."),
-        *(["3. **Resume:** if the demand already has `demand.json`, do not start over: read only what its folder "
+         "request (`demand list --active`) is resumed instead of opening another." if lean and not survey else
+         "2. **Which demand:** the one in the request, if it names one (e.g. `1234` → `us-1234`, `bug-5678`); "
+         "otherwise the folder's (`demand`, when the chat is in a worktree); otherwise the only active one in this "
+         "repository. More than one candidate, or none and no request: ask the user, with the options. **Demand "
+         "without a card** (a free-form improvement, a text request): the id is `<type>-<slug>`, the conventional "
+         "commits type (`feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `chore`) and a short slug of the "
+         "request, e.g. `feat-panel-v5`, `fix-terminal-registry`; if it already exists, `-2`."),
+        *(["3. **Resume:** if the demand already has `survey-<id>.md`, read only it and what changed on the card; "
+           "what the exploration already answered does not go back to the explorer.",
+           f"4. **New:** `{aidw} demand set <id> --status active --step UNDERSTAND --title \"<title>\"` and follow "
+           "the steps (*STEPS*)."] if survey else
+          ["3. **Resume:** if the demand already has `demand.json`, do not start over: read only what its folder "
            "already has (the summary, the newest report, `learnings-<id>.md`) and continue from the recorded step; "
            "what an exploration already answered does not go back to the explorer.",
            f"4. **New:** `{aidw} demand set <id> --status active --step UNDERSTAND --title \"<title>\"` and follow "
-           "the steps (*STEPS*)."] if lean else
-          ["3. **Resume:** if the demand already has `survey-<id>.md`, read only it and what changed on the card; "
-           "what the exploration already answered does not go back to the explorer.",
-           f"4. **New:** `{aidw} demand set <id> --status active --step UNDERSTAND --title \"<title>\"` and follow "
-           "the steps (*STEPS*)."] if survey else [
+           "the steps (*STEPS*)."] if lean else [
         "3. **Resume:** if the demand already has `demand.json`, **do not start over** — read its folder (plan, "
         "triages, reviews, `state.md`) and continue from the recorded step (`step`). Exception: a demand that only "
         "had a survey (`survey-<id>.md` and no plan), called to implement: close the survey with "
@@ -2591,25 +2692,10 @@ def orchestrator_skill(plugin: str, ctx: dict | None, orchestrator_md: str, skil
         f"5. **At each step** (each action of *NEXT ACTION*): `{aidw} demand set <id> --step <ACTION>`; at the "
         "end, `--status done`. A read-only request (explain, analyze) does not open a demand."]),
         *([workspace] if workspace else []), "",
-        orchestrator_md.strip(), "",
-    ])
-
-
-def exit_skill(plugin: str, provider: str = "claude", language: str = DEFAULT_LANGUAGE) -> str:
-    codex = provider == "codex"
-    description = f"{PLUGIN_GUARD} Ends AiDW orchestrator mode in this session."
-    return "\n".join([
-        "---", f"name: {CODEX_NS + 'exit' if codex else 'exit'}", f"description: {json.dumps(description, ensure_ascii=False)}",
-        *([] if codex else ["disable-model-invocation: true"]), "---", "",
-        "Leave AiDW orchestrator mode. If a demand is open in this session, record where it stopped: "
-        f"`{aidw_command(True)} demand set <id> --status paused --note \"<next step>\"` and, if it helps, a "
-        "short `state.md` in its folder. "
-        + ("" if codex else f"Finally, `{aidw_command(True)} session unbind`, which takes the session out of the "
-           "mode (in the terminal, the hook does not receive the slash command). ")
-        + "Then answer normally, without the orchestrator rules, until "
-        f"`{'$aidw-go' if codex else '/' + plugin + ':go'}` is called again (it resumes from the recorded "
-        f"step). Answer the user in {language_label(language)}.", "",
-    ])
+        m["md"].strip(), "",
+    ]
+    text = "\n".join(lines)
+    return codex_commands(text) if codex else text
 
 
 def list_skill(plugin: str, provider: str = "claude", language: str = DEFAULT_LANGUAGE) -> str:
@@ -2617,7 +2703,7 @@ def list_skill(plugin: str, provider: str = "claude", language: str = DEFAULT_LA
     Outside orchestrator mode: no agent, no flow; it only reads demand.json and, with the user's OK, sets a status."""
     codex = provider == "codex"
     aidw = aidw_command(True)
-    go = "$aidw-go" if codex else f"/{plugin}:go"
+    go = "$aidw go" if codex else f"/{plugin} go"
     done = "$aidw-done" if codex else f"/{plugin}:done"
     description = (f"{PLUGIN_GUARD} Lists the unfinished demands of the active context (not closed by done or "
                    "dropped), grouped by whose turn it is, and closes the abandoned ones as dropped with the user's OK.")
@@ -2650,18 +2736,14 @@ def list_skill(plugin: str, provider: str = "claude", language: str = DEFAULT_LA
     ])
 
 
-def diff_skill(plugin: str, language: str = DEFAULT_LANGUAGE) -> str:
-    """Claude only: the diff panel follows the session folder, and Codex has no `EnterWorktree`."""
+def diff_mode(plugin: str, language: str = DEFAULT_LANGUAGE) -> str:
+    """`/aidw diff`, Claude only: the diff panel follows the session folder, and Codex has no `EnterWorktree`. It
+    does not leave the chat or orchestrator mode."""
     aidw = aidw_command(True)
-    description = (f"{PLUGIN_GUARD} Switches the repository the diff panel shows, without leaving the chat or "
-                   "orchestrator mode: with no argument it goes to the demand's next repository (in a cycle), with "
-                   "a name it goes to that one, and `exit` returns to the demand folder. Use when the user asks to "
-                   "see the diff of a demand repository.")
     return "\n".join([
-        "---", "name: diff", f"description: {json.dumps(description, ensure_ascii=False)}", "---", "",
         f"<!-- {GENERATED_MARK} install; do not edit: change the sources and run `python aidw.py install`. -->", "",
         "# Diff per demand repository", "",
-        "Request (may be empty): $ARGUMENTS", "",
+        "The request is the text after `diff` (may be empty).", "",
         f"1. **Where the chat is:** `{aidw} project detect --json` in the current folder. `demand` is the demand (in "
         "the worktree or the demand folder); otherwise, this session's demand; otherwise `demand list --active "
         "--json`, and ask if there is more than one.",
@@ -2689,7 +2771,7 @@ def diff_skill(plugin: str, language: str = DEFAULT_LANGUAGE) -> str:
         "`name: \"<demand>/<folder>\"` (e.g. `us-123/App.Front`); the AiDW hook returns the "
         "path. Do not use `path`: Claude only accepts a worktree of the repository where the chat opened.",
         f"6. Answer in {language_label(language)}, in up to 3 lines: where the chat is now (repository and branch, or the demand folder), "
-        "`git -C <path> diff --stat <base>...HEAD` summarized and the next one in the cycle (`/" + plugin + ":diff`). "
+        "`git -C <path> diff --stat <base>...HEAD` summarized and the next one in the cycle (`/" + plugin + " diff`). "
         "The diff panel shows that repository; in the demand folder it is empty. Orchestrator mode continues: the "
         "adjustments the user points out enter the flow as always (triage and a task for the agent, with the "
         "absolute path).",
@@ -2725,13 +2807,7 @@ def build_plugin(cfg: dict, catalog: dict, rep: Report) -> dict | None:
             put(f"{base}/agents/{name}.md",
                 render_claude_subagent(role, a, g["meta"], g["prompt"], v["effort"], name, ctx, b["servers"],
                                        v["model"], ns=f"{plugin}:", guard=PLUGIN_GUARD))
-    used = set(resolved[ORCHESTRATOR]["skills"])
-    for a in resolved.values():
-        if a["enabled"]:
-            used |= set(a["skills"])
-    used |= {n for n, d in b["skills"].items() if is_admin_skill(d / "SKILL.md")}
-    for name in sorted(used & set(b["skills"])):
-        src = b["skills"][name]
+    for name, src in shipped_skills(b).items():
         for f in sorted(src.rglob("*")):
             if f.is_file():
                 data = f.read_bytes()
@@ -2740,21 +2816,12 @@ def build_plugin(cfg: dict, catalog: dict, rep: Report) -> dict | None:
                 elif f.suffix == ".md":  # skill references (e.g. context/references/*.md) also use {{root}}
                     data = data.replace(b"{{root}}", ROOT.as_posix().encode("utf-8"))
                 files[f"{base}/skills/{name}/{f.relative_to(src).as_posix()}"] = data
-    put(f"{base}/skills/go/SKILL.md",
-        orchestrator_skill(plugin, ctx, b["orchestrator_md"], plugin_dir / "skills" / "go" / "SKILL.md"))
-    put(f"{base}/skills/survey/SKILL.md",
-        orchestrator_skill(plugin, ctx, b["survey_md"], plugin_dir / "skills" / "survey" / "SKILL.md",
-                           survey=True))
-    put(f"{base}/skills/fix/SKILL.md",
-        orchestrator_skill(plugin, ctx, b["orchestrator_md"], plugin_dir / "skills" / "fix" / "SKILL.md", mode="fix"))
-    for mode in LEAN_MODES:
-        if mode != "survey":
-            put(f"{base}/skills/{mode}/SKILL.md",
-                orchestrator_skill(plugin, ctx, b["modes_md"][mode], plugin_dir / "skills" / mode / "SKILL.md",
-                                   mode=mode))
-    put(f"{base}/skills/exit/SKILL.md", exit_skill(plugin, language=ui_language(cfg)))
+    skill_dir = plugin_dir / "skills" / "aidw"
+    put(f"{base}/skills/aidw/SKILL.md", aidw_skill(plugin, b, skill_dir))
+    for mode in MODE_SOURCES:
+        if mode != "pr-review":
+            put(f"{base}/skills/aidw/modes/{mode}.md", mode_file(mode, plugin, b, skill_dir, language=ui_language(cfg)))
     put(f"{base}/skills/list/SKILL.md", list_skill(plugin, language=ui_language(cfg)))
-    put(f"{base}/skills/diff/SKILL.md", diff_skill(plugin, language=ui_language(cfg)))
     for name, r in b["orchestrator_refs"].items():
         put(f"{base}/reference/{name}.md", r["content"])
     py = f'python "{ROOT.as_posix()}/aidw.py"'
@@ -3041,7 +3108,7 @@ def install(cfg: dict, catalog: dict, dry: bool, force: bool, skip_cli: bool, wi
         return False
     save_manifest(cli_done=True)
     print(f"\nDone{' (nothing was changed: dry-run)' if dry else ''}. In any folder, open a new chat and "
-          f"call /{plugin}:go <demand>.")
+          f"call /{plugin} <demand or text>.")
     return True
 
 
@@ -3115,7 +3182,7 @@ def check_global_install(cfg: dict, catalog: dict, rep: Report) -> None:
     heading("Global install (Claude)")
     manifest = load_manifest()
     if not manifest:
-        rep.info("not installed yet: run `python aidw.py install` so `/aidw:go` shows up in any folder")
+        rep.info("not installed yet: run `python aidw.py install` so `/aidw` shows up in any folder")
         return
     plugins = manifest.get("plugins") or []
     if not plugins or not isinstance(manifest.get("settings"), dict):
@@ -3803,7 +3870,7 @@ def demand_set(cfg: dict, demand: str, step: str = "", status: str = "", title: 
 
 def exclude_root_claude_md(folder: Path) -> None:
     """Demand folder inside the AiDW root: a chat opened there would load the project-mode CLAUDE.md on top of the
-    go skill, the same rules twice. The folder's `.claude/settings.json` (read from the session folder)
+    `aidw` skill, the same rules twice. The folder's `.claude/settings.json` (read from the session folder)
     excludes the root one; whatever is already in the file stays."""
     try:
         folder.resolve().relative_to(ROOT)
@@ -3880,9 +3947,9 @@ def print_demand_groups(demands: list[dict], stale_days: int) -> None:
 # Orchestrator session ↔ demand (state/sessions.json)
 # ---------------------------------------------------------------------------
 # The registry says the session is in orchestrator mode and which demand (context, id and folder) it drives; the
-# aidw-mods read its folder without guessing the demand from the text. The /aidw:go hook turns the mode on where the
-# client sends the command to the hook (the app); the go skill's `session bind` turns it on in any client (the
-# terminal does not send the slash command).
+# aidw-mods read its folder without guessing the demand from the text. The `/aidw` router turns the mode on with
+# `session bind --mode <mode>` once the mode is chosen (in any client); `/aidw exit` and `/aidw:done` turn it off
+# (`session unbind`, and the hook where the client sends it the command).
 
 SESSION_ENV = "CLAUDE_CODE_SESSION_ID"
 
@@ -3925,6 +3992,15 @@ def session_command(cfg: dict, args: argparse.Namespace) -> int:
     else:
         ctx = load_context(cfg, Report(quiet=True))
         fields: dict = {}
+        if args.mode:  # the mode the session resumes with after a compaction (the `aidw` skill's modes/<mode>.md)
+            mode = args.mode.strip().lower()
+            if not MODE_SOURCES.get(mode):
+                print(json.dumps({"ok": False, "error": f"{mode!r} is not an orchestrator mode (valid: "
+                                  f"{', '.join(m for m, p in MODE_SOURCES.items() if p)})"}, ensure_ascii=False))
+                return 1
+            fields["mode"] = mode
+        if args.request is not None:
+            fields["argument"] = args.request.strip()[:200]
         if args.demand:
             demand = args.demand.strip().lower()
             path = demand_path(ctx, demand)
@@ -3932,7 +4008,7 @@ def session_command(cfg: dict, args: argparse.Namespace) -> int:
                 print(json.dumps({"ok": False, "error": f"demand {demand!r} has no demand.json in "
                                   f"{state_dir(ctx).as_posix()} (create it with `demand set`)"}, ensure_ascii=False))
                 return 1
-            fields = {"context": ctx["name"] if ctx else None, "demand": demand, "folder": path.parent.as_posix()}
+            fields |= {"context": ctx["name"] if ctx else None, "demand": demand, "folder": path.parent.as_posix()}
 
         def change(sessions: dict) -> None:
             entry = sessions.get(session) or {
@@ -4033,7 +4109,7 @@ def build_codex_install(cfg: dict, catalog: dict, rep: Report) -> dict | None:
     (no rules, hooks or profile; see docs/claude-and-codex.md)."""
     ccfg = json.loads(json.dumps(cfg))
     ccfg["provider"]["name"], ccfg["delegation"]["mode"] = "codex", "native"
-    ref_dir = CODEX_SKILLS_HOME / f"{CODEX_NS}go" / "reference"
+    ref_dir = CODEX_SKILLS_HOME / "aidw" / "reference"
     sub = Report(quiet=True)  # warnings about another provider's models are expected here (the Codex tier applies)
     b = build(ccfg, catalog, sub, ns=CODEX_NS, ref_dir=ref_dir)
     for e in sub.errors:
@@ -4048,10 +4124,7 @@ def build_codex_install(cfg: dict, catalog: dict, rep: Report) -> dict | None:
         for name, v in a["variants"].items():  # the default and each exception, model and effort pinned
             files[CODEX_AGENTS_HOME / f"{CODEX_NS}{name}.toml"] = render_codex_role(
                 a, meta, g["prompt"], name, v["model"], v["effort"], ns=CODEX_NS).encode("utf-8")
-    used = set(resolved[ORCHESTRATOR]["skills"]) | {n for a in resolved.values() if a["enabled"] for n in a["skills"]}
-    used |= {n for n, d in b["skills"].items() if is_admin_skill(d / "SKILL.md")}
-    for name in sorted(used & set(b["skills"])):
-        src = b["skills"][name]
+    for name, src in shipped_skills(b).items():
         for f in sorted(src.rglob("*")):
             if f.is_file():
                 data = f.read_bytes()
@@ -4062,25 +4135,15 @@ def build_codex_install(cfg: dict, catalog: dict, rep: Report) -> dict | None:
                 files[CODEX_SKILLS_HOME / f"{CODEX_NS}{name}" / f.relative_to(src)] = data
         if read_frontmatter(src / "SKILL.md")[0].get("disable-model-invocation") == "true":  # only when invoked
             files[CODEX_SKILLS_HOME / f"{CODEX_NS}{name}" / "agents" / "openai.yaml"] = CODEX_NO_IMPLICIT.encode("utf-8")
-    orq = CODEX_SKILLS_HOME / f"{CODEX_NS}go"
-    files[orq / "SKILL.md"] = orchestrator_skill(plugin_name(), ctx, b["orchestrator_md"], orq / "SKILL.md",
-                                                 provider="codex").encode("utf-8")
-    files[orq / "agents" / "openai.yaml"] = CODEX_NO_IMPLICIT.encode("utf-8")
-    survey = CODEX_SKILLS_HOME / f"{CODEX_NS}survey"
-    files[survey / "SKILL.md"] = orchestrator_skill(plugin_name(), ctx, b["survey_md"], survey / "SKILL.md",
-                                                    provider="codex", survey=True).encode("utf-8")
-    files[survey / "agents" / "openai.yaml"] = CODEX_NO_IMPLICIT.encode("utf-8")
-    for mode in ("fix", *(m for m in LEAN_MODES if m != "survey")):
-        folder = CODEX_SKILLS_HOME / f"{CODEX_NS}{mode}"
-        md = b["orchestrator_md"] if mode == "fix" else b["modes_md"][mode]
-        files[folder / "SKILL.md"] = orchestrator_skill(plugin_name(), ctx, md, folder / "SKILL.md", provider="codex",
-                                                        mode=mode).encode("utf-8")
-        files[folder / "agents" / "openai.yaml"] = CODEX_NO_IMPLICIT.encode("utf-8")
+    entry = CODEX_SKILLS_HOME / "aidw"
+    files[entry / "SKILL.md"] = aidw_skill(plugin_name(), b, entry, provider="codex").encode("utf-8")
+    files[entry / "agents" / "openai.yaml"] = CODEX_NO_IMPLICIT.encode("utf-8")
+    for mode in MODE_SOURCES:
+        if mode not in ("pr-review", "diff"):  # diff: Claude only
+            files[entry / "modes" / f"{mode}.md"] = mode_file(mode, plugin_name(), b, entry, provider="codex",
+                                                              language=ui_language(cfg)).encode("utf-8")
     for name, r in b["orchestrator_refs"].items():
         files[ref_dir / f"{name}.md"] = r["content"].encode("utf-8")
-    leave = CODEX_SKILLS_HOME / f"{CODEX_NS}exit"
-    files[leave / "SKILL.md"] = exit_skill(plugin_name(), provider="codex", language=ui_language(cfg)).encode("utf-8")
-    files[leave / "agents" / "openai.yaml"] = CODEX_NO_IMPLICIT.encode("utf-8")
     listing = CODEX_SKILLS_HOME / f"{CODEX_NS}list"
     files[listing / "SKILL.md"] = list_skill(plugin_name(), provider="codex", language=ui_language(cfg)).encode("utf-8")
     files[listing / "agents" / "openai.yaml"] = CODEX_NO_IMPLICIT.encode("utf-8")
@@ -4141,7 +4204,7 @@ def install_codex(cfg: dict, catalog: dict, dry: bool, force: bool) -> bool:
     rep.info("in Codex, AiDW is only agents and skills: no rules, hooks, guard, profile or per-agent MCP "
              "(docs/claude-and-codex.md)")
     print(f"\nDone{' (nothing was changed: dry-run)' if dry else ''}. In Codex: `python aidw.py open --provider codex` "
-          "and call $aidw-go <demand>.")
+          "and call $aidw <demand or text>.")
     return not rep.errors
 
 
@@ -4208,7 +4271,7 @@ def open_command(cfg: dict, provider: str, demand: str, path: str, print_only: b
                  repo: str = "", app: bool = False) -> int:
     """Opens Claude or Codex right in the demand folder (its worktree) — Codex with `multi_agent_v2` — and, with
     `--demand`, calls the orchestrator to resume the demand (the session's first message). A demand with more than
-    one repository: the session opens in the demand folder, which holds the worktrees (`/aidw:diff` switches the
+    one repository: the session opens in the demand folder, which holds the worktrees (`/aidw diff` switches the
     diff panel between them); with `--repo`, or with old-format worktrees, in that worktree (default: the first one
     created), and the others come in through `--add-dir`."""
     target = Path(path).resolve() if path else Path.cwd()
@@ -4245,7 +4308,7 @@ def open_command(cfg: dict, provider: str, demand: str, path: str, print_only: b
         manifest = load_manifest()
         installed = bool(manifest.get("codex")) if provider == "codex" else bool(manifest.get("plugins"))
         if orchestrate and installed:
-            prompt = f"$aidw-go {demand}" if provider == "codex" else f"/{plugin_name()}:go {demand}"
+            prompt = f"$aidw go {demand}" if provider == "codex" else f"/{plugin_name()}:aidw go {demand}"
         elif orchestrate:
             print(f"[warn]  AiDW is not installed in {provider} (`aidw.py install --provider {provider}`): "
                   "opening without calling the orchestrator")
@@ -4255,7 +4318,7 @@ def open_command(cfg: dict, provider: str, demand: str, path: str, print_only: b
         return 1
     if app:  # Codex desktop app: opens the folder as a workspace; the conversation starts empty
         cmd = [exe, "app", str(target)]
-        print(f"[ok]    in the app, start the conversation with `{prompt or '$aidw-go <demand>'}`")
+        print(f"[ok]    in the app, start the conversation with `{prompt or '$aidw go <demand>'}`")
         print(f"Opening the Codex app in {target}: {subprocess.list2cmdline([Path(exe).stem, *cmd[1:]])}")
         return 0 if print_only else subprocess.run(cmd, cwd=target).returncode
     if provider == "codex":  # no AiDW profile: only the subagent and the AiDW folder (demand artifacts) allowed
@@ -4268,7 +4331,7 @@ def open_command(cfg: dict, provider: str, demand: str, path: str, print_only: b
         print(f"[ok]    the demand has {len(extra) + 1} worktrees: the session opens in {target} and the others come "
               "in through --add-dir (switch with --repo)")
     elif demand and not (target / ".git").exists():
-        print(f"[ok]    demand folder {target}: the worktrees are inside; /aidw:diff switches the diff panel "
+        print(f"[ok]    demand folder {target}: the worktrees are inside; /aidw diff switches the diff panel "
               "between them")
     if prompt:
         cmd.append(prompt)
@@ -4544,7 +4607,7 @@ def context_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
                              ensure_ascii=False, indent=2))
             return 0
         if not items:
-            print("No context in contexts/. Create one with `/aidw:context create` (or `aidw.py context create`).")
+            print("No context in contexts/. Create one with `/aidw context create` (or `aidw.py context create`).")
         for c in items:
             mark = "*" if c["active"] else " "
             if not c["ok"]:
@@ -6530,6 +6593,10 @@ def main() -> int:
     ss = p_ss.add_subparsers(dest="ss_action", required=True)
     s_bind = ss.add_parser("bind", help="registers the session in orchestrator mode (and the demand it drives)")
     s_bind.add_argument("--demand", help="demand id in the active context (the folder with demand.json)")
+    s_bind.add_argument("--mode", help="the orchestrator mode the `/aidw` router chose (go, fix, survey, ask…): the "
+                                       "session resumes with it after a compaction")
+    s_bind.add_argument("--request", help="the user's request, as the router received it (a reminder after a "
+                                          "compaction; up to 200 characters)")
     ss.add_parser("unbind", help="takes the session out of orchestrator mode")
     for s in ss.choices.values():
         s.add_argument("--session", help=f"session id (default: ${SESSION_ENV})")
@@ -6639,9 +6706,9 @@ def main() -> int:
         if not ok:
             print("\nFix the errors above and run setup again.")
         elif cfg["provider"]["name"] == "claude":
-            print("\nNext step: `python aidw.py install`, then open a new Claude Code chat and call `/aidw:go`.")
+            print("\nNext step: `python aidw.py install`, then open a new Claude Code chat and call `/aidw`.")
         else:
-            print("\nNext step: `python aidw.py install --provider codex`, then open Codex and call `$aidw-go`.")
+            print("\nNext step: `python aidw.py install --provider codex`, then open Codex and call `$aidw`.")
         return 0 if ok else 1
 
     if cfg is None:

@@ -1,3 +1,18 @@
+---
+title: AiDW survey
+summary: Survey before implementing: validates the card in the code and estimates effort, story points and complexity. Read-only.
+args: <card or text>
+roles: explorer
+inline: survey, levantamento, estimation-scale, regua-estimativa
+---
+
+**Survey:** this call is the `survey` workflow (the procedure, the scale and the format are below: there is no
+reference to read). The request is the card (id or link) or the demand's text (without a card, the demand is
+`survey-<slug>`, a short slug of the text); with no request, ask which. Read-only: no worktree, plan or code. An
+existing demand: if it is in progress (has a plan), do the survey without changing its `step` or `status`; if it
+already has `survey-<id>.md`, redo it against the current card, reusing the exploration where nothing changed. Once
+done, orchestrator mode ends with it; to implement, the user calls `/aidw go <id>`.
+
 # ROLE
 
 You are the orchestrator of the AiDW multi-agent system for a **survey**: understand a demand and estimate it
@@ -25,7 +40,7 @@ question an answer of the user raised — and then the agent's default, with onl
 
 `UNDERSTAND` → `EXPLORE` → `ESTIMATE` → `FINAL_REVIEW`; every step: `python "{{root}}/aidw.py" demand set <id> --step <STEP>`.
 The survey stays in `FINAL_REVIEW` with status `active` while the user answers the open questions; it is never closed
-here. `DONE` comes only from `/aidw:done` or when `/aidw:go <id>` takes the demand into implementation (decision, 03/11).
+here. `DONE` comes only from `/aidw:done` or when `/aidw go <id>` takes the demand into implementation (decision, 03/11).
 The explorer ends with `"state"`: `exploration_complete` → `ESTIMATE`; `environment_blocked` → fix it yourself when you
 can, otherwise take it to the user (never redo the task for it). A missing `state` is a failed result: delegate once
 more asking only for the missing JSON.
@@ -33,7 +48,7 @@ more asking only for the missing JSON.
 **After the estimate**, the user answers open questions in chat or
 asks for adjustments: update `survey-<id>.md` (an answered question goes to *Answered*; say whether the estimate
 changed) and the note (`demand set <id> --note "survey: <SP> SP, <min>–<max> h"`). To implement the demand, the
-user calls `/aidw:go <id>`: this prompt is only the survey.
+user calls `/aidw go <id>`: this prompt is only the survey.
 
 **Knowledge** (when the Runtime lists a knowledge base) — so nobody rediscovers what earlier demands learned.
 - **Start:** `python "{{root}}/aidw.py" kb search <2–3 terms of the card>` (a short list) and, in `summary-<id>.md`, a

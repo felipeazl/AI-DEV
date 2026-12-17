@@ -72,9 +72,9 @@ In the desktop app, after moving (or when the chat already opened in the demand 
 The app's diff panel shows the repository of the session's current folder. In a demand with several repositories:
 
 ```text
-/aidw:diff            ← goes to the demand's next repository, in a cycle
-/aidw:diff front      ← goes straight to one (by folder name; a fragment works)
-/aidw:diff exit       ← back to the demand folder
+/aidw diff            ← goes to the demand's next repository, in a cycle
+/aidw diff front      ← goes straight to one (by folder name; a fragment works)
+/aidw diff exit       ← back to the demand folder
 ```
 
 The chat, the conversation context and orchestrator mode continue: point at something in the front end, switch to the
@@ -85,20 +85,20 @@ back-end diff").
 - **Terminal:** `ExitWorktree` and `EnterWorktree` with `<demand>/<folder>`; `exit` returns to where the session opened.
 - **Codex:** not available (there is no way to change the session folder).
 
-Without worktrees (repositories used in place), `/aidw:diff` walks the `repos` of `demand.json` and `exit` returns to
+Without worktrees (repositories used in place), `/aidw diff` walks the `repos` of `demand.json` and `exit` returns to
 the demand's state folder. The app's extra folders (the folder button with +) grant access to another folder, but the
-diff panel does not show them: use `/aidw:diff`.
+diff panel does not show them: use `/aidw diff`.
 
 ## Open and resume
 
 ```powershell
-python aidw.py open --demand 1234                    # opens Claude in the demand, already calling /aidw:go
+python aidw.py open --demand 1234                    # opens Claude in the demand, already calling /aidw go
 python aidw.py open --demand 1234 --repo App.Front   # in one repository; the others come in through --add-dir
 python aidw.py open --provider codex --demand 1234   # Codex in the worktree, with multi_agent_v2 and the AiDW folder
 python aidw.py open --demand 1234 --no-orchestrate   # only opens, without calling the orchestrator
 ```
 
-`1234` finds `us-1234`. In the chat, `/aidw:go` with no argument in a worktree folder finds the demand and continues
+`1234` finds `us-1234`. In the chat, `/aidw go` with no argument in a worktree folder finds the demand and continues
 from the recorded step.
 
 ## Inspect and clean up

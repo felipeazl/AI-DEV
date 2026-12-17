@@ -24,7 +24,7 @@ describe('aba Geral', () => {
     const impl = nextStep(snap({ id: 'us-1', step: 'IMPLEMENT' }))
     expect(impl.you).toBe(false)
     expect(impl.text).toContain('implementando')
-    expect(nextStep(snap({ id: 'us-1', step: 'REVIEW', status: 'paused' })).text).toContain('/aidw:go us-1')
+    expect(nextStep(snap({ id: 'us-1', step: 'REVIEW', status: 'paused' })).text).toContain('/aidw go us-1')
     expect(nextStep(snap({ id: 'us-1', step: 'DONE' })).text).toContain('Concluída')
     const dropped = nextStep(snap({ id: 'us-1', step: 'PLAN', status: 'dropped' }))
     expect([dropped.you, dropped.text]).toEqual([false, expect.stringContaining('--status active')])

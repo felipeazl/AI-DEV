@@ -13,17 +13,17 @@ English; [configuration.md](configuration.md#language)).
 
 The AiDW mods are on **only in orchestrator mode**:
 
-- **On:** `/aidw:go`, `/aidw:survey`, `/aidw:fix`, `/aidw:ask`, `/aidw:investigate`, `/aidw:card`, `/aidw:kb-review`, `/aidw:refine` or `/aidw:explain`
-  register the session in `state/sessions.json`, and `aidw-mods` checks that registry on every message and, while the
-  session is off, every 5 s (so a `session bind` in the middle of a turn, as in a session started by another one, turns
-  the strip on without a new message). The skill
-  writes it with `aidw.py session bind` (reads `CLAUDE_CODE_SESSION_ID`), and so does the guard hook where the client
-  sends it the slash command (the desktop app does, the terminal does not).
+- **On:** once `/aidw` has chosen an orchestrator mode (`go`, `fix`, `survey`, `ask`, `investigate`, `card`,
+  `kb-review`, `refine`, `explain`), its router registers the session in `state/sessions.json` with
+  `aidw.py session bind --mode <mode>` (reads `CLAUDE_CODE_SESSION_ID`), and `aidw-mods` checks that registry on every
+  message and, while the session is off, every 5 s (so a `session bind` in the middle of a turn, as in a session
+  started by another one, turns the strip on without a new message). `/aidw exit` and `/aidw:done` take it out
+  (`session unbind`, and the guard hook where the client sends it the slash command).
 - **Which demand:** the registry keeps the context, the id and the demand folder (`session bind --demand <id>`, and
   every `demand set` in a registered session). The mod reads the folder from there, without guessing the demand from
   the text, so any id works. With no demand in the registry, the chat's folder counts when it opened in the demand or
   one of its worktrees.
-- **Off:** `/aidw:exit` or `/aidw:done` remove the session from the registry, and the panels close.
+- **Off:** `/aidw exit` or `/aidw:done` remove the session from the registry, and the panels close.
 
 Outside orchestrator mode they do not block, record, filter or show anything.
 
@@ -67,7 +67,7 @@ AiDW us-1234 Review ● waits for you        context ▰▰▰▱▱ 41% · 82k 
    and the plan's usage windows (7d and 5h), each with a thin bar.
 2. **Running agents**, one card each: name, model and effort, elapsed time, label and the tokens of its latest
    response. With no agent, the line does not appear. When the cards do not fit in one line, they become a list.
-3. **The buttons** **Diff** (runs `/aidw:diff`, when the demand has a repository), **General**, **Metrics** and
+3. **The buttons** **Diff** (runs `/aidw diff`, when the demand has a repository), **General**, **Metrics** and
    **Tests and Review** (**Questions** in a survey), with the number of items waiting for a decision.
 
 Bars turn yellow from 75% and red from 90%; from 75% the 7d and 5h windows show the local time they renew. The usage

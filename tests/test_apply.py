@@ -544,9 +544,9 @@ class LanguageTest(unittest.TestCase):
             self.assertIn("task files) in Portuguese (Brazil) (`pt-BR`)", b["orchestrator_md"],
                           "the context without `language` inherits the UI language")
             plug = aidw.build_plugin(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))
-            for skill in ("exit", "diff"):
-                self.assertIn("Portuguese (Brazil)", plug["files"][f"plugins/aidw/skills/{skill}/SKILL.md"].decode("utf-8"))
-            go = plug["files"]["plugins/aidw/skills/go/SKILL.md"].decode("utf-8")
+            for mode in ("exit", "diff"):
+                self.assertIn("Portuguese (Brazil)", plug["files"][f"plugins/aidw/skills/aidw/modes/{mode}.md"].decode("utf-8"))
+            go = plug["files"]["plugins/aidw/skills/aidw/SKILL.md"].decode("utf-8")
             self.assertIn("talk to the user in Portuguese (Brazil)", go)
             show = run_aidw(root, "status", "--agents")
             self.assertIn("Language: UI Portuguese (Brazil) (`pt-BR`); demand artifacts Portuguese (Brazil) (`pt-BR`) "
@@ -620,23 +620,31 @@ class InstallTest(unittest.TestCase):
             self.assertIn(".claude-plugin/marketplace.json", files)
             self.assertIn(f"{base}/agents/coder.md", files)
             self.assertIn(f"{base}/skills/skill-exemplo/SKILL.md", files)
-            orq = files[f"{base}/skills/go/SKILL.md"].decode("utf-8")
+            orq = files[f"{base}/skills/aidw/SKILL.md"].decode("utf-8")
+            go = files[f"{base}/skills/aidw/modes/go.md"].decode("utf-8")
             self.assertIn("disable-model-invocation: true", orq)
-            self.assertIn("`aidw:coder", orq, "effort table with the plugin name")
+            self.assertIn("`aidw:coder", go, "effort table with the plugin name")
             self.assertIn(f'python "{root.as_posix()}/aidw.py" record', orq, "aidw.py by absolute path")
-            self.assertIn(f"{(root / '.aidw' / 'marketplace' / base / 'reference').as_posix()}/etapa.md", orq)
+            self.assertIn(f"{(root / '.aidw' / 'marketplace' / base / 'reference').as_posix()}/etapa.md", go)
             self.assertIn("[AiDW]", files[f"{base}/agents/coder.md"].decode("utf-8"))
             exemplo = files[f"{base}/skills/skill-exemplo/SKILL.md"].decode("utf-8")
             self.assertIn("[AiDW]", exemplo)
             self.assertIn("\nuser-invocable: false\n---", exemplo, "flow skill out of the / menu")
             done = files[f"{base}/skills/done/SKILL.md"].decode("utf-8")
             self.assertIn("disable-model-invocation: true", done, "/aidw:done only when the user calls it")
+            self.assertNotIn("user-invocable", done, "a command of its own: stays in the / menu")
+            for mode_skill in ("knowledge", "context", "suporte-exemplo"):  # modes of /aidw, out of the / menu
+                self.assertIn("\nuser-invocable: false\n", files[f"{base}/skills/{mode_skill}/SKILL.md"].decode("utf-8"))
+            self.assertEqual(sorted(k.split("/")[3] for k in files if k.startswith(f"{base}/skills/")
+                                    and k.endswith("/SKILL.md") and "user-invocable: false"
+                                    not in files[k].decode("utf-8")), ["aidw", "done", "list"],
+                             "the / menu: /aidw, /aidw:list and /aidw:done")
             self.assertIn(f'python "{root.as_posix()}/aidw.py" context check', done)
             self.assertIn("aidw.py\" session unbind", done, "done takes the session out of the mode without the hook")
-            self.assertIn("session unbind", files[f"{base}/skills/exit/SKILL.md"].decode("utf-8"))
-            self.assertNotIn("user-invocable", done, "aidw: admin is a user command")
+            self.assertIn("session unbind", files[f"{base}/skills/aidw/modes/exit.md"].decode("utf-8"))
             self.assertNotIn("user-invocable", orq)
-            self.assertIn("session bind", orq, "go turns the mode on without the hook")
+            self.assertIn("session bind --mode <mode>", orq, "the router turns the mode on without the hook")
+            self.assertIn("`/aidw suporte-exemplo <número do chamado>`", orq, "a context's mode is offered")
             self.assertNotIn("aidw: admin", done)
             data = json.loads(settings.read_text(encoding="utf-8"))
             self.assertEqual(data["theme"], "dark")
@@ -1051,12 +1059,12 @@ class WorktreeTest(unittest.TestCase):
             manifest.write_text(json.dumps({"plugins": ["aidw@aidw-local"], "context": "exemplo", "codex": {"files": {}}}),
                                 encoding="utf-8")
             code, out = self.aidw_json(root, "open", "--demand", "us-1", "--print")
-            self.assertIn('"/aidw:go us-1"', out)
+            self.assertIn('"/aidw:aidw go us-1"', out)
             self.assertIn("--add-dir", out)
             code, out = self.aidw_json(root, "open", "--demand", "us-1", "--provider", "codex", "--print")
             self.assertIn("--enable multi_agent_v2", out)
             self.assertNotIn("--profile", out, "on Codex AiDW installs no profile")
-            self.assertIn('"$aidw-go us-1"', out)
+            self.assertIn('"$aidw go us-1"', out)
             code, out = self.aidw_json(root, "open", "--demand", "us-1", "--no-orchestrate", "--print")
             self.assertNotRegex(out, r"(:|aidw-)go\b")
             code, out = self.aidw_json(root, "open", "--demand", "us-9", "--print")
@@ -1182,7 +1190,8 @@ class WorktreeTest(unittest.TestCase):
 
 
 class SessionModeTest(unittest.TestCase):
-    """F5: demand set/show/list and the session hooks (UserPromptSubmit records the mode; SessionStart reminds it)."""
+    """F5: demand set/show/list, `session bind --mode` and the session hooks (UserPromptSubmit ends the mode;
+    SessionStart reminds it)."""
 
     def test_demand_and_orchestrator_mode(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
@@ -1259,50 +1268,53 @@ class SessionModeTest(unittest.TestCase):
             self.assertEqual(hook({**base, "hook_event_name": "UserPromptSubmit", "prompt": "hi, how are you?"}), "")
             self.assertFalse((root / "state" / "sessions.json").exists(), "a plain message writes nothing")
             self.assertEqual(hook({**base, "hook_event_name": "SessionStart", "source": "compact"}), "")
-            hook({**base, "hook_event_name": "UserPromptSubmit", "prompt": "/aidw:go us-5 continue"})
+            sessions = lambda: json.loads((root / "state" / "sessions.json").read_text(encoding="utf-8"))  # noqa: E731
+            bind = lambda sid, *a: wt.aidw_json(root, "session", "bind", "--session", sid, *a, "--json")  # noqa: E731
+            # `/aidw <text>` does not turn the mode on by itself: the router does, once the mode is chosen
+            hook({**base, "hook_event_name": "UserPromptSubmit", "prompt": "/aidw go us-5 continue"})
+            self.assertEqual(hook({**base, "hook_event_name": "SessionStart", "source": "compact"}), "")
+            code, d = bind("s1", "--mode", "go", "--request", "us-5 continue")
+            self.assertEqual((code, d["mode"], d["argument"]), (0, "go", "us-5 continue"), d)
             out = json.loads(hook({**base, "hook_event_name": "SessionStart", "source": "compact"}))
             ctx = out["hookSpecificOutput"]["additionalContext"]
             self.assertIn("orchestrator mode", ctx)
-            self.assertIn("aidw/skills/go/SKILL.md", ctx)
+            self.assertIn("aidw/skills/aidw/SKILL.md and ", ctx)
+            self.assertIn("aidw/skills/aidw/modes/go.md", ctx)
             self.assertIn("us-5 continue", ctx)
+            self.assertIn("/aidw exit", ctx)
             self.assertLess(len(ctx.encode()), 2000, "the hook only injects ~2 KB")
             self.assertEqual(hook({"session_id": "s2", "hook_event_name": "SessionStart", "source": "compact"}), "")
-            hook({**base, "hook_event_name": "UserPromptSubmit", "prompt": "/aidw:exit"})
-            cx = {"session_id": "c1", "cwd": str(tmp)}
-            hook({**cx, "hook_event_name": "UserPromptSubmit", "prompt": "$aidw-go us-7"})
-            out = json.loads(hook({**cx, "hook_event_name": "SessionStart", "source": "compact"}))
-            ctx_codex = out["hookSpecificOutput"]["additionalContext"]
-            self.assertIn("aidw-go/SKILL.md", ctx_codex)
-            self.assertIn("$aidw-exit", ctx_codex)
-            self.assertEqual(hook({**base, "hook_event_name": "SessionStart", "source": "resume"}), "")
-            hook({**cx, "hook_event_name": "UserPromptSubmit", "prompt": "$aidw-done"})
-            self.assertEqual(hook({**cx, "hook_event_name": "SessionStart", "source": "compact"}), "",
-                             "done closes the task and ends orchestrator mode, like exit")
-            lv = {"session_id": "l1", "cwd": str(tmp)}
-            hook({**lv, "hook_event_name": "UserPromptSubmit", "prompt": "/aidw:survey us-8"})
-            out = json.loads(hook({**lv, "hook_event_name": "SessionStart", "source": "compact"}))
-            ctx_survey = out["hookSpecificOutput"]["additionalContext"]
-            self.assertIn("aidw/skills/survey/SKILL.md", ctx_survey, "a survey resumes with its own lean skill")
-            self.assertIn('"survey us-8"', ctx_survey)
-            # the other orchestrator skills enter the mode and resume with their own skill
-            for n, (prompt, skill) in enumerate((("/aidw:ask how does the token expire?", "aidw/skills/ask/"),
-                                                 ("/aidw:fix bug 123", "aidw/skills/fix/"),
-                                                 ("/aidw:kb-review liveness", "aidw/skills/kb-review/"),
-                                                 ("$aidw-investigate timeout no Hope", "aidw-investigate/"))):
-                sx = {"session_id": f"m{n}", "cwd": str(tmp)}
-                hook({**sx, "hook_event_name": "UserPromptSubmit", "prompt": prompt})
-                out = json.loads(hook({**sx, "hook_event_name": "SessionStart", "source": "compact"}))
-                self.assertIn(skill + "SKILL.md", out["hookSpecificOutput"]["additionalContext"], prompt)
-            hook({"session_id": "m9", "cwd": str(tmp), "hook_event_name": "UserPromptSubmit",
-                  "prompt": "/aidw:cardapio"})
-            self.assertEqual(hook({"session_id": "m9", "hook_event_name": "SessionStart", "source": "compact"}), "",
-                             "a skill whose name only starts like a mode's is not one")
+            code, d = bind("s1", "--mode", "diff")
+            self.assertEqual(code, 1, "diff, exit and the skills are not orchestrator modes")
+            hook({**base, "hook_event_name": "UserPromptSubmit", "prompt": "/aidw exit"})
+            self.assertNotIn("s1", sessions(), "/aidw exit leaves the mode")
+            for n, leave in enumerate(("/aidw:aidw exit", "/aidw:done", "/aidw:exit", "$aidw exit", "$aidw-done")):
+                sx = f"x{n}"
+                bind(sx, "--mode", "survey")
+                hook({"session_id": sx, "cwd": str(tmp), "hook_event_name": "UserPromptSubmit", "prompt": leave})
+                self.assertNotIn(sx, sessions(), leave)
+            for keep in ("/aidw exited the room", "/aidw diff", "/aidw:list", "$aidw go 5"):
+                bind("k1", "--mode", "go")
+                hook({"session_id": "k1", "cwd": str(tmp), "hook_event_name": "UserPromptSubmit", "prompt": keep})
+                self.assertIn("k1", sessions(), keep)
+            # each mode resumes with its own file; a Codex session with the Codex skill
+            for n, mode in enumerate(("survey", "ask", "fix", "kb-review")):
+                bind(f"m{n}", "--mode", mode)
+                out = json.loads(hook({"session_id": f"m{n}", "hook_event_name": "SessionStart", "source": "compact"}))
+                self.assertIn(f"aidw/skills/aidw/modes/{mode}.md", out["hookSpecificOutput"]["additionalContext"])
+            registry = sessions()
+            registry["c1"] = {**registry["m0"], "provider": "codex", "mode": "investigate"}
+            (root / "state" / "sessions.json").write_text(json.dumps(registry), encoding="utf-8")
+            ctx_codex = json.loads(hook({"session_id": "c1", "hook_event_name": "SessionStart", "source": "compact"}))[
+                "hookSpecificOutput"]["additionalContext"]
+            self.assertIn("/aidw/modes/investigate.md", ctx_codex)
+            self.assertNotIn("marketplace", ctx_codex)
+            self.assertIn("$aidw exit", ctx_codex)
             code, d = wt.aidw_json(root, "demand", "set", "us-8", "--step", "ESTIMATE", "--json")
             self.assertEqual((code, d["step"]), (0, "ESTIMATE"), d)
 
-            # session bind: turns the mode on without the hook (the terminal does not send /aidw:go to the hook) and
-            # the demand comes from the registry, with context and folder, for any id (a free demand without a number)
-            sessions = lambda: json.loads((root / "state" / "sessions.json").read_text(encoding="utf-8"))  # noqa: E731
+            # session bind: the demand comes from the registry, with context and folder, for any id (a free demand
+            # without a number)
             with unittest.mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "t1"}):
                 code, d = wt.aidw_json(root, "session", "bind", "--json")
                 self.assertEqual((code, d.get("demand")), (0, None), d)
@@ -1322,8 +1334,8 @@ class SessionModeTest(unittest.TestCase):
                 code, d = wt.aidw_json(root, "demand", "set", "inv-hope-timeout", "--step", "ANSWER", "--json")
                 self.assertEqual((code, d["step"]), (0, "ANSWER"), d)
             out = json.loads(hook({"session_id": "t3", "hook_event_name": "SessionStart", "source": "compact"}))
-            self.assertIn("aidw/skills/investigate/SKILL.md", out["hookSpecificOutput"]["additionalContext"],
-                          "bound without the hook (terminal): the demand's prefix gives the skill")
+            self.assertIn("aidw/skills/aidw/modes/investigate.md", out["hookSpecificOutput"]["additionalContext"],
+                          "bound without --mode (an older bind): the demand's prefix gives the mode")
             with unittest.mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "t2"}):
                 wt.aidw_json(root, "demand", "set", "us-8", "--step", "DONE", "--json")
             self.assertNotIn("t2", sessions(), "demand set outside orchestrator mode does not bind the session")
@@ -1369,38 +1381,47 @@ class SessionModeTest(unittest.TestCase):
             self.assertEqual(mods_meta["version"], plug["mods"]["version"])
             market = json.loads(files[".claude-plugin/marketplace.json"])
             self.assertEqual([p["name"] for p in market["plugins"]], ["aidw-mods", "aidw"])
-            orq = files["plugins/aidw/skills/go/SKILL.md"].decode("utf-8")
-            self.assertIn("| `plan_ready` | `PLAN_APPROVAL` |", orq, "the go skill carries the routing rules")
+            skill = files["plugins/aidw/skills/aidw/SKILL.md"].decode("utf-8")
+            mode = lambda m: files[f"plugins/aidw/skills/aidw/modes/{m}.md"].decode("utf-8")  # noqa: E731
+            orq = mode("go")
+            self.assertIn("| `plan_ready` | `PLAN_APPROVAL` |", orq, "the go mode carries the routing rules")
             for step in ("project detect --json", "demand list --active --json", "do not start over",
                          "demand set <id> --step <ACTION>", "EnterWorktree"):
                 self.assertIn(step, orq)
-            for gone in ("--mode", "AskUserQuestion", "## Interactive mode"):
-                self.assertNotIn(gone, orq, "no session mode choice")
             self.assertLess(orq.index("When called"), orq.index("# ROLE"), "the protocol comes before the rest")
-            leave = files["plugins/aidw/skills/exit/SKILL.md"].decode("utf-8")
+            # the router: the modes, the suggestion, the question and the bind, then the shared part once
+            for part in ("name: aidw", "disable-model-invocation: true", "$ARGUMENTS", "**The first word is a mode**",
+                         "AskUserQuestion", "session bind --mode <mode>", "`pr-review` is `go` with the request",
+                         "Skill tool", "| `suporte-exemplo` | `/aidw suporte-exemplo <número do chamado>` |",
+                         "`/aidw diff [repo\\|exit]`", "## Runtime", "## How to delegate", "## Skills", "# Policies"):
+                self.assertIn(part, skill)
+            self.assertLess(skill.index("## 2. Start the mode"), skill.index("## Runtime"))
+            for m in ("go", "fix", "survey", "ask", "investigate", "card", "kb-review", "refine", "explain", "exit",
+                      "diff"):
+                for shared in ("\n## Runtime\n", "\n## How to delegate\n", "\n# Policies\n", "\n## Systems\n"):
+                    self.assertNotIn(shared, mode(m), f"{m}: the shared part is only in SKILL.md")
+                self.assertNotIn("---\nname:", mode(m), "a mode file is not a skill")
             listing = files["plugins/aidw/skills/list/SKILL.md"].decode("utf-8")
             for part in ("name: list", "disable-model-invocation: true", "demand list --active", "--status dropped",
-                         "/aidw:go <id>", "/aidw:done", "Never close on your own"):
+                         "/aidw go <id>", "/aidw:done", "Never close on your own"):
                 self.assertIn(part, listing)
-            diff = files["plugins/aidw/skills/diff/SKILL.md"].decode("utf-8")
+            diff = mode("diff")
             for step in ("ExitWorktree", 'action: "keep"', 'name: "<demand>/<folder>"', "worktree list --json",
                          "**after**", "`exit`: the demand folder"):
                 self.assertIn(step, diff)
-            self.assertIn("/aidw:diff exit", orq)
+            self.assertIn("/aidw diff exit", orq)
             self.assertIn("workflow `survey`", orq)
-            survey = files["plugins/aidw/skills/survey/SKILL.md"].decode("utf-8")
-            self.assertIn("name: survey", survey)
-            self.assertIn("disable-model-invocation: true", survey)
+            survey = mode("survey")
             self.assertIn("**Survey:**", survey)
             # the survey's lean orchestrator: only the explorer, the procedure inside, without development
             self.assertLess(survey.index("**Survey:**"), survey.index("# ROLE"))
             for part in ("# STEPS", "`UNDERSTAND` → `EXPLORE` → `ESTIMATE` → `FINAL_REVIEW`", "## 4. Estimate",
-                         "/aidw:go <id>", "`aidw:explorer`"):
+                         "/aidw go <id>", "`aidw:explorer`"):
                 self.assertIn(part, survey)
             for gone in ("# WORKFLOW", "## Workflows", "**Panel**", "`aidw:coder`", "EnterWorktree",
                          "*survey* `"):
                 self.assertNotIn(gone, survey)
-            self.assertLess(len(survey), len(orq), "smaller than the go skill, even with the procedure inside")
+            self.assertLess(len(survey), len(orq), "smaller than the go mode, even with the procedure inside")
             # the other lean modes: their own prompt, only the roles they delegate to, no workflows
             lean = {"ask": ("`ask-<slug>`", "answer-<id>.md", ()),
                     "investigate": ("`inv-<slug>`", "investigation-<id>.md", ("`aidw:documenter`",)),
@@ -1408,30 +1429,132 @@ class SessionModeTest(unittest.TestCase):
                     "kb-review": ("`kb-review-<YYYY-MM-DD>`", "kb-review-<id>.md", ()),
                     "refine": ("`ref-<slug>`", "refine-<card>.md", ()),
                     "explain": ("`exp-<slug>`", "explain-<topic>.md", ())}
-            for mode, (demand_id, artifact, roles) in lean.items():
-                text = files[f"plugins/aidw/skills/{mode}/SKILL.md"].decode("utf-8")
-                self.assertIn(f"name: {mode}", text)
-                self.assertIn("disable-model-invocation: true", text)
+            for m, (demand_id, artifact, roles) in lean.items():
+                text = mode(m)
                 for part in (demand_id, artifact, "`UNDERSTAND` → `EXPLORE`", "`ANSWER`", "`aidw:explorer`", *roles):
-                    self.assertIn(part, text, mode)
+                    self.assertIn(part, text, m)
                 for gone in ("# WORKFLOW", "## Workflows", "`aidw:coder`", "`aidw:reviewer`", "EnterWorktree"):
-                    self.assertNotIn(gone, text, mode)
-                self.assertLess(len(text), len(orq), mode)
-            self.assertNotIn("`aidw:documenter`", files["plugins/aidw/skills/ask/SKILL.md"].decode("utf-8"))
-            fix = files["plugins/aidw/skills/fix/SKILL.md"].decode("utf-8")
-            for part in ("name: fix", "**Fix (short path):**", "*short-path*", "# WORKFLOW", "`aidw:coder`",
-                         "suggest `/aidw:go <id>`"):
+                    self.assertNotIn(gone, text, m)
+                self.assertLess(len(text), len(orq), m)
+            self.assertNotIn("`aidw:documenter`", mode("ask"))
+            fix = mode("fix")
+            for part in ("**Fix (short path):**", "*short-path*", "suggest `/aidw go <id>`",
+                         "skills/aidw/modes/go.md` and follow it"):
                 self.assertIn(part, fix)
+            self.assertNotIn("# WORKFLOW", fix, "fix reads go's file instead of a copy of it")
             self.assertIn("plugins/aidw/reference/survey.md", files)
             for ref in ("short-path", "testing", "pr-triage", "pr-review"):
                 self.assertIn(f"plugins/aidw/reference/{ref}.md", files)
             for old in ("caminho-curto", "testes", "triagem-pr", "levantamento"):
                 self.assertNotIn(f"plugins/aidw/reference/{old}.md", files, "old reference names are not generated")
-            self.assertIn("--status paused", leave)
-            self.assertIn("name: exit", leave)
-            self.assertIn("disable-model-invocation: true", leave)
+            self.assertIn("--status paused", mode("exit"))
+            self.assertIn("session unbind", mode("exit"))
             for old in ("lev", "sair", "conhecimento", "contexto-usar", "preparar-worktree", "verificar-premissa"):
                 self.assertNotIn(f"plugins/aidw/skills/{old}/SKILL.md", files, "old names are not generated")
+
+
+class RouterTest(unittest.TestCase):
+    """Plan v4 F3: the single entry `/aidw <text>` — the router's suggestion, the first-word shortcut, one file per
+    mode and the same instructions per mode as the old commands had (only deduplicated)."""
+
+    def test_suggestion_and_shortcut(self) -> None:
+        aidw = load_aidw(REPO)
+        modes = (*aidw.MODE_SOURCES, "knowledge", "context", "suporte-exemplo")
+        cases = {
+            # first word: straight to the mode (any case), the request is the rest
+            "survey 1234": ("survey", True), "FIX us-1 bug 5": ("fix", True), "context use x": ("context", True),
+            "pr-review 77": ("pr-review", True), "suporte-exemplo 991": ("suporte-exemplo", True),
+            "exit": ("exit", True), "diff front": ("diff", True), "": ("go", True), "   ": ("go", True),
+            # otherwise: the suggestion the router asks about
+            "estimar o card 1234": ("survey", False), "how many points is us-1234?": ("survey", False),
+            "https://dev.azure.com/org/p/_git/repo/pullrequest/5678": ("pr-review", False),
+            "https://github.com/o/r/pull/12": ("pr-review", False), "1234 pr 5678": ("pr-review", False),
+            "revisa a PR do João": ("pr-review", False),
+            "how does the token expire?": ("ask", False), "como funciona o login": ("ask", False),
+            "onde é decidido o frete": ("ask", False),
+            "1234": ("go", False), "us-1234": ("go", False), "https://dev.azure.com/o/p/_workitems/edit/1234": ("go", False),
+            "add a dark mode to the settings screen": ("go", False),
+            "us-1234 bug 5678 returned by QA": ("fix", False), "ajustar o texto do botão na us-77": ("fix", False),
+            "NullReferenceException in the log of the import job": ("investigate", False),
+            "erro 500 ao emitir o pedido": ("investigate", False),
+            "refinamento da sprint 48": ("refine", False), "explica o card 1234": ("explain", False),
+            "criar uma dívida técnica para o retry": ("card", False),
+            "revisar as notas da base de conhecimento do sistema A": ("kb-review", False),
+            "o que sabemos do sistema A": ("knowledge", False), "trocar de contexto": ("context", False),
+            "analisar o suporte-exemplo 55": ("suporte-exemplo", False),
+        }
+        for text, expected in cases.items():
+            self.assertEqual(aidw.suggest_mode(text, modes), expected, text)
+        # a mode that is not installed is never suggested (knowledge without the skill → the next rule)
+        self.assertEqual(aidw.suggest_mode("o que sabemos do sistema A?", tuple(aidw.MODE_SOURCES)), ("ask", False))
+        self.assertEqual(aidw.suggest_mode("knowledge x", tuple(aidw.MODE_SOURCES))[1], False)
+        for mode, _, why in aidw.ROUTER_RULES:
+            self.assertIn(mode, modes, f"rule for an unknown mode: {mode}")
+            self.assertTrue(why, mode)
+
+    def test_every_mode_has_its_file_and_its_instructions(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            aidw = load_aidw(root)
+            plug = aidw.build_plugin(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))
+            files, b = plug["files"], plug["build"]
+            skill = files["plugins/aidw/skills/aidw/SKILL.md"].decode("utf-8")
+            mode_file = lambda m: files[f"plugins/aidw/skills/aidw/modes/{m}.md"].decode("utf-8")  # noqa: E731
+            written = sorted(k.rsplit("/", 1)[1][:-3] for k in files if k.startswith("plugins/aidw/skills/aidw/modes/"))
+            self.assertEqual(written, sorted(m for m in aidw.MODE_SOURCES if m != "pr-review"),
+                             "one file per mode (pr-review is go with `pr <n>`)")
+            for m in aidw.MODE_SOURCES:
+                self.assertIn(f"| `{m}` | `/aidw {m}", skill, f"{m} in the router table")
+                if aidw.MODE_SOURCES[m]:
+                    self.assertTrue(aidw.MODE_SOURCES[m].is_file(), m)
+            for name in ("knowledge", "context", "suporte-exemplo"):
+                self.assertIn(f"| `{name}` | `/aidw {name}", skill, f"the skill mode {name} is offered")
+            self.assertNotIn("| `done` |", skill, "done stays a command of its own")
+            # the shared part is written once, in SKILL.md; each mode keeps exactly its own text
+            self.assertEqual(skill.count(b["common_md"].strip()), 1)
+            for m, data in b["modes"].items():
+                text = mode_file(m)
+                if data["intro"]:
+                    self.assertIn(data["intro"], text, m)
+                self.assertIn(f"# {data['title']}", text, m)
+                if data.get("base"):  # fix: go's file, after its own intro
+                    self.assertIn(f"skills/aidw/modes/{data['base']}.md` and follow it", text)
+                    continue
+                self.assertIn(data["md"].strip(), text, m)
+                self.assertNotIn(b["common_md"].strip()[:400], text, f"{m}: no copy of the shared part")
+                roles = aidw.csv_field(data.get("roles", ""))
+                team = text.split("## Team", 1)[1].split("##", 1)[0]
+                for role, a in b["resolved"].items():
+                    if role != aidw.ORCHESTRATOR and a["enabled"]:
+                        self.assertEqual(f"`aidw:{a['name']}`" in team, not roles or role in roles, f"{m}: {role}")
+            # go gets the whole orchestrator (routing rules, workflows) and the survey its procedure inline
+            go = mode_file("go")
+            self.assertIn("## Routing rules", go)
+            self.assertIn("## Workflows", go)
+            self.assertIn(b["orchestrator_refs"]["survey"]["body"][:300], mode_file("survey"))
+            self.assertEqual(b["orchestrator_md"], b["modes"]["go"]["md"] + "\n" + b["common_md"])
+
+    def test_docs_list_the_entry_and_not_the_old_commands(self) -> None:
+        aidw = load_aidw(REPO)
+        docs = [REPO / "docs" / "commands.md", REPO / "docs" / "pt-BR" / "commands.md"]
+        for doc in docs:
+            text = doc.read_text(encoding="utf-8")
+            for m in (*aidw.MODE_SOURCES, "knowledge", "context"):
+                self.assertIn(f"`/aidw {m}", text, f"{doc.name}: {m}")
+            for cmd in ("`/aidw:list", "`/aidw:done`", "`/aidw <"):
+                self.assertIn(cmd, text, doc)
+        old = re.compile(r"/aidw:(?:go|survey|fix|ask|investigate|card|kb-review|refine|explain|knowledge|context|"
+                         r"exit|diff)\b|\$aidw-(?:go|survey|fix|ask|investigate|card|kb-review|refine|explain|exit)\b")
+        sources = [REPO / "README.md", REPO / "README.pt-BR.md", *sorted((REPO / "docs").rglob("*.md")),
+                   *sorted((REPO / "orchestrator").rglob("*.md")), *sorted((REPO / "skills").rglob("*.md")),
+                   REPO / "aidw.py", *sorted((REPO / "mods" / "aidw-mods" / "hooks").glob("*.ts*"))]
+        for path in sources:
+            if path.name.startswith("plano-"):
+                continue
+            for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if old.search(line):
+                    self.assertRegex(line, r"\b(?:now|agora)\b", f"{path.relative_to(REPO)}:{n}: an old command "
+                                     "only as \"now `/aidw ...`\"")
 
 
 class ContextTest(unittest.TestCase):
@@ -1957,26 +2080,30 @@ class CodexInstallTest(unittest.TestCase):
             proc = run_aidw(root, "install", "--provider", "codex")
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertTrue((home / "agents" / "aidw-coder.toml").is_file())
-            orq = (skills / "aidw-go" / "SKILL.md").read_text(encoding="utf-8")
-            self.assertIn("name: aidw-go", orq)
-            self.assertIn("$aidw-exit", orq)
-            self.assertNotIn("`EnterWorktree` with the demand id", orq, "Codex has no EnterWorktree")
-            self.assertNotIn("AskUserQuestion", orq)
-            self.assertNotIn("--profile aidw", orq, "on Codex AiDW installs no profile")
-            self.assertFalse((skills / "aidw-diff").exists(), "Codex has no EnterWorktree: no diff skill")
-            self.assertNotIn("## Interactive mode", orq)
-            self.assertIn("allow_implicit_invocation: false", (skills / "aidw-go" / "agents" / "openai.yaml").read_text())
-            survey = (skills / "aidw-survey" / "SKILL.md").read_text(encoding="utf-8")
-            self.assertIn("name: aidw-survey", survey)
-            self.assertIn("`$aidw-go <id>`", survey)
+            entry = skills / "aidw"
+            orq = (entry / "SKILL.md").read_text(encoding="utf-8")
+            go = (entry / "modes" / "go.md").read_text(encoding="utf-8")
+            self.assertIn("name: aidw\n", orq)
+            self.assertIn("$aidw exit", go)
+            self.assertIsNone(re.search(r"`/aidw[ :`]", orq + go), "Codex calls are `$aidw`")
+            self.assertNotIn("`EnterWorktree` with the demand id", go, "Codex has no EnterWorktree")
+            self.assertNotIn("AskUserQuestion", orq, "Codex asks in the chat")
+            self.assertIn("/aidw-<name>/SKILL.md` and follow it", orq, "a skill mode: read its SKILL.md")
+            self.assertNotIn("session bind", orq + go, "Codex sessions are not bound")
+            self.assertNotIn("--profile aidw", go, "on Codex AiDW installs no profile")
+            self.assertFalse((entry / "modes" / "diff.md").exists(), "Codex has no EnterWorktree: no diff mode")
+            self.assertNotIn("`diff`", orq.split("## Runtime")[0])
+            self.assertIn("allow_implicit_invocation: false", (entry / "agents" / "openai.yaml").read_text())
+            self.assertTrue((entry / "reference" / "short-path.md").is_file(), "the references next to the skill")
+            for old in ("go", "survey", "fix", "ask", "exit", "knowledge-x"):
+                self.assertFalse((skills / f"aidw-{old}").exists(), f"aidw-{old} is now a mode of $aidw")
+            survey = (entry / "modes" / "survey.md").read_text(encoding="utf-8")
+            self.assertIn("`$aidw go <id>`", survey)
             self.assertNotIn("# WORKFLOW", survey)
-            self.assertNotIn("disable-model-invocation", survey)
-            self.assertIn("allow_implicit_invocation: false",
-                          (skills / "aidw-survey" / "agents" / "openai.yaml").read_text())
-            self.assertIn("name: aidw-exit", (skills / "aidw-exit" / "SKILL.md").read_text(encoding="utf-8"))
+            self.assertNotIn("disable-model-invocation", orq)
             listing = (skills / "aidw-list" / "SKILL.md").read_text(encoding="utf-8")
             self.assertIn("name: aidw-list", listing)
-            self.assertIn("$aidw-go <id>", listing)
+            self.assertIn("$aidw go <id>", listing)
             self.assertNotIn("disable-model-invocation", listing)
             to_spec = (skills / "aidw-to-spec" / "SKILL.md").read_text(encoding="utf-8")
             self.assertIn("name: aidw-to-spec", to_spec)
@@ -2030,7 +2157,7 @@ class CodexInstallTest(unittest.TestCase):
             self.assertEqual(gone.returncode, 0, gone.stdout + gone.stderr)
             self.assertEqual(json.loads((home / "hooks.json").read_text(encoding="utf-8")), {"hooks": {"Stop": [user_hook]}})
             self.assertFalse((home / "agents" / "aidw-coder.toml").exists())
-            self.assertFalse((skills / "aidw-go").exists())
+            self.assertFalse((skills / "aidw").exists())
             code = run_aidw(root, "open", "--provider", "codex", "--path", str(tmp), "--print")
             self.assertIn("--enable multi_agent_v2", code.stdout)
             self.assertNotIn("--profile", code.stdout)

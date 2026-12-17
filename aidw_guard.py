@@ -7,9 +7,10 @@
 - PreToolUse (Bash/PowerShell) — `git commit` in an active demand worktree that still has the `AIDW-TEST` mark
   (temporary test adjustment; the old `AIDW-TESTE` matches too) is refused, for any session: the adjustment is
   reverted before the commit.
-- UserPromptSubmit — records the session that entered orchestrator mode (`/aidw:go` or `/aidw:survey`
-  on Claude, `$aidw-go` or `$aidw-survey` on Codex) or left it (`/aidw:exit`, `$aidw-exit`), in
-  state/sessions.json. On any other message it only matches the text and returns.
+- UserPromptSubmit — takes out of orchestrator mode the session that left it (`/aidw exit` or `/aidw:done` on
+  Claude, `$aidw exit` or `$aidw-done` on Codex), in state/sessions.json. The mode is turned on by the `/aidw` router
+  itself, once it has chosen the mode (`aidw.py session bind --mode <mode>`). On any other message it only matches
+  the text and returns.
 - SessionStart (compact|resume) — in a session in orchestrator mode, reminds it to re-read the skill and the
   demand.json (Claude puts back only the start of the skill after a compaction).
 """
@@ -30,10 +31,10 @@ SESSIONS = ROOT / "state" / "sessions.json"
 RUNTIME = ROOT / ".aidw" / "runtime.json"
 MARKETPLACE = ROOT / ".aidw" / "marketplace"
 CODEX_SKILLS = Path(os.environ.get("AIDW_CODEX_SKILLS_DIR") or Path.home() / ".agents" / "skills")
-# Claude: /aidw:go · Codex: $aidw-go (the other orchestrator skills also enter the mode); exit and done end the mode
-MODE_SKILLS = ("go", "survey", "fix", "ask", "investigate", "card", "kb-review", "refine", "explain")
-MODE_RE = re.compile(r"^\s*(?:/(aidw[\w-]*):|\$(aidw)-)(" + "|".join(MODE_SKILLS) + r"|exit|done)(?![\w-])(.*)",
-                     re.S)
+# What ends orchestrator mode: Claude `/aidw exit` (also `/aidw:aidw exit`) or `/aidw:done`; Codex `$aidw exit` or
+# `$aidw-done`. The old `/aidw:exit` too.
+LEAVE_RE = re.compile(r"^\s*(?:/aidw[\w-]*(?::aidw)?\s+exit|/aidw[\w-]*:(?:exit|done)|\$aidw(?:\s+exit|-exit|-done))"
+                      r"(?![\w-])", re.I)
 PATCH_FILE_RE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.M)
 # `git [-C <dir>] [-c k=v] commit`; group 1 holds the options before the subcommand
 GIT_COMMIT_RE = re.compile(r"\bgit((?:\s+-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+))*)\s+commit\b")
@@ -199,27 +200,17 @@ def update_sessions(change) -> dict:
 
 
 def user_prompt_submit(data: dict) -> None:
-    m = MODE_RE.match(data.get("prompt") or "")
     session = data.get("session_id")
-    if not m or not session:
+    if not session or not LEAVE_RE.match(data.get("prompt") or ""):
         return None
-
-    def change(sessions: dict) -> None:
-        if m.group(3) in MODE_SKILLS:  # the demand comes from `session bind`; `mode` is the skill to resume with
-            argument = ("survey " if m.group(3) == "survey" else "") + m.group(4).strip()
-            sessions[session] = {"plugin": m.group(1) or m.group(2), "provider": "claude" if m.group(1) else "codex",
-                                 "mode": m.group(3), "argument": argument.strip()[:200], "cwd": data.get("cwd"),
-                                 "since": datetime.datetime.now().isoformat(timespec="seconds")}
-        else:
-            sessions.pop(session, None)
-
-    update_sessions(change)
+    if session in read_json(SESSIONS, {}):
+        update_sessions(lambda sessions: sessions.pop(session, None))
     return None
 
 
 def mode_of_demand(demand: str) -> str:
-    """The skill a session bound without `mode` resumes with (the terminal's `session bind`, which the hook does not
-    see): the lean modes have their own demand prefix; anything else is `go`."""
+    """The mode a session bound without `mode` resumes with (an older `session bind`): the lean modes have their own
+    demand prefix; anything else is `go`."""
     for prefix, mode in (("ask-", "ask"), ("inv-", "investigate"), ("card-", "card"), ("kb-review-", "kb-review"),
                          ("ref-", "refine"), ("exp-", "explain")):
         if demand.startswith(prefix):
@@ -232,15 +223,17 @@ def session_start(data: dict) -> dict | None:
     if not entry:
         return None
     codex = entry.get("provider") == "codex"
-    mode = entry.get("mode") if entry.get("mode") in MODE_SKILLS else mode_of_demand(entry.get("demand") or "")
-    skill = (CODEX_SKILLS / f"aidw-{mode}" / "SKILL.md" if codex else
-             MARKETPLACE / "plugins" / entry["plugin"] / "skills" / mode / "SKILL.md")
-    leave = "$aidw-exit" if codex else f"/{entry['plugin']}:exit"
+    skill_dir = CODEX_SKILLS / "aidw" if codex else MARKETPLACE / "plugins" / entry["plugin"] / "skills" / "aidw"
+    mode = str(entry.get("mode") or "")
+    if not re.fullmatch(r"[\w-]+", mode):
+        mode = mode_of_demand(entry.get("demand") or "")
+    skill = f"{(skill_dir / 'SKILL.md').as_posix()} and {(skill_dir / 'modes' / f'{mode}.md').as_posix()}"
+    leave = "$aidw exit" if codex else f"/{entry['plugin']} exit"
     arg = f' (the user\'s literal request: "{entry["argument"]}")' if entry.get("argument") else ""
     if entry.get("demand"):
         arg += f", on demand {entry['demand']} of context {entry.get('context') or '?'} ({entry.get('folder')})"
     text = (f"AiDW: this session has been in orchestrator mode{arg} since {entry['since']}. Before going on, re-read "
-            f"{skill.as_posix()} and the demand's demand.json (python \"{ROOT.as_posix()}/aidw.py\" demand list "
+            f"{skill} and the demand's demand.json (python \"{ROOT.as_posix()}/aidw.py\" demand list "
             f"--active) and resume from the recorded step. {leave} ends the mode.")
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
 

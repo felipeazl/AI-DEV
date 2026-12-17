@@ -17,7 +17,8 @@
         "to-spec",
         "verify-premise",
         "prepare-worktree",
-        "skill-exemplo"
+        "skill-exemplo",
+        "suporte-exemplo"
       ],
       "preload": []
     },

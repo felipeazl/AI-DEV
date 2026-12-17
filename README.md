@@ -9,7 +9,7 @@ you for approval, delegates the code, the review and the tests, and calls you at
 the review findings, your code review, the manual test steps and the OK for the PR.
 
 ```text
- You ─► /aidw:go 1234
+ You ─► /aidw go 1234
            │
            ▼
      orchestrator ── understands ─► explorer reads the code ─► planner writes the plan ─► you approve
@@ -71,7 +71,7 @@ git clone https://github.com/felipeazl/AI-DEV.git C:\AiDW
 cd C:\AiDW
 git clone <your context url> contexts\<name>    # optional: your team's rules (docs/contexts.md)
 .\setup.ps1                                     # Linux/macOS: ./setup.sh
-python aidw.py install                          # makes /aidw:go available in any folder
+python aidw.py install                          # makes /aidw available in any folder
 .\doctor.ps1                                    # confirms everything; ends with READY or NOT READY
 ```
 
@@ -89,14 +89,14 @@ answer `y` and it only asks four things:
 2. **MCPs** — Enter keeps all of them (browser, Chrome DevTools, Figma, library docs).
 3. **Language** of the conversation.
 4. **Context** — your team's rules. Your team has one: clone it into `contexts/<name>/` before the setup. None yet:
-   pick *none*; later, in a Claude Code chat, `/aidw:context create` reads your repositories, asks you about them and
+   pick *none*; later, in a Claude Code chat, `/aidw context create` reads your repositories, asks you about them and
    builds one ([docs/contexts.md](docs/contexts.md#create-a-context)).
 
 Everything can be changed later with `python aidw.py configure` (the full wizard: each agent's model and effort,
 agents to disable, names).
 
-After `install`, **open a new chat**: `/aidw:go` shows up in any folder. A cheap first try that changes nothing, in a
-repository folder: `/aidw:ask how is X implemented?`.
+After `install`, **open a new chat**: `/aidw` shows up in any folder. A cheap first try that changes nothing, in a
+repository folder: `/aidw ask how is X implemented?`.
 
 - **Update:** `git pull` in AiDW (and in the context), then `python aidw.py install` and a new chat.
 - **Another machine:** clone AiDW and the context, run `setup` and `install`. `aidw.config.toml` and the generated
@@ -105,18 +105,20 @@ repository folder: `/aidw:ask how is X implemented?`.
 
 ## 2. Use
 
-Open a Claude Code chat, preferably in the repository folder, and call:
+Open a Claude Code chat, preferably in the repository folder, and call `/aidw` with what you want. When the first
+word is a mode, it goes straight to it; otherwise AiDW suggests the mode for the text and asks you, suggestion first:
 
 ```text
-/aidw:go 1234                 ← card id, link or a description of what to do
-/aidw:go 1234 pr 5678         ← review someone else's PR (no implementation)
-/aidw:survey 1234             ← survey: validate the card in the code and estimate (no implementation)
-/aidw:go                      ← no argument: resume this folder's demand
-/aidw:fix us-1234 bug 5678    ← a bug the QA returned: the short path on the demand
-/aidw:ask how does X work?    ← a question about the code, answered with file:line
-/aidw:investigate <error>     ← root cause of a problem and, if it is a defect, the Bug drafted
-/aidw:refine 1234 1235        ← prepares the refinement: each card explained, ready or not, and the questions
-/aidw:explain 1234            ← explains a demand (or a flow) end to end, to understand it or take it over
+/aidw 1234                    ← card id or link: suggests go (implement it); a description of what to do works too
+/aidw go 1234                 ← straight to the mode: go
+/aidw go                      ← no argument: resume this folder's demand
+/aidw pr-review 5678          ← review someone else's PR (no implementation)
+/aidw survey 1234             ← survey: validate the card in the code and estimate (no implementation)
+/aidw fix us-1234 bug 5678    ← a bug the QA returned: the short path on the demand
+/aidw how does X work?        ← a question: suggests ask, answered with file:line
+/aidw investigate <error>     ← root cause of a problem and, if it is a defect, the Bug drafted
+/aidw refine 1234 1235        ← prepares the refinement: each card explained, ready or not, and the questions
+/aidw explain 1234            ← explains a demand (or a flow) end to end, to understand it or take it over
 ```
 
 The orchestrator detects the project, opens the demand (or **resumes from the recorded step**), creates the worktree,
@@ -127,24 +129,13 @@ findings, your code review, manual steps, PR), locked actions, real doubts and a
 
 | Claude | Codex | What it does |
 |---|---|---|
-| `/aidw:go [demand]` | `$aidw-go` | Takes over the chat as the orchestrator and drives the demand |
-| `/aidw:survey <card or text>` | `$aidw-survey` | Survey before implementing: validates each point of the card in the code, maps the flow, estimates effort, story points and complexity |
-| `/aidw:fix <demand> <what>` | `$aidw-fix` | Fix after delivery (short path): a bug the QA returned, the PR's comments or an adjustment |
-| `/aidw:ask <question>` | `$aidw-ask` | A question about the code or the environment, answered with `file:line`; read-only |
-| `/aidw:investigate <evidence>` | `$aidw-investigate` | Root cause of an error, log or stuck record and, if it is a defect, the Bug or debt drafted |
-| `/aidw:card <idea>` | `$aidw-card` | Drafts a User Story or technical debt grounded in the code; created with your OK |
-| `/aidw:kb-review [scope]` | `$aidw-kb-review` | Rechecks the knowledge base against the code; notes change with your OK |
-| `/aidw:refine <cards or sprint>` | `$aidw-refine` | Prepares the refinement of future demands: each card explained, checked against the code, its readiness and the questions for product and the Tech Lead |
-| `/aidw:explain <card or flow>` | `$aidw-explain` | Explains a demand or a flow end to end — to understand it or take it over — with the business rules, the work already done and the open questions |
+| `/aidw <mode or text>` | `$aidw <mode or text>` | The single entry. Modes: `go`, `fix`, `survey`, `pr-review`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`, `diff` (Claude), `knowledge`, `context` and the ones the active context adds |
 | `/aidw:list` | `$aidw-list` | Lists the open demands, grouped by whose turn it is |
-| `/aidw:exit` | `$aidw-exit` | Records where it stopped and returns the chat to normal |
-| `/aidw:diff [repo\|exit]` | — | Moves the diff panel to the demand's next repository; `exit` returns to the demand folder |
 | `/aidw:done` | `$aidw-done` | Closes the task: writes what it learned into the context and commits the context |
-| `/aidw:knowledge [topic]` | `$aidw-knowledge` | What the context's knowledge base knows about a system, contract, concept or demand |
-| `/aidw:context [list\|use <name>\|create]` | `$aidw-context` | Manages contexts |
 | `/strip` · `/panel [tab]` · `/metrics` · `/review-tests` | — | Mods: hide/show the demand strip; open the General, Metrics and Tests and Review panels |
 
-Every command and flag: [docs/commands.md](docs/commands.md).
+What each mode does, and every command and flag: [docs/commands.md](docs/commands.md). Before v4 each mode was a
+command of its own (`/aidw:go`, `/aidw:survey`…): now `/aidw go`, `/aidw survey`…
 
 ### Talking to the orchestrator
 
@@ -274,7 +265,7 @@ On Codex, AiDW installs none of this: only Codex's own approvals apply. Details:
 | [docs/configuration.md](docs/configuration.md) | `aidw.config.toml` field by field, language, profiles, core config files |
 | [docs/commands.md](docs/commands.md) | Every chat command and every `aidw.py` command |
 | [docs/contexts.md](docs/contexts.md) | A context's structure, `context.toml`, policies, knowledge base, creating one |
-| [docs/demands-and-worktrees.md](docs/demands-and-worktrees.md) | Demand folder, worktrees, several repositories, `/aidw:diff`, resume and clean up |
+| [docs/demands-and-worktrees.md](docs/demands-and-worktrees.md) | Demand folder, worktrees, several repositories, `/aidw diff`, resume and clean up |
 | [docs/skills.md](docs/skills.md) | Each skill, `skills` × `preload`, context skills, writing one |
 | [docs/mods.md](docs/mods.md) | The Claude Code mods (`aidw-mods`): strip, metrics, delegation locks, secret filter |
 | [docs/panel.md](docs/panel.md) | What each panel shows and where its data comes from |

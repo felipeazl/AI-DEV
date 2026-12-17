@@ -75,9 +75,9 @@ mesmo com `--add-dir`.
 O painel de diff do app mostra o repositório da pasta atual da sessão. Numa demanda com vários repositórios:
 
 ```text
-/aidw:diff            ← vai para o próximo repositório da demanda, em círculo
-/aidw:diff front      ← vai direto para um (pelo nome da pasta; um pedaço do nome basta)
-/aidw:diff exit       ← volta para a pasta da demanda
+/aidw diff            ← vai para o próximo repositório da demanda, em círculo
+/aidw diff front      ← vai direto para um (pelo nome da pasta; um pedaço do nome basta)
+/aidw diff exit       ← volta para a pasta da demanda
 ```
 
 O chat, o contexto da conversa e o modo orquestrador continuam: você aponta algo no front, troca para o back, aponta
@@ -87,20 +87,20 @@ outra coisa, tudo na mesma sessão. O orquestrador também troca quando você pe
 - **Terminal:** `ExitWorktree` e `EnterWorktree` com `<demanda>/<pasta>`; `exit` volta para onde a sessão abriu.
 - **Codex:** não disponível (não há como mudar a pasta da sessão).
 
-Sem worktrees (repositórios usados no lugar), o `/aidw:diff` percorre os `repos` do `demand.json` e o `exit` volta para
+Sem worktrees (repositórios usados no lugar), o `/aidw diff` percorre os `repos` do `demand.json` e o `exit` volta para
 a pasta de estado da demanda. As pastas extras do app (o botão de pasta com +) liberam acesso a outra pasta, mas o
-painel de diff não as mostra: use o `/aidw:diff`.
+painel de diff não as mostra: use o `/aidw diff`.
 
 ## Abrir e retomar
 
 ```powershell
-python aidw.py open --demand 1234                    # abre o Claude na demanda já chamando /aidw:go
+python aidw.py open --demand 1234                    # abre o Claude na demanda já chamando /aidw go
 python aidw.py open --demand 1234 --repo App.Front   # num repositório; os outros entram por --add-dir
 python aidw.py open --provider codex --demand 1234   # o Codex no worktree, com multi_agent_v2 e a pasta do AiDW
 python aidw.py open --demand 1234 --no-orchestrate   # só abre, sem chamar o orquestrador
 ```
 
-`1234` acha `us-1234`. No chat, `/aidw:go` sem argumento numa pasta de worktree acha a demanda e continua da etapa
+`1234` acha `us-1234`. No chat, `/aidw go` sem argumento numa pasta de worktree acha a demanda e continua da etapa
 gravada.
 
 ## Consultar e limpar

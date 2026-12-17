@@ -48,7 +48,7 @@ describe('UI language', () => {
     setLang(null)
     expect(getLang()).toBe('en')
     expect(t('band.waitsForYou')).toBe('● waits for you')
-    expect(t('next.paused', { id: 'us-1' })).toContain('/aidw:go us-1')
+    expect(t('next.paused', { id: 'us-1' })).toContain('/aidw go us-1')
     expect(stateLabel('review_changes_requested')).toBe('requested changes')
     setLang('pt-BR')
     expect(t('band.waitsForYou')).toBe('● espera você')

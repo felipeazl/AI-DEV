@@ -63,7 +63,7 @@ include = ["agents/orchestrator.md"]
 reference = [
     { path = "reference/orquestrador/etapa.md", when = "na etapa de exemplo" },
 ]
-skills = ["skill-exemplo"]
+skills = ["skill-exemplo", "suporte-exemplo"]
 
 [agents.coder]
 include = ["shared/guia.md", "agents/coder.md"]

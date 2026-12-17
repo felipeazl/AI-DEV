@@ -36,7 +36,7 @@ reads code or drives a browser itself: finding a cause is the explorer's job, th
 X?") and answers with `file:line` or the query that proves it: ids, enums, real data through the context's SELECT
 validator, read-only API calls. Does not design the solution or change anything. Its report
 `exploration-<topic>.md` is reused by the plan. In **survey mode** it validates each point of the card and maps the flow
-end to end. It is also the agent behind `/aidw:ask`, `/aidw:investigate`, `/aidw:card`, `/aidw:kb-review`, `/aidw:refine` and `/aidw:explain`.
+end to end. It is also the agent behind `/aidw ask`, `/aidw investigate`, `/aidw card`, `/aidw kb-review`, `/aidw refine` and `/aidw explain`.
 
 **Planner** — writes `plan-<id>.md` (skill `to-spec`, preloaded): a **spec-driven, short, self-contained** plan —
 verified premises, current and desired behavior, the card's acceptance criteria and business rules (`CA1`, `RN1`), and
@@ -72,7 +72,7 @@ plain words, without the plan's technical detail or your decisions), attaches it
 so and creates one Task per delivery; the plan stays in the demand folder as the agents' spec. After the tests, it updates the README with what was
 done and tested and writes `pr-<id>.md` (commit message, title, description, work items, pending items for QA). The
 orchestrator commits, pushes, opens the PR and swaps the README on the card with your OK. In **work item** mode
-(`/aidw:investigate`, `/aidw:card`) it drafts a User Story or technical debt, created only with your OK of the
+(`/aidw investigate`, `/aidw card`) it drafts a User Story or technical debt, created only with your OK of the
 fields.
 
 ## Models and effort

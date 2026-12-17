@@ -219,7 +219,7 @@ reference = [                                              # read ONLY when the 
 ]
 
 [agents.orchestrator]
-include = ["agents/orchestrator.md"]                       # goes into the go skill and CLAUDE.md/AGENTS.md
+include = ["agents/orchestrator.md"]                       # goes into the orchestrator (the `aidw` skill)
 reference = [
     { path = "reference/ux-validation.md", when = "the plan says `UX validation: yes`" },
 ]
@@ -334,7 +334,7 @@ The folder's `README.md` holds the team's conventions; `index.md` is generated (
 - The orchestrator queries the base at the start, passes the paths in the tasks and keeps in `learnings-<id>.md` what
   was verified during the demand ([workflow.md](workflow.md#the-knowledge-base-in-the-flow)).
 - `/aidw:done` creates the demand's note and updates the notes it touched, without duplicating.
-- `/aidw:knowledge <topic>` answers what the base knows, outside a demand.
+- `/aidw knowledge <topic>` answers what the base knows, outside a demand.
 - `kb check` (also run by `context check`) reports broken links, repeated names, missing frontmatter, unknown systems,
   systems without a note, orphan notes and text that looks like a secret or a personal document number; it warns on
   notes over 150 lines and notes unchecked for more than 6 months.
@@ -349,7 +349,7 @@ the demand state from the graph), not each machine's layout.
 ## Create a context
 
 ```text
-/aidw:context create
+/aidw context create
 ```
 
 1. Asks for the name, the description, the language and the repositories.
@@ -366,9 +366,9 @@ From the command line, only the skeleton:
 ## Activate, validate, list
 
 ```text
-/aidw:context use <name>                ← validates, writes [context] active, regenerates; open a new chat
+/aidw context use <name>                ← validates, writes [context] active, regenerates; open a new chat
 python aidw.py context check <name>     ← full build with the context, own repository, exclusive state folder, kb check
-python aidw.py context list             ← (or /aidw:context list)
+python aidw.py context list             ← (or /aidw context list)
 ```
 
 Only one context is active at a time. Each context's state folder is exclusive: two contexts never share demands.

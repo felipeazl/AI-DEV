@@ -1,6 +1,6 @@
 # The workflow
 
-What happens between `/aidw:go 1234` and the open PR: the steps, who does each one, where you decide, how the
+What happens between `/aidw go 1234` and the open PR: the steps, who does each one, where you decide, how the
 orchestrator picks the next step, and what is recorded.
 
 ## The idea
@@ -100,7 +100,7 @@ everything with the exact commands and, with **one OK**, commits, pushes and ope
 when it has one). From then on the demand is with the team (`CODE_REVIEW`) and then QA (`QA_TEST`); you tell the
 orchestrator when it moves.
 
-**After delivery** (a bug QA returned, a change asked in the PR, a small adjustment): the short path (`/aidw:fix`), no new plan —
+**After delivery** (a bug QA returned, a change asked in the PR, a small adjustment): the short path (`/aidw fix`), no new plan —
 the item's summary, the explorer when the item does not already name the cause, the coder, a review of only the fix
 (findings go to you), a retest of the affected steps and a line in *Addenda* at the end of the plan.
 `demand set <id> --loop bug-<n>` numbers the review rounds of that loop from 1. A bug QA returned or a change the
@@ -112,7 +112,7 @@ drafts a *checklist candidate* that `/aidw:done` offers you.
 The orchestrator reviews a PR someone else opened, with no plan or fix: the author fixes, you choose what is published.
 
 ```text
-/aidw:go us-1234 pr 5678 5679      ← the card and the PRs (they may be in different repositories)
+/aidw go us-1234 pr 5678 5679      ← the card and the PRs (they may be in different repositories)
 ```
 
 1. **Understand:** `summary-<id>.md` with the card and, per PR, author, description, target, linked items and what was
@@ -132,17 +132,17 @@ The orchestrator reviews a PR someone else opened, with no plan or fix: the auth
 Understand and estimate a card **before** implementing. Read-only: no worktree, plan or code.
 
 ```text
-/aidw:survey 1234                  ← the card (id or link)
-/aidw:survey "<demand text>"       ← no card: the demand is survey-<slug>
+/aidw survey 1234                  ← the card (id or link)
+/aidw survey "<demand text>"       ← no card: the demand is survey-<slug>
 ```
 
 The orchestrator numbers what the card asks in `points-<id>.md`; the explorer, on the survey exception (Sonnet high),
 confirms each point in the code and maps the flow end to end; the orchestrator estimates with the scale in the
 reference *survey* and writes `survey-<id>.md` with hours, story points, complexity, confidence, risks and open
-questions. A comment on the card only with your OK. If the card is implemented later (`/aidw:go <id>`), the flow
+questions. A comment on the card only with your OK. If the card is implemented later (`/aidw go <id>`), the flow
 starts at `EXPLORE`, reusing the survey.
 
-`/aidw:survey` loads a lean orchestrator (`orchestrator/SURVEY.md`): only the explorer, no development workflows, with
+`/aidw survey` loads a lean orchestrator (`orchestrator/SURVEY.md`): only the explorer, no development workflows, with
 the procedure and the scale inline, so every orchestrator turn rereads a smaller context.
 
 ## Fix, question, investigation, card and knowledge review
@@ -153,13 +153,13 @@ like the survey's): only the agents the mode uses, no development workflows. The
 
 | Command | Demand | Agents | Result |
 |---|---|---|---|
-| `/aidw:fix us-1234 bug 5678` | the existing one | the full flow, on the short path | the fix, a review of only the fix and a retest of the affected steps; no new plan or Task |
-| `/aidw:ask <question>` | `ask-<slug>` | explorer | `answer-<id>.md`: the short answer and the evidence (`file:line`, query); a note of the base may answer it without delegating |
-| `/aidw:investigate <evidence>` | `inv-<slug>` (or `bug-<n>`) | explorer, documenter | `investigation-<id>.md`: the cause proven (or the next hypothesis), the impact and the options; then you choose: Bug, technical debt, fix now or nothing |
-| `/aidw:card <idea>` | `card-<slug>` | explorer (when the text must state code), documenter | `workitem-<id>.md`: the draft and the fields; created on the board only with your OK |
-| `/aidw:kb-review [scope]` | `kb-review-<date>` | explorer | `kb-review-<id>.md`: per note what holds, what changed and what is gone; the notes change with your OK, then `kb index` and `kb check` |
-| `/aidw:refine <cards or sprint> [deep]` | `ref-<card or slug>` | explorer (default; the flow-map exception in `deep`) | `refine-<card>.md` per card — in one sentence, readiness, card × code, where it touches, risks and the open questions by who answers — and `refine-<id>.md`, the batch index; no estimate |
-| `/aidw:explain <card(s) or flow> [light]` | `exp-<card or slug>` | explorer (the flow-map exception; the default in `light`) | `explain-<topic>.md`: the context, the flow end to end, the business rules, the state of the work, *To take it over*, a glossary and the open questions |
+| `/aidw fix us-1234 bug 5678` | the existing one | the full flow, on the short path | the fix, a review of only the fix and a retest of the affected steps; no new plan or Task |
+| `/aidw ask <question>` | `ask-<slug>` | explorer | `answer-<id>.md`: the short answer and the evidence (`file:line`, query); a note of the base may answer it without delegating |
+| `/aidw investigate <evidence>` | `inv-<slug>` (or `bug-<n>`) | explorer, documenter | `investigation-<id>.md`: the cause proven (or the next hypothesis), the impact and the options; then you choose: Bug, technical debt, fix now or nothing |
+| `/aidw card <idea>` | `card-<slug>` | explorer (when the text must state code), documenter | `workitem-<id>.md`: the draft and the fields; created on the board only with your OK |
+| `/aidw kb-review [scope]` | `kb-review-<date>` | explorer | `kb-review-<id>.md`: per note what holds, what changed and what is gone; the notes change with your OK, then `kb index` and `kb check` |
+| `/aidw refine <cards or sprint> [deep]` | `ref-<card or slug>` | explorer (default; the flow-map exception in `deep`) | `refine-<card>.md` per card — in one sentence, readiness, card × code, where it touches, risks and the open questions by who answers — and `refine-<id>.md`, the batch index; no estimate |
+| `/aidw explain <card(s) or flow> [light]` | `exp-<card or slug>` | explorer (the flow-map exception; the default in `light`) | `explain-<topic>.md`: the context, the flow end to end, the business rules, the state of the work, *To take it over*, a glossary and the open questions |
 
 Read-only for code and environments; a write any of them would need comes back as a proposal, as the policies say.
 
@@ -203,7 +203,7 @@ estimated**.
 
 ### Resume
 
-`/aidw:exit` records the step and the next action (`paused`). Later, `/aidw:go` with no argument in the worktree or the
+`/aidw exit` records the step and the next action (`paused`). Later, `/aidw go` with no argument in the worktree or the
 repository finds the demand and continues from the recorded step; `python aidw.py open --demand <id>` does the same
 from the terminal. For long waits (the team's review, QA), close the chat and resume in a new one: the demand folder has
 everything.

@@ -23,8 +23,8 @@ import { Band, Panel, pendingCount, tabHasData, viewFor, viewTitle, visibleTabs 
 import type { Actions, BandNav, UI, View } from './views'
 
 // Session state (what the screen reads lives in $.state; a module reload does not lose it).
-// On only in orchestrator mode: the session is in state/sessions.json, which the AiDW guard writes on
-// `/aidw:go` and `/aidw:survey` and removes on `/aidw:exit` and `/aidw:done`.
+// On only in orchestrator mode: the session is in state/sessions.json, which `aidw.py session bind --mode` writes
+// when the `/aidw` router starts an orchestrator mode and the AiDW guard removes on `/aidw exit` and `/aidw:done`.
 const active = atom({ plugin: 'aidw-mods', key: 'active' } as const, false)
 const snap = atom({ plugin: 'aidw-mods', key: 'snap' } as const, null)
 const running = atom({ plugin: 'aidw-mods', key: 'running' } as const, [])
@@ -753,8 +753,8 @@ export const register: Register = (on, options) => {
           canDecide: visibleTabs(s, 'decide').length > 0,
           pending: pendingCount({ snap: s, reviewFile: await read($, reviewFile) }),
           hasMetrics: tabHasData(s, 'metrics'),
-          // the same as typing /aidw:diff: queued and run once the session is idle
-          ...(s.repos.length ? { diff: () => void $.command.run({ command: 'aidw:diff' }).catch(() => undefined) } : {}),
+          // the same as typing /aidw diff (the `aidw` skill of the `aidw` plugin): queued and run once the session is idle
+          ...(s.repos.length ? { diff: () => void $.command.run({ command: 'aidw:aidw', args: 'diff' }).catch(() => undefined) } : {}),
         }
       : undefined
     return Band(ui, s, await read($, running), await read($, usage), await $.clock.now(), nav,

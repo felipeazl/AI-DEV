@@ -5,32 +5,40 @@ diagnosis, demand state, worktrees, contexts and the knowledge base).
 
 ## In the chat
 
+Everything goes through **one entry**, `/aidw` (Codex: `$aidw`), plus two commands of their own that run at other
+moments: `/aidw:list` and `/aidw:done`.
+
 | Claude | Codex | What it does |
 |---|---|---|
-| `/aidw:go [demand]` | `$aidw-go` | Takes over the chat as the orchestrator: detects the project, opens or resumes the demand, creates the worktree and drives the flow. `pr <n>` after the demand reviews someone else's PR. Runs only when you call it |
-| `/aidw:survey <card or text>` | `$aidw-survey` | Survey before implementing (workflow `survey`, read-only): validates each point of the card in the code, maps the flow and writes `survey-<id>.md` with hours, story points, complexity and open questions ([workflow.md](workflow.md#survey-survey)) |
-| `/aidw:fix <demand> <what>` | `$aidw-fix` | Fix after delivery on a demand that already has code (short path): `bug <n>` (a Bug the QA team returned), `pr` (the comments on the demand's PR) or the adjustment's text; the fix, a review of only the fix and a retest of the affected steps, with no new plan or Task |
-| `/aidw:ask <question>` | `$aidw-ask` | A question about the code, a contract or the environment, outside a demand: the explorer answers with `file:line` in `answer-<id>.md` (demand `ask-<slug>`); read-only |
-| `/aidw:investigate <error, log or record>` | `$aidw-investigate` | Investigates a problem before there is a card: the explorer proves the root cause, `investigation-<id>.md` gives the diagnosis and the options and, if it is a defect, the documenter drafts the Bug or the technical debt (demand `inv-<slug>`); created only with your OK |
-| `/aidw:card <idea or problem>` | `$aidw-card` | Drafts a User Story or a technical debt grounded in the code (`workitem-<id>.md`, demand `card-<slug>`); created on the board only with your OK of the fields |
-| `/aidw:kb-review [system, note or number]` | `$aidw-kb-review` | Rechecks the knowledge base against the code: `kb check`, the oldest notes (or those named), each fact confirmed or corrected with `file:line`; the notes change only with your OK (demand `kb-review-<date>`) |
-| `/aidw:refine <card, cards or sprint> [deep]` | `$aidw-refine` | Prepares the refinement of future demands: explains each card in plain words, checks what it assumes against the code, says whether it is ready and raises the questions for product, the Tech Lead or another team (`refine-<card>.md`, an index for a batch; demand `ref-<card or slug>`); light by default, `deep` maps the flow; no estimate, read-only |
-| `/aidw:explain <card(s) or flow> [light]` | `$aidw-explain` | Explains a demand or a flow — a card to take over from someone else, a card to understand, how a flow works today: the flow end to end with `file:line`, the business rules, the work already done (Tasks, branch, PR), *To take it over* and the open questions (`explain-<topic>.md`, demand `exp-<card or slug>`); read-only |
+| `/aidw <text>` | `$aidw <text>` | The entry: when the first word is a mode (below), it goes straight to it; otherwise it suggests the most likely mode for the text (a card id → `go`, "estimate" → `survey`, a PR link → `pr-review`, a question → `ask`, an error → `investigate`…) and asks you, with the suggestion first. With no text, `go` resumes this folder's demand |
+| `/aidw go [demand]` | `$aidw go` | Takes over the chat as the orchestrator: detects the project, opens or resumes the demand, creates the worktree and drives the flow. `pr <n>` after the demand reviews someone else's PR. Runs only when you call it |
+| `/aidw pr-review <PR link or number>` | `$aidw pr-review` | Reviews someone else's PR (workflow `pr-review`): no plan or implementation; you choose what is published on the PR. The same as `/aidw go <demand> pr <n>` |
+| `/aidw survey <card or text>` | `$aidw survey` | Survey before implementing (workflow `survey`, read-only): validates each point of the card in the code, maps the flow and writes `survey-<id>.md` with hours, story points, complexity and open questions ([workflow.md](workflow.md#survey-survey)) |
+| `/aidw fix <demand> <what>` | `$aidw fix` | Fix after delivery on a demand that already has code (short path): `bug <n>` (a Bug the QA team returned), `pr` (the comments on the demand's PR) or the adjustment's text; the fix, a review of only the fix and a retest of the affected steps, with no new plan or Task |
+| `/aidw ask <question>` | `$aidw ask` | A question about the code, a contract or the environment, outside a demand: the explorer answers with `file:line` in `answer-<id>.md` (demand `ask-<slug>`); read-only |
+| `/aidw investigate <error, log or record>` | `$aidw investigate` | Investigates a problem before there is a card: the explorer proves the root cause, `investigation-<id>.md` gives the diagnosis and the options and, if it is a defect, the documenter drafts the Bug or the technical debt (demand `inv-<slug>`); created only with your OK |
+| `/aidw card <idea or problem>` | `$aidw card` | Drafts a User Story or a technical debt grounded in the code (`workitem-<id>.md`, demand `card-<slug>`); created on the board only with your OK of the fields |
+| `/aidw kb-review [system, note or number]` | `$aidw kb-review` | Rechecks the knowledge base against the code: `kb check`, the oldest notes (or those named), each fact confirmed or corrected with `file:line`; the notes change only with your OK (demand `kb-review-<date>`) |
+| `/aidw refine <card, cards or sprint> [deep]` | `$aidw refine` | Prepares the refinement of future demands: explains each card in plain words, checks what it assumes against the code, says whether it is ready and raises the questions for product, the Tech Lead or another team (`refine-<card>.md`, an index for a batch; demand `ref-<card or slug>`); light by default, `deep` maps the flow; no estimate, read-only |
+| `/aidw explain <card(s) or flow> [light]` | `$aidw explain` | Explains a demand or a flow — a card to take over from someone else, a card to understand, how a flow works today: the flow end to end with `file:line`, the business rules, the work already done (Tasks, branch, PR), *To take it over* and the open questions (`explain-<topic>.md`, demand `exp-<card or slug>`); read-only |
+| `/aidw exit` | `$aidw exit` | Records the step and the next action (`paused`) and returns the chat to normal |
+| `/aidw diff [repo\|exit]` | — | Moves the session to a demand repository's worktree; the diff panel follows ([demands-and-worktrees.md](demands-and-worktrees.md#see-each-repositorys-diff)) |
+| `/aidw knowledge [topic]` | `$aidw knowledge` | Queries the context's knowledge base: a system, contract, concept or demand note, with its links and who cites it; fixes a note when you ask ([contexts.md](contexts.md#knowledge-base)) |
+| `/aidw context [list]` | `$aidw context` | Contexts, which one is active, repository, systems, plugin status |
+| `/aidw context use <name>` | `$aidw context use <name>` | Validates and activates a context and regenerates the environment |
+| `/aidw context create` | `$aidw context create` | Creates a new context (analysis of the repositories + at least 10 questions) |
+| `/aidw <context mode> …` | `$aidw <context mode> …` | A mode the active context adds: one of its skills with `user-invocable: true` (e.g. a support-ticket mode); the router lists it with the others ([skills.md](skills.md)) |
 | `/aidw:list [all\|<days>\|drop <id>…]` | `$aidw-list` | The open demands of the active context (not closed by `/aidw:done` nor `dropped`), grouped: your turn, waiting outside AiDW (code review, QA, UX), paused, idle for more than 14 days; with the PRs and how to resume. Offers to close abandoned ones and tests as `dropped`, only with your OK. Does not enter orchestrator mode |
-| `/aidw:exit` | `$aidw-exit` | Records the step and the next action (`paused`) and returns the chat to normal |
-| `/aidw:diff [repo\|exit]` | — | Moves the session to a demand repository's worktree; the diff panel follows ([demands-and-worktrees.md](demands-and-worktrees.md#see-each-repositorys-diff)) |
 | `/aidw:done` | `$aidw-done` | Closes the task: writes what it learned into the context (the demand's note and the knowledge notes it touched; build and environment in `context.toml`), validates, reinstalls, commits and pushes only the context repository and marks the demand `done` |
-| `/aidw:knowledge [topic]` | `$aidw-knowledge` | Queries the context's knowledge base: a system, contract, concept or demand note, with its links and who cites it; fixes a note when you ask ([contexts.md](contexts.md#knowledge-base)) |
-| `/aidw:context [list]` | `$aidw-context` | Contexts, which one is active, repository, systems, plugin status |
-| `/aidw:context use <name>` | `$aidw-context use <name>` | Validates and activates a context and regenerates the environment |
-| `/aidw:context create` | `$aidw-context create` | Creates a new context (analysis of the repositories + at least 10 questions) |
 | `/strip` | — | Hides or shows the demand strip above the prompt (mod, [mods.md](mods.md)) |
 | `/panel [tab]` | — | Opens the General panel, or the panel that has the tab ([panel.md](panel.md)) |
 | `/metrics` | — | Opens the Metrics panel |
 | `/review-tests` | — | Opens the Tests and Review panel (Questions in a survey); read-only |
 
-`/aidw:go`, `/aidw:survey`, `/aidw:fix`, `/aidw:ask`, `/aidw:investigate`, `/aidw:card`, `/aidw:kb-review`, `/aidw:refine`, `/aidw:explain`, `/aidw:list`, `/aidw:exit` and `/aidw:done` run only when you call them. The skills the agents use are
-hidden from the `/` menu on Claude (`user-invocable: false`); Codex shows every `$aidw-*` skill.
+`/aidw`, `/aidw:list` and `/aidw:done` run only when you call them, and they are the only AiDW entries in the `/`
+menu on Claude: the skills the modes call (`knowledge`, `context`, a context's) and the ones the agents use are hidden
+(`user-invocable: false`); Codex shows every `$aidw-*` skill. Before v4 each mode was a command of its own
+(`/aidw:go`, `/aidw:survey`, `/aidw:fix`…, Codex `$aidw-go`…): now `/aidw go`, `/aidw survey`, `/aidw fix`…
 
 ## Command line (`python aidw.py …`)
 
@@ -58,7 +66,7 @@ With no command, `aidw.py` runs `setup`. Commands that take `--json` print machi
 | `project detect [--path <dir>] [--json]` | A folder's repository, context system and demand |
 | `demand set <id> [--step S] [--status active\|paused\|done\|dropped] [--title t] [--note n] [--summary s] [--pr REPO=N] [--task TICKET=ID] [--loop ID\|-] [--extra-step STEP]` | Writes the demand state (see below) |
 | `demand show <id>` · `demand list [--active] [--stale-days N]` | Read the state; `--active` groups the unfinished ones (your turn, waiting outside AiDW, paused, idle for more than N days, default 14) |
-| `session bind [--demand <id>]` · `session unbind` | Puts this Claude Code session into (or out of) orchestrator mode and binds the demand it drives; `--session` overrides `$CLAUDE_CODE_SESSION_ID` |
+| `session bind [--mode <mode>] [--request <text>] [--demand <id>]` · `session unbind` | Puts this Claude Code session into (or out of) orchestrator mode and binds the demand it drives; the `/aidw` router runs it with the mode it chose (the session resumes with that mode after a compaction); `--session` overrides `$CLAUDE_CODE_SESSION_ID` |
 | `worktree create --repo <dir> --demand <id> [--slug s] [--base b] [--pr n]` | The demand's worktree, branch and junctions (idempotent); `--pr` makes a read-only worktree of someone else's PR |
 | `worktree list` · `inspect <id or path>` · `remove <id or path>` · `cleanup` | Status, safe removal (`--repo` when the demand has several) and registry cleanup |
 
