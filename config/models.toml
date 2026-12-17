@@ -41,9 +41,9 @@ chat_only = ["astra"]
 [providers.gemini]
 label = "Gemini"
 t3_provider = "antigravity"
-effort_option = "effort"
+effort_option = "thought_level"
 tiers = { top = "carbon", mid = "neon", fast = "hydrogen" }
-chat_only = []
+chat_only = ["orchestrator"]
 
 # --- Claude (Claude Code, subscription login) ------------------------------------------------
 

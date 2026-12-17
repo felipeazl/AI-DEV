@@ -101,19 +101,20 @@ python "<ROOT>/aidw.py" record --agent <name> [--effort <effort>] --label <label
 
 ### In T3 Code
 
+Once per session in T3 Code, **before the first `route`** (if `<State dir>/t3-capabilities.json` does not exist yet, or whenever `route` prints `[action] T3 Code:` for missing capabilities), call `orchestrator_capabilities` (Claude: `mcp__t3-code__orchestrator_capabilities`) and save the JSON to `<State dir>/t3-capabilities.json` so `aidw.py route` sees live cross-provider catalogs (Gemini/Antigravity, Codex, Claude).
+
 When `route` picks a provider **different from this chat** and `method` is `t3`:
 
-1. Once per session, call `orchestrator_capabilities` and save the JSON to `<State dir>/t3-capabilities.json` (so `aidw.py route` reads live catalogs automatically).
-2. For read-only roles (`planner`, `explorer`, `reviewer`, `qa`, `documenter`), run `python "<ROOT>/aidw.py" guard snapshot --worktree <wt> --demand <demand dir>` before delegating.
-3. Call `delegate_task` with:
+1. For read-only roles (`planner`, `explorer`, `reviewer`, `qa`, `documenter`), run `python "<ROOT>/aidw.py" guard snapshot --worktree <wt> --demand <demand dir>` before delegating.
+2. Call `delegate_task` (Claude: `mcp__t3-code__delegate_task`) with:
    - `target`: `{ providerInstanceId: <route.t3_provider>, model: <route.model_id>, options: { <route.effort_option>: <route.effort> } }`
    - `role`: `review` (reviewer), `research` (explorer), `test` (qa) or `general` (planner, coder, documenter)
    - `isolation`: `shared`, `mode`: `async`
    - `task`: `You are the AiDW agent <name>. Your standing instructions are in <AiDW root>/.aidw/agents/<name>.md — read that file first and follow it; ignore any orchestrator instructions you may have inherited. Task: <task file>. Demand folder: <demand dir>. Worktree: <wt>. Finish with the JSON of your OUTPUT section.` plus the MCP choice.
-4. When it finishes, run `python "<ROOT>/aidw.py" guard check --worktree <wt> --demand <demand dir>` for read-only roles (if `changed: true`, treat the result as `state: "agent_wrote"` → `HUMAN_APPROVAL` and show the diff). Record with `python "<ROOT>/aidw.py" record --agent <name> --provider <route.provider> --model <route.model_id> --effort <route.effort> --host t3 --t3-task <taskId> --demand <demand dir> --label <label> --state <state>` (never estimate tokens).
-5. On failure (missing JSON, provider error, quota), retry once with a named reason on the next available provider of the profile.
+3. When it finishes, run `python "<ROOT>/aidw.py" guard check --worktree <wt> --demand <demand dir>` for read-only roles (if `changed: true`, treat the result as `state: "agent_wrote"` → `HUMAN_APPROVAL` and show the diff). Record with `python "<ROOT>/aidw.py" record --agent <name> --provider <route.provider> --model <route.model_id> --effort <route.effort> --host t3 --t3-task <taskId> --demand <demand dir> --label <label> --state <state>` (never estimate tokens).
+4. On failure (missing JSON, provider error, quota), retry once with a named reason on the next available provider of the profile.
 
-**Worktrees in T3 Code's Files/Diff sidebar:** `worktree create` and `worktree remove` automatically sync the demand's worktrees into the T3 project's `trackedFolders` when the ACP bridge is active. When creating or resuming a demand with worktrees (including multi-repo demands), run `python "<ROOT>/aidw.py" worktree sync-t3 --demand <id> --json`; if it returns `"needs_mcp": true`, call `t3_project_list` via `tool_call`, match this workspace's project, and call `t3_project_update` adding the returned `add` items (`{path, name}`) while preserving existing `trackedFolders` entries. Detach on `worktree remove` via `--remove`.
+**Worktrees in T3 Code's Files/Diff sidebar:** `worktree create`, `worktree remove`, and `worktree sync-t3 --demand <id>` sync the demand's worktrees into the T3 project's `trackedFolders` automatically when the ACP bridge is active. When creating or resuming a demand with worktrees (including multi-repo demands), run `python "<ROOT>/aidw.py" worktree sync-t3 --demand <id> --json` (or follow any `[action] T3 Code:` output); if `"needs_mcp": true`, call `t3_project_list` + `t3_project_update` (Claude: `mcp__t3-code__t3_project_list` / `mcp__t3-code__t3_project_update`; ACP: via `tool_call`), adding the returned `add` items (`{path, name}`) or removing `remove` paths while preserving existing `trackedFolders` entries (keeping only `path` and `name`). Detach on `worktree remove` via `--remove`.
 
 ### Cross-provider outside T3
 

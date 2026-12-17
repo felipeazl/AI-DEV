@@ -531,37 +531,37 @@ def load_capabilities(path: str | Path | None) -> dict | None:
     raw = data.get("providers", data) if isinstance(data, dict) else data
     out: dict[str, dict] = {}
     if isinstance(raw, list):
-        for item in raw:
-            if not isinstance(item, dict):
-                continue
-            key = T3_PROVIDER_MAP.get(str(item.get("provider") or item.get("providerInstanceId") or "").lower())
-            if not key:
-                continue
-            models = []
-            for m in item.get("models") or []:
-                slug = m if isinstance(m, str) else (m.get("id") or m.get("slug") or m.get("model"))
-                if not slug:
-                    continue
-                effs = (m.get("efforts") if isinstance(m, dict) else None) or list(EFFORTS)
-                models.append({"slug": str(slug), "efforts": [e for e in effs if e in EFFORTS]})
-            avail = bool(item.get("canRunChildTask", item.get("available", True)))
-            out[key] = {"available": avail, "provider_instance_id": item.get("providerInstanceId") or key,
-                        "models": models, "reason": item.get("reason") or ""}
+        pairs = [(item.get("provider") or item.get("providerInstanceId") or "", item)
+                 for item in raw if isinstance(item, dict)]
+        default_avail: bool | None = True
     elif isinstance(raw, dict):
-        for k, item in raw.items():
-            key = T3_PROVIDER_MAP.get(str(k).lower())
-            if not key or not isinstance(item, dict):
+        pairs = [(k, item) for k, item in raw.items() if isinstance(item, dict)]
+        default_avail = None
+    else:
+        return out
+    for raw_key, item in pairs:
+        key = T3_PROVIDER_MAP.get(str(raw_key).lower())
+        if not key:
+            continue
+        models = []
+        opt_name = str(item.get("effort_option") or "")
+        for m in item.get("models") or []:
+            slug = m if isinstance(m, str) else (m.get("id") or m.get("slug") or m.get("model"))
+            if not slug:
                 continue
-            models = []
-            for m in item.get("models") or []:
-                slug = m if isinstance(m, str) else (m.get("id") or m.get("slug") or m.get("model"))
-                if not slug:
-                    continue
-                effs = (m.get("efforts") if isinstance(m, dict) else None) or list(EFFORTS)
-                models.append({"slug": str(slug), "efforts": [e for e in effs if e in EFFORTS]})
-            avail = bool(item.get("canRunChildTask", item.get("available", bool(models))))
-            out[key] = {"available": avail, "provider_instance_id": item.get("providerInstanceId") or key,
-                        "models": models, "reason": item.get("reason") or ""}
+            effs = m.get("efforts") if isinstance(m, dict) else None
+            if not effs and isinstance(m, dict):
+                for opt in m.get("options") or []:
+                    if isinstance(opt, dict) and opt.get("id") in ("effort", "reasoningEffort", "thought_level"):
+                        opt_name = opt_name or str(opt.get("id"))
+                        effs = opt.get("values") or []
+                        break
+            effs = effs or list(EFFORTS)
+            models.append({"slug": str(slug), "efforts": [e for e in effs if e in EFFORTS]})
+        avail = bool(item.get("canRunChildTask",
+                              item.get("available", default_avail if default_avail is not None else bool(models))))
+        out[key] = {"available": avail, "provider_instance_id": item.get("providerInstanceId") or key,
+                    "models": models, "reason": item.get("reason") or "", "effort_option": opt_name}
     return out
 
 
@@ -573,6 +573,7 @@ def discover_provider_models(provider: str, catalog: dict, capabilities: dict | 
         avail = bool(cap.get("available"))
         return {"provider": provider, "available": avail, "source": "capabilities",
                 "provider_instance_id": cap.get("provider_instance_id") or provider,
+                "effort_option": cap.get("effort_option") or "",
                 "reason": cap.get("reason") or ("" if avail else f"{provider}: unavailable in capabilities"),
                 "models": list(cap.get("models") or [])}
     if provider == "claude":
@@ -639,6 +640,11 @@ def resolve_provider_models(provider: str, cfg: dict, catalog: dict, capabilitie
     known = set(tier_fams.values()) | chat_only
     by_family: dict[str, list[tuple[tuple[int, ...], dict]]] = {}
     for m in disc["models"]:
+        slug_tokens = set(m["slug"].strip().lower().split("-"))
+        hit_chat_only = next((c for c in ruler["chat_only"] if c in slug_tokens), None)
+        if hit_chat_only:
+            by_family.setdefault(hit_chat_only, []).append(((), m))
+            continue
         fam, ver = parse_model_family(m["slug"], known)
         by_family.setdefault(fam, []).append((ver, m))
     for entries in by_family.values():
@@ -673,7 +679,7 @@ def resolve_provider_models(provider: str, cfg: dict, catalog: dict, capabilitie
         "provider": provider,
         "label": ruler["label"],
         "t3_provider": disc.get("provider_instance_id") or ruler["t3_provider"],
-        "effort_option": ruler["effort_option"],
+        "effort_option": disc.get("effort_option") or ruler["effort_option"],
         "available": disc["available"],
         "source": disc["source"],
         "reason": disc["reason"],
@@ -1489,8 +1495,31 @@ def host_command(cfg: dict | None, args: argparse.Namespace) -> int:
 
 
 def t3_capabilities_file(ctx: dict | None) -> Path | None:
-    p = state_dir(ctx) / T3_CAPS_FILE_NAME
-    return p if p.is_file() else None
+    for p in (state_dir(ctx) / T3_CAPS_FILE_NAME, ROOT / "state" / T3_CAPS_FILE_NAME):
+        if p.is_file():
+            return p
+    return None
+
+
+def ensure_t3_capabilities(ctx: dict | None) -> tuple[Path | None, bool]:
+    """Returns existing `t3-capabilities.json` or fetches live T3 capabilities via ACP bridge when available."""
+    if p := t3_capabilities_file(ctx):
+        return p, False
+    data, _ = t3_mcp_call("orchestrator_capabilities", {}, direct=True)
+    if isinstance(data, dict) and data.get("providers"):
+        rendered = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+        target = state_dir(ctx) / T3_CAPS_FILE_NAME
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(rendered, encoding="utf-8")
+        shared = ROOT / "state" / T3_CAPS_FILE_NAME
+        try:
+            if shared.resolve() != target.resolve():
+                shared.parent.mkdir(parents=True, exist_ok=True)
+                shared.write_text(rendered, encoding="utf-8")
+        except OSError:
+            pass
+        return target, True
+    return None, False
 
 
 def worktree_fingerprint(worktree: Path) -> dict:
@@ -2068,7 +2097,7 @@ def models_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     and warns about any unknown/new family found in the environment catalog."""
     ctx = load_context(cfg, Report(quiet=True))
     host, chat = detect_host(cfg)
-    caps_path = getattr(args, "capabilities", None) or (t3_capabilities_file(ctx) if host == "t3-code" else None)
+    caps_path = getattr(args, "capabilities", None) or (ensure_t3_capabilities(ctx)[0] if host == "t3-code" else None)
     caps = load_capabilities(caps_path)
     providers = ["claude", "codex", "gemini"]
     data = {p: resolve_provider_models(p, cfg, catalog, caps, chat) for p in providers}
@@ -2180,7 +2209,7 @@ def route_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     resolved = resolve(cfg, catalog, ctx, available_skills(ctx, rep), rep)
     routing = load_routing(rep, ctx)
     host_now, _ = detect_host(cfg, getattr(args, "host", "") or "", getattr(args, "chat_provider", "") or "")
-    caps_path = getattr(args, "capabilities", None) or (t3_capabilities_file(ctx) if host_now == "t3-code" else None)
+    caps_path = getattr(args, "capabilities", None) or (ensure_t3_capabilities(ctx)[0] if host_now == "t3-code" else None)
     caps = load_capabilities(caps_path)
 
     if getattr(args, "report", False):
@@ -2243,6 +2272,10 @@ def route_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         chat_override=args.chat_provider or "", capabilities=caps,
         extra_signals=args.signal or [], resolved=resolved, save=not args.no_save,
     )
+    if (decision.get("ok") and host_now == "t3-code" and caps is None
+            and any(T3_CAPS_FILE_NAME in (s.get("reason") or "") for s in (decision.get("skipped") or []))):
+        decision["needs_capabilities"] = True
+        decision["capabilities_path"] = (state_dir(ctx) / T3_CAPS_FILE_NAME).as_posix()
     if args.json:
         print(json.dumps(decision, ensure_ascii=False, indent=2))
     elif not decision.get("ok"):
@@ -2250,10 +2283,19 @@ def route_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     else:
         print(f"Route [{decision['role']}] {decision['subagent_type']} -> "
               f"{decision['provider']} {decision['model_id']} {decision['effort'] or '—'} ({decision['method']})")
+        if decision.get("method") == "t3":
+            opt = (f", options={{{decision['effort_option']!r}: {decision['effort']!r}}}"
+                   if decision.get("effort") else "")
+            print(f"  T3:      delegate_task target={{providerInstanceId: {decision['t3_provider']!r}, "
+                  f"model: {decision['model_id']!r}{opt}}} (Claude: mcp__t3-code__delegate_task)")
         print(f"  Level:   {decision['level']}" + (f" (signals: {', '.join(decision['signals'])})" if decision["signals"] else ""))
         print(f"  Reason:  {decision['reason']}")
         for w in decision["warnings"]:
             print(f"  [warn]   {w}")
+        if decision.get("needs_capabilities"):
+            print(f"[action] T3 Code: {T3_CAPS_FILE_NAME} is missing so preferred cross-provider(s) were skipped "
+                  f"— BEFORE delegating, call mcp__t3-code__orchestrator_capabilities (or orchestrator_capabilities), "
+                  f"save the JSON to {decision['capabilities_path']}, and re-run this exact aidw.py route command.")
     return 0 if decision.get("ok") else 2
 
 
@@ -2957,12 +2999,15 @@ def cross_provider_delegation_section(global_mode: bool = False) -> str:
     cmd = aidw_command(global_mode)
     return "\n".join([
         "### In T3 Code", "",
+        "Once per session in T3 Code, **before the first `route`** (if `<State dir>/t3-capabilities.json` does "
+        "not exist yet, or whenever `route` prints `[action] T3 Code:` for missing capabilities), call "
+        "`orchestrator_capabilities` (Claude: `mcp__t3-code__orchestrator_capabilities`) and save the JSON to "
+        "`<State dir>/t3-capabilities.json` so `aidw.py route` sees live cross-provider catalogs "
+        "(Gemini/Antigravity, Codex, Claude).", "",
         "When `route` picks a provider **different from this chat** and `method` is `t3`:", "",
-        "1. Once per session, call `orchestrator_capabilities` and save the JSON to `<State dir>/t3-capabilities.json` "
-        "(so `aidw.py route` reads live catalogs automatically).",
-        f"2. For read-only roles (`planner`, `explorer`, `reviewer`, `qa`, `documenter`), run "
+        f"1. For read-only roles (`planner`, `explorer`, `reviewer`, `qa`, `documenter`), run "
         f"`{cmd} guard snapshot --worktree <wt> --demand <demand dir>` before delegating.",
-        "3. Call `delegate_task` with:",
+        "2. Call `delegate_task` (Claude: `mcp__t3-code__delegate_task`) with:",
         "   - `target`: `{ providerInstanceId: <route.t3_provider>, model: <route.model_id>, "
         "options: { <route.effort_option>: <route.effort> } }`",
         "   - `role`: `review` (reviewer), `research` (explorer), `test` (qa) or `general` (planner, coder, documenter)",
@@ -2971,19 +3016,21 @@ def cross_provider_delegation_section(global_mode: bool = False) -> str:
         "— read that file first and follow it; ignore any orchestrator instructions you may have inherited. "
         "Task: <task file>. Demand folder: <demand dir>. Worktree: <wt>. Finish with the JSON of your OUTPUT section.` "
         "plus the MCP choice.",
-        f"4. When it finishes, run `{cmd} guard check --worktree <wt> --demand <demand dir>` for read-only roles "
+        f"3. When it finishes, run `{cmd} guard check --worktree <wt> --demand <demand dir>` for read-only roles "
         "(if `changed: true`, treat the result as `state: \"agent_wrote\"` → `HUMAN_APPROVAL` and show the diff). "
         f"Record with `{cmd} record --agent <name> --provider <route.provider> --model <route.model_id> "
         "--effort <route.effort> --host t3 --t3-task <taskId> --demand <demand dir> --label <label> --state <state>` "
         "(never estimate tokens).",
-        "5. On failure (missing JSON, provider error, quota), retry once with a named reason on the next available "
+        "4. On failure (missing JSON, provider error, quota), retry once with a named reason on the next available "
         "provider of the profile.", "",
-        "**Worktrees in T3 Code's Files/Diff sidebar:** `worktree create` and `worktree remove` automatically sync the "
-        "demand's worktrees into the T3 project's `trackedFolders` when the ACP bridge is active. When creating or "
-        f"resuming a demand with worktrees (including multi-repo demands), run `{cmd} worktree sync-t3 --demand "
-        "<id> --json`; if it returns `\"needs_mcp\": true`, call `t3_project_list` via `tool_call`, match this "
-        "workspace's project, and call `t3_project_update` adding the returned `add` items (`{path, name}`) while "
-        "preserving existing `trackedFolders` entries. Detach on `worktree remove` via `--remove`.", "",
+        "**Worktrees in T3 Code's Files/Diff sidebar:** `worktree create`, `worktree remove`, and "
+        "`worktree sync-t3 --demand <id>` sync the demand's worktrees into the T3 project's `trackedFolders` "
+        "automatically when the ACP bridge is active. When creating or resuming a demand with worktrees (including "
+        f"multi-repo demands), run `{cmd} worktree sync-t3 --demand <id> --json` (or follow any `[action] T3 Code:` "
+        "output); if `\"needs_mcp\": true`, call `t3_project_list` + `t3_project_update` "
+        "(Claude: `mcp__t3-code__t3_project_list` / `mcp__t3-code__t3_project_update`; ACP: via `tool_call`), "
+        "adding the returned `add` items (`{path, name}`) or removing `remove` paths while preserving existing "
+        "`trackedFolders` entries (keeping only `path` and `name`). Detach on `worktree remove` via `--remove`.", "",
         "### Cross-provider outside T3", "",
         "When `route` picks another provider and `method` is `executor` (outside T3 Code), run the background executor:",
         "", "```",
@@ -3902,11 +3949,18 @@ def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = 
         "`EnterWorktree`: every task takes the worktree's absolute path. `worktree create` writes to the "
         "repository's `.git`, which the Codex sandbox leaves read-only: ask for approval (escalation) for "
         "that command and for any write outside the session folder (in Codex, AiDW installs no profile or "
-        "rules). After creating the worktree, ask the user to reopen with "
-        f"`{aidw} open --provider codex --demand <id>`." if codex else
+        "rules). In T3 Code, `worktree create` and `worktree sync-t3 --demand <id>` attach the demand's worktrees "
+        "to the T3 project's `trackedFolders` (if `needs_mcp: true`, update via `t3_project_list` + "
+        "`t3_project_update` preserving existing entries), so no reopen is needed. Outside T3 Code, after "
+        f"creating the worktree, ask the user to reopen with `{aidw} open --provider codex --demand <id>`." if codex else
         "6. **Code:** the demand's worktree (section *Workspace*); all of them live in the demand folder "
-        "(`<worktree root>/<id>/<repository>`). If the session opened in that folder or in one of its "
-        "worktrees (`demand` in `project detect`, e.g. `aidw open --demand`), stay where you are. Otherwise, "
+        "(`<worktree root>/<id>/<repository>`). In T3 Code, stay in the T3 project: `session bind --demand <id>` "
+        "(on resume) and `worktree create` attach all active worktrees of the demand to the project's "
+        "`trackedFolders` so every repository's live diff appears in the sidebar; if a command prints "
+        "`[action] T3 Code:` (no ACP bridge in shell), immediately call `mcp__t3-code__t3_project_list` + "
+        "`mcp__t3-code__t3_project_update` (keeping only `path` and `name` and preserving existing entries). "
+        "Otherwise, if the session opened in that folder or in one of its "
+        "worktrees (`demand` in `project detect`, e.g. `aidw open --demand`), stay where you are; "
         "in the desktop app, `mcp__ccd_directory__change_directory` to the worktree (one repository) or the "
         "demand folder (more than one); with no worktree (read-only, or repositories used in place, as in an "
         "imported demand), to the demand's state folder (`<State dir>/<id>`, which every demand has); in the "
@@ -3944,7 +3998,11 @@ def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = 
         "triages, reviews, `state.md`) and continue from the recorded step (`step`). Exception: a demand that only "
         "had a survey (`survey-<id>.md` and no plan), called to implement: close the survey with "
         f"`{aidw} demand set <id> --step DONE` and start its workflow at `EXPLORE` (`--status active`), "
-        "reusing the survey (section *Survey*).",
+        "reusing the survey (section *Survey*)."
+        + (" In T3 Code, make sure the demand's active worktrees are attached to the T3 project's `trackedFolders` "
+           "(run `worktree sync-t3 --demand <id>`)." if codex else
+           " In T3 Code, make sure the demand's active worktrees are attached to the T3 project's `trackedFolders` "
+           "(follow `[action] T3 Code:` from `session bind --demand <id>`, or run `worktree sync-t3 --demand <id>`)."),
         f"4. **New:** `{aidw} demand set <id> --status active --step UNDERSTAND --title \"<title>\"` and follow "
         "the flow. A request to review someone else's PR (`pr <n>`, a PR link, \"review the PR\"): workflow "
         "`pr-review` (section *PR review*), with no plan or implementation. A survey or estimate request "
@@ -4032,9 +4090,10 @@ def diff_mode(plugin: str, language: str = DEFAULT_LANGUAGE) -> str:
         "path. Do not use `path`: Claude only accepts a worktree of the repository where the chat opened.",
         "   - **In T3 Code:** there is no `change_directory`; run "
         f"`{aidw} worktree sync-t3 --demand <id> --json` (or `--remove` on `exit`). If it returns "
-        "`\"needs_mcp\": true`, update `trackedFolders` via `t3_project_list` + `t3_project_update` (keeping only "
-        "`path` and `name` and preserving existing entries). All active repositories of the demand then show live "
-        "diffs side by side in T3 Code's Files/Diff sidebar.",
+        "`\"needs_mcp\": true`, update `trackedFolders` via `t3_project_list` + `t3_project_update` "
+        "(Claude: `mcp__t3-code__t3_project_list` / `mcp__t3-code__t3_project_update`; ACP: via `tool_call`), "
+        "keeping only `path` and `name` and preserving existing entries. All active repositories of the demand "
+        "then show live diffs side by side in T3 Code's Files/Diff sidebar.",
         f"6. Answer in {language_label(language)}, in up to 3 lines: where the chat is now (repository and branch, or the demand folder), "
         "`git -C <path> diff --stat <base>...HEAD` summarized and the next one in the cycle (`/" + plugin + " diff`). "
         "The diff panel shows that repository; in the demand folder it is empty. Orchestrator mode continues: the "
@@ -4686,20 +4745,22 @@ def fresh_base(main: Path, base: str) -> tuple[str, str]:
     return base, f"local branch {base} has commits that are not in {remote}: the base used is the local one"
 
 
-def t3_mcp_call(tool_name: str, arguments: dict) -> tuple[dict | None, str | None]:
-    """Calls a deferred T3 Code MCP tool via T3_ACP_MCP_CALL (Windows) or T3_ACP_MCP_NODE. Best-effort."""
+def t3_mcp_call(tool_name: str, arguments: dict, *, direct: bool = False) -> tuple[dict | None, str | None]:
+    """Calls a T3 Code MCP tool via T3_ACP_MCP_CALL (Windows) or T3_ACP_MCP_NODE. Best-effort."""
     if os.environ.get("AIDW_SKIP_T3_SYNC") == "1":
         return None, "skipped"
-    payload = json.dumps({"name": tool_name, "arguments": arguments}, ensure_ascii=True)
+    call_name = tool_name if direct else "tool_call"
+    body = arguments if direct else {"name": tool_name, "arguments": arguments}
+    payload = json.dumps(body, ensure_ascii=True)
     call_bin = os.environ.get("T3_ACP_MCP_CALL")
     node_bin = os.environ.get("T3_ACP_MCP_NODE")
     try:
         if call_bin:
-            proc = subprocess.run([call_bin, "tool_call", "-"], input=payload, capture_output=True, text=True,
+            proc = subprocess.run([call_bin, call_name, "-"], input=payload, capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=15)
         elif node_bin:
             entry = os.environ.get("T3_ACP_MCP_ENTRYPOINT")
-            cmd = [node_bin, *([entry] if entry else []), "acp-mcp-call", "tool_call", payload]
+            cmd = [node_bin, *([entry] if entry else []), "acp-mcp-call", call_name, payload]
             proc = subprocess.run(cmd, env={**os.environ, "ELECTRON_RUN_AS_NODE": "1"}, capture_output=True,
                                   text=True, encoding="utf-8", errors="replace", timeout=15)
         else:
@@ -4729,7 +4790,7 @@ def t3_mcp_call(tool_name: str, arguments: dict) -> tuple[dict | None, str | Non
                     return parsed, None
             except json.JSONDecodeError:
                 pass
-    return {}, None
+    return data, None
 
 
 def t3_find_project(projects: list[dict], target_roots: list[Path]) -> dict | None:
@@ -4814,6 +4875,25 @@ def t3_sync_tracked_folders(cfg: dict, *, add: list[dict] | None = None, remove:
     return {"ok": True, "synced": True, "changed": True, "project": proj.get("title"),
             "project_id": proj["id"], "added": added_names, "removed": removed_names,
             "tracked_folders": updated}
+
+
+def format_t3_mcp_action(t3t: dict) -> str:
+    """Formats the exact T3 MCP action instruction when the CLI shell lacks the ACP bridge."""
+    if not isinstance(t3t, dict) or not t3t.get("needs_mcp"):
+        return ""
+    tools = ("t3_project_list + t3_project_update (Claude: mcp__t3-code__t3_project_list / "
+             "mcp__t3-code__t3_project_update; ACP: via tool_call)")
+    if t3t.get("add"):
+        return (f"[action] T3 Code: attach these worktrees to the project's trackedFolders now via {tools}, "
+                f"keeping only path and name and preserving existing entries: "
+                f"{json.dumps(t3t['add'], ensure_ascii=False)}")
+    if t3t.get("remove"):
+        return (f"[action] T3 Code: detach these worktree paths from the project's trackedFolders via {tools}, "
+                f"preserving other entries: {json.dumps(t3t['remove'], ensure_ascii=False)}")
+    if t3t.get("remove_under"):
+        return (f"[action] T3 Code: prune stale trackedFolders under {t3t['remove_under']} "
+                f"(keeping {json.dumps(t3t.get('keep', []), ensure_ascii=False)}) via {tools}")
+    return ""
 
 
 def worktree_sync_t3(cfg: dict, demand: str = "", remove: bool = False) -> dict:
@@ -5219,7 +5299,8 @@ def worktree_command(cfg: dict, args: argparse.Namespace) -> int:
             if t3t.get("synced"):
                 print(f"        T3 project {t3t.get('project')!r}: trackedFolders synced")
             elif t3t.get("needs_mcp"):
-                print("        T3 Code: add worktree to project trackedFolders via `t3_project_update` (`worktree sync-t3`)")
+                print(format_t3_mcp_action(t3t)
+                      or "        T3 Code: add worktree to project trackedFolders via `t3_project_update` (`worktree sync-t3`)")
     elif action == "create":
         print(f"[ok]    worktree {'created' if result['created'] else 'already exists'}: {result['path']}")
         print(f"        branch {result['branch']} (base {result['base']}); junctions: "
@@ -5230,17 +5311,21 @@ def worktree_command(cfg: dict, args: argparse.Namespace) -> int:
             if t3t.get("synced"):
                 print(f"        T3 project {t3t.get('project')!r}: trackedFolders synced")
             elif t3t.get("needs_mcp"):
-                print("        T3 Code: add worktree to project trackedFolders via `t3_project_update` (`worktree sync-t3`)")
+                print(format_t3_mcp_action(t3t)
+                      or "        T3 Code: add worktree to project trackedFolders via `t3_project_update` (`worktree sync-t3`)")
     elif action == "remove":
         print(f"[ok]    removed {result['path']}; {result['note']}")
         if t3t := result.get("t3_tracked"):
             if t3t.get("synced"):
                 print(f"        T3 project {t3t.get('project')!r}: detached from trackedFolders")
+            elif msg := format_t3_mcp_action(t3t):
+                print(msg)
     elif action == "cleanup":
         print(f"[ok]    {len(result['removed_from_registry'])} orphan worktree(s) removed from the registry")
     elif action == "sync-t3":
         if result.get("needs_mcp"):
-            print("[info]  no ACP bridge in shell: update T3 `trackedFolders` via `t3_project_list` + `t3_project_update`")
+            print(format_t3_mcp_action(result)
+                  or "[info]  no ACP bridge in shell: update T3 `trackedFolders` via `t3_project_list` + `t3_project_update`")
         elif result.get("skipped"):
             print(f"[--]    T3 trackedFolders sync skipped: {result['skipped']}")
         else:
@@ -5495,6 +5580,12 @@ def session_command(cfg: dict, args: argparse.Namespace) -> int:
 
         entry = guard_module().update_sessions(change)[session]
         result = {"ok": True, "session": session, **entry}
+        if args.demand and detect_host(cfg)[0] == "t3-code":
+            hits = [e for e in load_registry()["worktrees"]
+                    if e["demand"] == demand and e.get("status") == "active" and Path(e["path"]).is_dir()]
+            if hits:
+                result["t3_tracked"] = t3_sync_tracked_folders(
+                    cfg, add=[{"path": e["path"], "name": t3_worktree_label(e)} for e in hits])
     if args.json or not result["ok"]:
         print(json.dumps(result, ensure_ascii=False))
     elif args.ss_action == "unbind":
@@ -5502,6 +5593,11 @@ def session_command(cfg: dict, args: argparse.Namespace) -> int:
     else:
         print(f"session {session[:8]}: orchestrator mode" + (f", demand {result['demand']} ({result['context']})"
                                                              if result.get("demand") else ", no demand yet"))
+        if t3t := result.get("t3_tracked"):
+            if t3t.get("synced"):
+                print(f"T3 project {t3t.get('project')!r}: trackedFolders synced")
+            elif msg := format_t3_mcp_action(t3t):
+                print(msg)
     return 0 if result["ok"] else 1
 
 

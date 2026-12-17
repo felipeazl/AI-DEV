@@ -225,9 +225,14 @@ def session_start(data: dict) -> dict | None:
     in_t3 = bool(os.environ.get("T3CODE_THREAD_ID") or os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "t3-code")
     if in_t3 and (source == "startup" or entry):
         state_dir = read_json(RUNTIME, {}).get("state_dir") or (ROOT / "state").as_posix()
+        caps_path = f"{state_dir}/t3-capabilities.json"
         parts.append(
-            f"AiDW host: T3 Code — cross-provider routes in \"How to delegate › In T3 Code\" "
-            f"(call orchestrator_capabilities once and save to {state_dir}/t3-capabilities.json)."
+            f"AiDW host: T3 Code — cross-provider routes (Gemini/Codex) read {caps_path}: if missing, call "
+            f"`mcp__t3-code__orchestrator_capabilities` (or `orchestrator_capabilities`) and save it there BEFORE "
+            f"the first `aidw.py route`. When opening or resuming a demand with worktrees, attach them to T3 "
+            f"trackedFolders (follow `[action] T3 Code:` from `session bind`/`worktree create` or run "
+            f"`worktree sync-t3 --demand <id>`, via `mcp__t3-code__t3_project_list` + "
+            f"`mcp__t3-code__t3_project_update`)."
         )
     if source in ("compact", "resume", "") and entry:
         codex = entry.get("provider") == "codex"

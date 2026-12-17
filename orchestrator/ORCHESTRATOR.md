@@ -148,8 +148,11 @@ demand live in `<worktree root>/<type-id>/<repo>`. In the Claude desktop app, mo
 `mcp__ccd_directory__change_directory` (to the worktree with one repository, to the demand folder with more, to the
 demand's state folder `<State dir>/<type-id>` with none), then add each Runtime *Session folder* with
 `mcp__ccd_directory__request_directory`, once per session. In the Claude terminal, `EnterWorktree` with name
-`<type-id>`. In T3 Code, `worktree create` and `worktree sync-t3 --demand <type-id>` attach the demand's worktrees to
-the T3 project's `trackedFolders` so live diffs of every repository appear in the app. In Codex, every command and task
+`<type-id>`. In T3 Code, creating or resuming a demand attaches its active worktrees to the T3 project's
+`trackedFolders` via `worktree create` / `worktree sync-t3 --demand <type-id>` (or
+`mcp__t3-code__t3_project_list` + `mcp__t3-code__t3_project_update` / `t3_project_update` when
+`[action] T3 Code:` or `needs_mcp: true` is returned) so live diffs of every repository appear in the app. In
+Codex, every command and task
 uses the worktree's absolute path. A hook blocks AiDW agents' Edit/Write in
 the main working copy; shell commands are not checked, so tasks point only to the worktree.
 

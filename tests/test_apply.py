@@ -1306,6 +1306,42 @@ class WorktreeTest(unittest.TestCase):
             self.assertTrue(res_nm["needs_mcp"], res_nm)
             self.assertEqual([a["name"] for a in res_nm["add"]], ["us-77/App.Front"])
 
+            # Resume via session bind --demand us-77 WITH ACP bridge re-attaches active worktree
+            cur_t3 = json.loads(t3_state.read_text(encoding="utf-8"))
+            cur_t3["projects"][0]["trackedFolders"] = [
+                f for f in cur_t3["projects"][0]["trackedFolders"] if f["name"] != "us-77/App.Front"
+            ]
+            t3_state.write_text(json.dumps(cur_t3), encoding="utf-8")
+            code_sb, res_sb = self.aidw_json(root, "session", "bind", "--demand", "us-77", "--session", "s-t3",
+                                             "--json", env_extra=t3_env)
+            self.assertEqual(code_sb, 0, res_sb)
+            self.assertTrue(res_sb["t3_tracked"]["synced"], res_sb)
+            folders_reattached = json.loads(t3_state.read_text(encoding="utf-8"))["projects"][0]["trackedFolders"]
+            self.assertEqual([f["name"] for f in folders_reattached], ["exemplo", "us-77/App.Front"])
+
+            # Resume via session bind --demand us-77 WITHOUT ACP bridge emits [action] T3 Code:
+            proc_sb = run_aidw(root, "session", "bind", "--demand", "us-77", "--session", "s-t3",
+                               env_extra={"T3CODE_THREAD_ID": "t-1"})
+            self.assertEqual(proc_sb.returncode, 0, proc_sb.stdout + proc_sb.stderr)
+            self.assertIn("[action] T3 Code:", proc_sb.stdout)
+            self.assertIn("mcp__t3-code__t3_project_update", proc_sb.stdout)
+            self.assertIn("us-77/App.Front", proc_sb.stdout)
+
+            # Resume via session bind --demand us-nowt (no worktree) skips T3 trackedFolders sync
+            code_nw_set, res_nw_set = self.aidw_json(root, "demand", "set", "us-nowt", "--status", "active", "--json")
+            self.assertEqual(code_nw_set, 0, res_nw_set)
+            code_nw, res_nw = self.aidw_json(root, "session", "bind", "--demand", "us-nowt", "--session", "s-t3",
+                                             "--json", env_extra={"T3CODE_THREAD_ID": "t-1"})
+            self.assertEqual(code_nw, 0, res_nw)
+            self.assertNotIn("t3_tracked", res_nw)
+
+            # worktree remove WITHOUT ACP bridge emits [action] T3 Code: detach instruction
+            proc_rm_nm = run_aidw(root, "worktree", "remove", "us-77", "--repo", str(app_front),
+                                  env_extra={"T3CODE_THREAD_ID": "t-1"})
+            self.assertEqual(proc_rm_nm.returncode, 0, proc_rm_nm.stdout + proc_rm_nm.stderr)
+            self.assertIn("[action] T3 Code:", proc_rm_nm.stdout)
+            self.assertIn("detach", proc_rm_nm.stdout)
+
 
 class SessionModeTest(unittest.TestCase):
     """F5: demand set/show/list, `session bind --mode` and the session hooks (UserPromptSubmit ends the mode;
@@ -2943,6 +2979,99 @@ class Phase5AdaptersAndT3Test(unittest.TestCase):
             uninst = run_aidw(root, "uninstall", "--provider", "gemini")
             self.assertEqual(uninst.returncode, 0, uninst.stdout + uninst.stderr)
             self.assertFalse(ext.exists(), "Gemini extension removed cleanly")
+
+    def test_t3_antigravity_options_missing_action_and_autofetch(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            (root / "aidw.config.toml").write_text(
+                '[ui]\nlanguage = "en"\n[workspace]\nproject_dirs = []\n'
+                '[execution]\nprofile = "work"\nproviders = ["claude", "gemini", "codex"]\n', encoding="utf-8")
+            state_dir = root / "contexts" / "exemplo" / "demandas"
+            demand = state_dir / "us-99"
+            demand.mkdir(parents=True)
+            caps_payload = {
+                "providers": [
+                    {"providerInstanceId": "claudeAgent", "driverKind": "claudeAgent", "canRunChildTask": True,
+                     "models": [{"id": "claude-opus-5-5", "options": [{"id": "effort", "values": ["low", "medium", "high", "ultrathink"]}]},
+                                {"id": "claude-sonnet-5-5", "options": [{"id": "effort", "values": ["low", "medium", "high"]}]},
+                                {"id": "claude-haiku-5-5", "options": [{"id": "effort", "values": ["low", "medium", "high"]}]}]},
+                    {"providerInstanceId": "antigravity", "driverKind": "antigravity", "canRunChildTask": True,
+                     "models": [
+                         {"id": "gemini-4-neon", "options": [{"id": "thought_level", "values": ["low", "medium", "high", "xhigh"]}]},
+                         {"id": "gemini-4-carbon", "options": [{"id": "thought_level", "values": ["low", "medium", "high"]}]},
+                         {"id": "gemini-4-hydrogen", "options": [{"id": "thought_level", "values": ["low", "medium", "high", "xhigh"]}]},
+                         {"id": "gemini-pro-orchestrator-neon"},
+                         {"id": "gemini-pro-orchestrator"},
+                     ]},
+                ]
+            }
+            caps_file = state_dir / "t3-capabilities.json"
+            caps_file.write_text(json.dumps(caps_payload), encoding="utf-8")
+            t3_env_no_bridge = {"T3CODE_THREAD_ID": "t-1", "CLAUDE_CODE_ENTRYPOINT": "t3-code", "CLAUDECODE": "1"}
+
+            # 1. Real Antigravity options + chat_only + T3: stdout line
+            p_mod = run_aidw(root, "models", "--json", env_extra=t3_env_no_bridge)
+            self.assertEqual(p_mod.returncode, 0, p_mod.stdout + p_mod.stderr)
+            gem = json.loads(p_mod.stdout)["providers"]["gemini"]
+            self.assertEqual(gem["effort_option"], "thought_level")
+            self.assertEqual((gem["tiers"]["top"]["model_id"], gem["tiers"]["mid"]["model_id"],
+                              gem["tiers"]["fast"]["model_id"]),
+                             ("gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"))
+            self.assertEqual(sorted(gem["chat_only"]["models"]),
+                             ["gemini-pro-orchestrator", "gemini-pro-orchestrator-neon"])
+            self.assertEqual(gem["unknown_families"], {})
+
+            p_rt_json = run_aidw(root, "route", "--role", "reviewer", "--demand", str(demand), "--no-save",
+                                 "--json", env_extra=t3_env_no_bridge)
+            self.assertEqual(p_rt_json.returncode, 0, p_rt_json.stdout + p_rt_json.stderr)
+            rt = json.loads(p_rt_json.stdout)
+            self.assertEqual((rt["provider"], rt["t3_provider"], rt["effort_option"], rt["method"], rt["model_id"]),
+                             ("gemini", "antigravity", "thought_level", "t3", "gemini-4-neon"))
+
+            p_rt_txt = run_aidw(root, "route", "--role", "reviewer", "--demand", str(demand), "--no-save",
+                                env_extra=t3_env_no_bridge)
+            self.assertEqual(p_rt_txt.returncode, 0, p_rt_txt.stdout + p_rt_txt.stderr)
+            self.assertIn("T3:", p_rt_txt.stdout)
+            self.assertIn("'antigravity'", p_rt_txt.stdout)
+            self.assertIn("'thought_level'", p_rt_txt.stdout)
+
+            # 2. Missing t3-capabilities.json without ACP bridge reports needs_capabilities & [action] T3 Code:
+            caps_file.unlink()
+            p_miss_json = run_aidw(root, "route", "--role", "reviewer", "--demand", str(demand), "--no-save",
+                                   "--json", env_extra=t3_env_no_bridge)
+            self.assertEqual(p_miss_json.returncode, 0, p_miss_json.stdout + p_miss_json.stderr)
+            miss = json.loads(p_miss_json.stdout)
+            self.assertTrue(miss.get("needs_capabilities"), miss)
+            self.assertTrue(miss.get("capabilities_path", "").endswith("t3-capabilities.json"), miss)
+
+            p_miss_txt = run_aidw(root, "route", "--role", "reviewer", "--demand", str(demand), "--no-save",
+                                  env_extra=t3_env_no_bridge)
+            self.assertEqual(p_miss_txt.returncode, 0, p_miss_txt.stdout + p_miss_txt.stderr)
+            self.assertIn("[action] T3 Code:", p_miss_txt.stdout)
+            self.assertIn("mcp__t3-code__orchestrator_capabilities", p_miss_txt.stdout)
+
+            # 3. Auto-fetch t3-capabilities.json inside T3 Code WITH ACP bridge
+            mock_py = Path(tmp).resolve() / "mock_t3_caps.py"
+            mock_py.write_text(
+                "import json, sys\n"
+                "assert sys.argv[1] == 'orchestrator_capabilities', sys.argv\n"
+                f"print(json.dumps({caps_payload!r}))\n",
+                encoding="utf-8",
+            )
+            if os.name == "nt":
+                mock_cmd = Path(tmp).resolve() / "mock_t3_caps.cmd"
+                mock_cmd.write_text(f'@echo off\r\n"{sys.executable}" "{mock_py}" %*\r\n', encoding="utf-8")
+            else:
+                mock_cmd = mock_py
+                os.chmod(mock_cmd, 0o755)
+            p_auto = run_aidw(root, "route", "--role", "reviewer", "--demand", str(demand), "--no-save", "--json",
+                              env_extra={**t3_env_no_bridge, "T3_ACP_MCP_CALL": str(mock_cmd)})
+            self.assertEqual(p_auto.returncode, 0, p_auto.stdout + p_auto.stderr)
+            auto_out = json.loads(p_auto.stdout)
+            self.assertTrue(caps_file.is_file(), "t3-capabilities.json must be auto-saved")
+            self.assertEqual((auto_out["provider"], auto_out["t3_provider"], auto_out["effort_option"],
+                              auto_out["method"]),
+                             ("gemini", "antigravity", "thought_level", "t3"))
 
 
 class PrivacyGuardTest(unittest.TestCase):

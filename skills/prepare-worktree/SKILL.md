@@ -30,10 +30,11 @@ working copy (a hook blocks it). Run it by the absolute path of `aidw.py` shown 
      the Runtime *Session folders* (the active context's folder) with `mcp__ccd_directory__request_directory`, once
      per session, so the plans and reports open in the app.
    - Terminal: `EnterWorktree` with name `<type-id>` (the AiDW hook returns this worktree).
-   - T3 Code: `worktree create` syncs the worktree into the T3 project's `trackedFolders` automatically (or run
-     `worktree sync-t3 --demand <type-id> --json`; if `needs_mcp: true`, add the returned folders via
-     `t3_project_list` + `t3_project_update`, preserving existing entries) so every repository's diff appears live in
-     the app.
+   - T3 Code: `worktree create` syncs the worktree into the T3 project's `trackedFolders` automatically when
+     creating or resuming a demand (or run `worktree sync-t3 --demand <type-id> --json`; if `needs_mcp: true` or
+     `[action] T3 Code:` is output, add the returned folders via `mcp__t3-code__t3_project_list` +
+     `mcp__t3-code__t3_project_update` on Claude, or `t3_project_list` + `t3_project_update` via `tool_call`,
+     preserving existing entries) so every repository's diff appears live in the app.
    - Every task still names the absolute path of its worktree.
 4. **Validate** with the build command of *Systems*, pointing at the worktree. A failure here is
    environment, not code: report it.
