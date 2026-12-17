@@ -5591,12 +5591,26 @@ def worktree_t3_migrate(cfg: dict, demand: str, mode: str = "go", project_id: st
         data["updated"] = mig["at"]
         write_json_atomic(demand_path(ctx, demand), data)
     mains = [Path(m["repo"]) for m in repos]
-    # T3 with an existing branch as both branch and baseRef: not verified live; adjust the JSON if T3 refuses it
+    # T3 with an existing branch creates `<branch>-2` on the same commit (verified live); adopt takes the branch back
     out = t3_launch_payload(cfg, ctx, data, mode, mig["branch"], mig["branch"], False, mains, "", project_id)
     if not out["ok"]:
         return out
     return {**out, "demand": demand, "branch": mig["branch"], "backup": mig["backup"],
             "repos": [{k: m[k] for k in ("repo", "old_path", "head", "files")} for m in repos], "warnings": warnings}
+
+
+def t3_take_back_branch(wt: Path, branch: str, m: dict) -> str:
+    """T3 never reuses an existing branch: for `feature/x` it creates `feature/x-2` on the same commit (verified
+    live). When the fresh T3 worktree is exactly that copy, it goes back to the demand's own branch (free, because
+    t3-migrate detached the old worktree) and the copy is deleted. Returns the branch now checked out, or ""."""
+    if not re.fullmatch(re.escape(m["branch"]) + r"-\d+", branch or ""):
+        return ""
+    if git_out(wt, "rev-parse", "HEAD") != m["head"] or git_out(wt, "status", "--porcelain"):
+        return ""
+    if git_proc(wt, "checkout", "-q", m["branch"]).returncode != 0:
+        return ""
+    git_proc(wt, "branch", "-D", branch)  # same commit as the demand's branch: nothing of its own is lost
+    return m["branch"]
 
 
 def migration_restore(wt: Path, m: dict) -> str:
@@ -5687,6 +5701,8 @@ def worktree_adopt(cfg: dict, demand: str, pr: str = "", path: str = "") -> dict
         entry_pr: dict = {}
         m = next((x for x in (mig or {}).get("repos", []) if norm_path(x["repo"]) == norm_path(main)
                   and x.get("status") == "pending"), None)
+        if m and branch != m["branch"]:
+            branch = t3_take_back_branch(wt, branch, m) or branch
         if m:
             error = migration_restore(wt, m)
             if error:

@@ -1549,11 +1549,15 @@ class WorktreeTest(unittest.TestCase):
 
             task = tmp / "t3wt" / "workspace" / "feature-30-x"
             new = task / "repos" / "Aplicação"
-            git(repo, "worktree", "add", "-q", str(new), "feature/30")
+            # like T3: an existing branch is never reused, it creates `feature/30-2` on the same commit
+            git(repo, "worktree", "add", "-q", "-b", "feature/30-2", str(new), "feature/30")
             code, ad = self.aidw_json(root, "worktree", "adopt", "--demand", "us-30", "--path", str(new), "--json",
                                       env_extra=env)
             self.assertEqual(code, 0, ad)
             self.assertEqual(ad["migrated"], [old.as_posix()])
+            self.assertEqual(git(new, "rev-parse", "--abbrev-ref", "HEAD"), "feature/30", "back on its own branch")
+            self.assertEqual(git(repo, "branch", "--list", "feature/30-2"), "", "the T3 copy is deleted")
+            self.assertEqual(ad["worktrees"][0]["branch"], "feature/30")
             self.assertEqual((new / "app.txt").read_text(encoding="utf-8"), "changed\n")
             self.assertEqual((new / "staged.txt").read_text(encoding="utf-8"), "staged v2\n")
             self.assertEqual((new / "notes" / "u.txt").read_text(encoding="utf-8"), "untracked\n")
