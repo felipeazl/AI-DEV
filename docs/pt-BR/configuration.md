@@ -46,20 +46,30 @@ padrão, que podem sair. O **contexto ativo** não fica neste arquivo: o `python
 ```toml
 [execution]
 profile = "native"              # native | work | personal | custom
-providers = ["claude"]          # os provedores que esta máquina pode usar: claude, codex, gemini, opencode
+providers = ["claude"]          # os provedores que esta máquina pode usar: claude, codex, gemini ([] = o do chat)
 ```
 
 | Perfil | Quando usar |
 |---|---|
-| `native` | Uma ferramenta só: o provedor do chat roda todas as etapas. O padrão. |
-| `work` | Chat Claude com um segundo provedor contratado para alguns papéis (ex.: a revisão em outro provedor). |
-| `personal` | Chat Codex com outros provedores autorizados naquela máquina. |
-| `custom` | Outra combinação, configurada explicitamente. |
+| `native` | Uma ferramenta só: o provedor do chat roda todas as etapas (padrão). |
+| `work` | Principal **Claude** (`planner`, `coder`, `explorer`, `qa`), secundário **Gemini** (`reviewer`, `documenter`) e **Codex** só se ambos falharem. |
+| `personal` | **Codex** principal, **Gemini** secundário (`reviewer`, `documenter`); nunca seleciona Claude. |
+| `custom` | Ordem explícita por papel em `[routing]`. |
 
-O perfil fica **só na config local** (o `aidw.config.toml` não é versionado; o modelo só mostra a chave). Ele descreve
-esta máquina, nunca um time ou uma pessoa. Perfil ou provedor desconhecido é erro. Hoje o perfil é gravado, validado
-e mostrado pelo `status`; **o roteamento por perfil chega numa versão futura** — até lá cada papel roda como
-configurado abaixo.
+O perfil fica **só na config local** (`aidw.config.toml` não é versionado; o modelo só traz comentários e exemplos). Ele
+descreve esta máquina, nunca um time ou uma pessoa. Perfil ou provedor desconhecido é erro. O `aidw.py route` aplica o
+perfil junto com os sinais `Complexity:` da entrega, os pisos e a régua de famílias (`aidw.py models`). No T3 Code,
+os provedores e modelos disponíveis vêm de `state/t3-capabilities.json` (gravado a partir de `orchestrator_capabilities`).
+
+Sobreposições opcionais desta máquina no `aidw.config.toml`:
+
+```toml
+[models.codex]
+top = "sol"                     # sobrescreve a família de um tier na régua (`aidw.py models` avisa família nova)
+
+[routing]
+reviewer = ["gemini", "claude", "codex", "chat"]   # ordem personalizada para um papel (ou profile = "custom")
+```
 
 ### `[workspace]`, e `[worktree]` (avançado)
 
@@ -122,25 +132,26 @@ arquivos `.env`, no Bash e no PowerShell. Definir `deny` **substitui** essa list
 ```toml
 [agents.reviewer]
 name = "revisor"          # nome que aparece no chat (aceita acento e espaço); sem ele, o papel
-# avançado — só para diferir do padrão do papel:
+# avançado — só para diferir do padrão na matriz de roteamento:
 enabled = true            # false = o orquestrador nunca delega a ele
-model = "sonnet"          # chave do config/models.toml; sem ela, o tier padrão do papel
-effort = "high"           # effort padrão; as exceções ficam em [effort.variants] do routing.toml
+model = "sonnet"          # chave do config/models.toml; sem ela, o `aidw.py route` escolhe pela complexidade
+effort = "high"           # sobrepõe o effort quando o roteador não é usado
 skills = ["code-review", "verify-premise"]
 preload = ["code-review"]
 ```
 
-| Papel | Tier padrão (modelo no Claude) | Effort padrão |
+| Papel | Tier padrão (`light` / `standard` / `complex`) | Effort padrão |
 |---|---|---|
 | `orchestrator` | o modelo do chat — nunca é sobrescrito pela configuração de agente | o effort do chat |
-| `planner` | `mid` (Sonnet) | high |
-| `explorer` | `fast` (Haiku) | low |
-| `coder` | `mid` (Sonnet) | high |
-| `reviewer` | `mid` (Sonnet) | high |
-| `qa` | `mid` (Sonnet) | medium |
-| `documenter` | `fast` (Haiku) | medium |
+| `planner` | `mid` / `mid` / `top` (**piso:** `mid high`) | `high` |
+| `explorer` | `fast` / `fast` / `mid` | `medium` / `medium` / `high` |
+| `coder` | `mid` / `mid` / `top` | `medium` / `high` / `medium` |
+| `reviewer` | `mid` / `mid` / `top` (**piso:** `mid high` r1) | `high` (rodada de correção: `mid low`/`medium`) |
+| `qa` | `mid` / `mid` / `mid` | `medium` / `medium` / `high` |
+| `documenter` | `fast` / `fast` / `fast` | `medium` |
 
-Vêm do `DEFAULT_AGENTS` do `aidw.py` e do `config/models.toml` ([agents.md](agents.md#onde-ficam-os-padrões)).
+Vêm da `[routing.matrix]` do `orchestrator/config/routing.toml` e da régua de famílias do `config/models.toml`
+([agents.md](agents.md#onde-ficam-os-padrões)).
 
 - Cada `[agents.<papel>]` vai por cima do padrão daquele papel: uma config que nomeia um agente mantém todos os outros
   com o padrão. Um papel que saiu (`api-db`, `bug-hunter`, `security`) é erro: o `python aidw.py migrate --apply` o
@@ -152,7 +163,8 @@ Vêm do `DEFAULT_AGENTS` do `aidw.py` e do `config/models.toml` ([agents.md](age
 
 ### Padrão
 
-O que o wizard grava. Nada a mudar: o padrão de cada agente e as exceções já equilibram custo e qualidade.
+O que o wizard grava (`profile = "native"`), ou `work` (principal Claude, secundário Gemini para revisão e docs,
+Codex só se ambos falharem). O `aidw.py route` equilibra custo e qualidade por delegação sem config extra.
 
 ### Economizar a sessão (plano menor)
 
@@ -197,8 +209,8 @@ Mudanças aqui valem para todos que usam o AiDW: faça por PR.
 
 | Arquivo | O que define |
 |---|---|
-| `config/models.toml` | Catálogo de modelos por provedor: `model_id` (no Claude, o apelido), `label`, `tiers` (`top`/`mid`/`fast`), `efforts` aceitos, `min_cli`, `alias` |
-| `orchestrator/config/routing.toml` | `[rules]` (`state` → ação) e `[[effort.variants.<papel>]]` (as exceções: `effort`, `model` opcional, `when`) |
+| `config/models.toml` | Catálogo de modelos e **régua de famílias**: `[providers.<p>]` (famílias `top`/`mid`/`fast`, `chat_only`), `[models.*]` (`model_id`, `label`, `tiers`, `efforts`, `min_cli`, `alias`) |
+| `orchestrator/config/routing.toml` | `[rules]` (`state` → ação, inclusive `agent_wrote`) e `[routing.matrix.<papel>]` (`light`, `standard`, `complex` e `floor` opcional) |
 | `config/mcp.toml` | Catálogo de MCPs: comando ou URL, `auth`, `allow`, os papéis que podem usar (`agents`), `use_when` e `triggers` |
 | `orchestrator/ORCHESTRATOR.md` · `FIX.md` · `SURVEY.md` · `ASK.md` · `INVESTIGATE.md` · `CARD.md` · `KB_REVIEW.md` · `REFINE.md` · `EXPLAIN.md` | Um por modo do `/aidw` (`MODE_SOURCES` no `aidw.py`): o núcleo do orquestrador (`go`), o caminho curto (`fix`) e os orquestradores enxutos do `survey`, `ask`, `investigate`, `card`, `kb-review`, `refine` e `explain`. O frontmatter traz o título, o resumo e o uso da tabela do roteador, os papéis para os quais um modo enxuto delega e as referências que ele inclui; o texto antes do 1º título é a introdução do modo. O `install` gera cada um como `skills/aidw/modes/<modo>.md`, e a parte comum (runtime, delegação, skills, sistemas, policies) uma vez só no `skills/aidw/SKILL.md` |
 | `orchestrator/reference/` | O que o orquestrador lê sob demanda (`short-path`, `testing`, `pr-review`, `pr-triage`, `survey`) |

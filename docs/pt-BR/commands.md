@@ -50,10 +50,10 @@ Sem comando, o `aidw.py` roda o `setup`. Os comandos com `--json` imprimem a sa�
 |---|---|
 | `setup [--reconfigure] [--skip-tools]` | Pré-requisitos, wizard (só sem config, ou com `--reconfigure`), pastas, instalação do plugin, registro dos MCPs e `doctor`. É o que o `setup.ps1`/`setup.sh` chamam |
 | `configure [--defaults [--language <tag>]]` | Só o wizard; reescreve o `aidw.config.toml`. `--defaults` grava a configuração padrão sem perguntar |
-| `install [--provider claude\|codex\|all] [--dry-run] [--force] [--mcp]` | Claude (padrão): os plugins `aidw` e `aidw-mods` e as regras do AiDW no `~/.claude/settings.json`; `--mcp` também registra os MCPs do catálogo no escopo do usuário. Codex: **só** os agentes e as skills `aidw-*`. Sem `--provider`: o Claude, e o Codex quando ele já foi instalado. `--force` sobrescreve um arquivo gerado editado à mão |
-| `uninstall [--provider claude\|codex\|all] [--dry-run]` | Remove só o que o `install` acrescentou (padrão `all`) |
+| `install [--provider claude\|codex\|gemini\|all] [--dry-run] [--force] [--mcp]` | Claude (padrão): os plugins `aidw` e `aidw-mods` e as regras do AiDW no `~/.claude/settings.json`; `--mcp` também registra os MCPs do catálogo no escopo do usuário. Codex: **só** os agentes e as skills `aidw-*`. Gemini: a extensão `~/.gemini/extensions/aidw/`. Sem `--provider`: o Claude, e o Codex/Gemini quando já foram instalados. `--force` sobrescreve um arquivo gerado editado à mão |
+| `uninstall [--provider claude\|codex\|gemini\|all] [--dry-run]` | Remove só o que o `install` acrescentou (padrão `all`) |
 | `apply [--dry-run]` | Valida o `aidw.config.toml`, o contexto e cada prompt, e grava só o estado de execução em `.aidw/` (`runtime.json`, as definições dos agentes para o `delegate`); também remove o que o antigo modo projeto gerou na raiz. Não gera ambiente de chat: o produto é o `install`, que também o roda |
-| `doctor` | Núcleo, CLIs e login, contexto, variáveis, MCPs, pastas, instalação, as linhas da config iguais ao padrão e o estado de execução; termina com **READY** ou **NOT READY** |
+| `doctor` | Núcleo, CLIs e login, contexto (inclusive verificação de vazamento `[privacy] terms`), variáveis, MCPs, pastas, instalação, as linhas da config iguais ao padrão e o estado de execução; termina com **READY** ou **NOT READY** |
 | `status [--json]` | Visão rápida, sem chamar os CLIs: contexto, perfil de execução, instalação, demandas ativas com etapa e worktree, e o que pede atenção |
 | `status --agents` | Nome, nome de exibição, papel, modelo, effort e tipo de cada agente, a pasta de estado e os idiomas |
 | `migrate [--apply]` | Migração única dos nomes antigos (em português, de antes do fluxo v3) para os atuais no `aidw.config.toml`, em cada contexto (`context.toml`, arquivos de workflow) e nas pastas das demandas (etapas do `demand.json`, nomes dos artefatos e as referências a eles nos próprios artefatos da demanda, a coluna Level antiga do `metrics.md`), e as sobras do Codex de instalações antigas. Por padrão só simula: mostra cada mudança; `--apply` grava. Um conflito de nomes bloqueia toda escrita até ser resolvido. Antes de alterar o `aidw.config.toml`, cria uma cópia exclusiva `before-migrate`. Idempotente |
@@ -88,7 +88,7 @@ Opções do `demand set`:
 | Comando | O que faz |
 |---|---|
 | `context list` | Lista os contextos |
-| `context check [<nome>] [--no-fetch]` | Valida um contexto como se estivesse ativo (padrão: o ativo): build completo, repositório Git próprio, ignorado pelo AiDW, pasta de estado exclusiva, base de conhecimento, upstreams (com fetch antes, a não ser com `--no-fetch`) |
+| `context check [<nome>] [--no-fetch]` | Valida um contexto como se estivesse ativo (padrão: o ativo): build completo, repositório Git próprio, ignorado pelo AiDW, pasta de estado exclusiva, trava `[privacy] terms`, base de conhecimento, upstreams (com fetch antes, a não ser com `--no-fetch`) |
 | `context check --upstream [--no-fetch]` | Só os upstreams do contexto ativo: faz o fetch e avisa quando as cópias (`synced`) ou o checkout local ficaram atrás do remoto; em silêncio quando estão em dia; roda no início de todo workflow |
 | `context use [<nome>] [--skip-install]` | Ativa (nome vazio = nenhum) e, se instalado, atualiza o plugin |
 | `context create <nome> [--description d] [--mcp a,b] [--env A,B] [--language <tag>]` | Cria `contexts/<nome>/` com a estrutura mínima e repositório Git próprio |
@@ -103,19 +103,32 @@ Opções do `demand set`:
 | `kb index` | Regenera o `index.md`: as notas por tipo e o glossário dos conceitos |
 | `kb collect <demanda> [--json]` | Junta o que a demanda aprendeu (as seções *Knowledge base* dos relatórios, o `learnings-<id>.md`, as notas do resumo, as decisões do plano, as dúvidas respondidas do levantamento, do refinamento ou do entendimento) no `collect-<id>.md`, para o `/aidw:done` |
 
+### Roteamento, modelos e host (v4)
+
+| Comando | O que faz |
+|---|---|
+| `models [--capabilities <arquivo>] [--json]` | Mostra a régua de famílias (`config/models.toml`), os modelos mais novos resolvidos por provedor (`claude`, `codex`, `gemini`), famílias só de chat (`fable`, `astra`) e avisos de famílias desconhecidas |
+| `route --role <r> [--demand <d>] [--delivery E1] [--round N] [--kind k] [--signal s] [--raise-to lvl --reason r] [--dev-provider p] [--host h] [--chat-provider p] [--capabilities f] [--no-save] [--json]` | Resolve nível de complexidade, tier, effort, provedor, modelo e método (`native` \| `t3` \| `executor`) antes de delegar e grava `<demanda>/routes.json` |
+| `route --session [--json]` | Mostra a tabela de roteamento da sessão atual para os 6 papéis delegados |
+| `route --report [--json]` | Relatório de calibração entre demandas: nível × provedor × delegações × achados mantidos/descartados × custo |
+| `host [--json]` | Detecta o host atual (`t3-code`, `claude-code`, `codex`, `gemini`) e o provedor do chat |
+| `guard snapshot\|check --worktree <pasta> --demand <d> [--label x] [--json]` | Tira o retrato do worktree antes de um agente só-leitura de outro provedor e verifica se algo mudou (`state: "agent_wrote"` se modificou) |
+
 ### Usados pelo orquestrador e pelos mods
 
 | Comando | O que faz |
 |---|---|
-| `record --agent <nome> [--effort e] --label <x> --demand <pasta> [--state s] (--tokens N --tool-uses N --duration-ms N \| --codex-task <t>)` | Registra uma delegação nativa no `metrics.md` e imprime o cabeçalho e o resumo |
+| `record --agent <nome> [--effort e] --label <x> --demand <pasta> [--state s] [--provider p] [--host h] [--t3-task id] [--model m] [--level l] [--signals s] (--tokens N --tool-uses N --duration-ms N \| --codex-task <t>)` | Registra uma delegação no `metrics.md` (com `Level` e `Signals`) e imprime o cabeçalho e o resumo |
 | `record --orchestrator --demand <pasta> --session <id> [--model m] [--step S] …` | Soma um turno do chat principal no `orchestrator-metrics.md` (rodado pelo mod) |
-| `delegate --agent <a> --task <arquivo> --demand <pasta> [--effort e] [--model m] [--label x] [--max-turns n] [--timeout s]` | Roda um agente headless para uma tarefa (modo headless). `AIDW_DEBUG=1` grava um log de depuração na demanda |
+| `delegate [--provider claude\|codex\|gemini] --agent <a> --task <arquivo> --demand <pasta> [--worktree <pasta>] [--effort e] [--model m] [--label x] [--max-turns n] [--timeout s]` | Executor entre provedores fora do T3 Code: roda o adaptador do provedor com `guard` automático de só leitura quando `--worktree` é passado. `AIDW_DEBUG=1` grava um log de depuração na demanda |
 
 ## Scripts e testes
 
 ```powershell
-.\setup.ps1          # ./setup.sh no Linux/macOS
-.\doctor.ps1         # ./doctor.sh — só verifica, não altera nada
-python tests/run.py                      # os testes, em paralelo (~1 min); uma classe: python tests/run.py WorktreeTest
-python tests/test_apply.py --update     # regrava as referências quando a mudança de saída é intencional
+.\setup.ps1                              # ./setup.sh no Linux/macOS
+.\doctor.ps1                             # ./doctor.sh — só verifica, não altera nada
+python tests/run.py                      # os testes Python, em paralelo (~1–2 min); uma classe: python tests/run.py WorktreeTest
+python tests/test_apply.py --update      # regrava as referências golden quando a mudança no prompt é intencional
+claude plugin validate mods/aidw-mods    # valida o manifesto do plugin de mods no Claude Code
+claude plugin test mods/aidw-mods        # roda os 115 testes do mod (rodar separado do tests/run.py)
 ```

@@ -24,16 +24,17 @@ the review findings, your code review, the manual test steps and the OK for the 
      your code review ─► qa tests (API, browser) + you run the manual steps ─► PR with one OK ─► done
 ```
 
-> **Built for Claude Code.** AiDW runs in full there, and every new feature starts there. **On Codex, AiDW is only
-> agents and skills:** `install --provider codex` copies the `aidw-*` agents and skills and nothing else — no permission
-> rules, hooks, guard, profile, per-agent MCP or mods. See [docs/claude-and-codex.md](docs/claude-and-codex.md).
+> **Built for Claude Code and multi-provider execution.** Claude Code is the primary platform (with full hooks, mods,
+> and permission rules). AiDW also supports **Gemini CLI** (`install --provider gemini`), **Codex CLI**
+> (`install --provider codex`, agents and skills only), and cross-provider routing inside **T3 Code** (`delegate_task`)
+> or outside T3 (`aidw.py delegate --provider`). See [docs/claude-and-codex.md](docs/claude-and-codex.md).
 
 ## Why
 
 | Without AiDW | With AiDW |
 |---|---|
 | One chat does everything: reads hundreds of lines, plans, codes and reviews itself. The context fills up and quality drops. | Each step runs in a **fresh agent** with only what it needs. The orchestrator's chat stays small for the whole demand. |
-| The same expensive model reads files and decides architecture. | **Model and effort per role**: Haiku reads code and writes to the board, Sonnet plans, codes and reviews. Opus only when you ask. |
+| The same expensive model reads files and decides architecture. | **Model, effort and provider per delegation**: `aidw.py route` picks tier and effort from each delivery's complexity signals and your local profile (e.g. Claude for coding, Gemini for review and docs). |
 | You review what the model wrote, alone. | An independent **reviewer** covers quality, bugs and security in one pass, with IDs, severity and a keep/discard recommendation; **you decide** each finding. |
 | Team rules repeated in every prompt. | A **context** keeps systems, build commands, conventions and policies; every agent gets them. |
 | The model decides what is safe. | **The model is never the last barrier**: CLI permissions, hooks and validators block what is risky. |
@@ -57,10 +58,11 @@ the review findings, your code review, the manual test steps and the OK for the 
 | **Python 3.11+** | `aidw.py` (standard library only, no `pip install`) | `winget install Python.Python.3.13` (`setup.ps1` offers it) |
 | **Git** | repositories, worktrees and AiDW itself | `winget install Git.Git` |
 | **Node.js LTS** | local MCP servers through `npx` | `winget install OpenJS.NodeJS.LTS` |
-| **Claude Code** | runs the orchestrator and the agents | `irm https://claude.ai/install.ps1 \| iex` |
-| **Codex CLI** (optional) | limited use: agents and skills | `npm i -g @openai/codex` |
+| **Claude Code** | primary chat, orchestrator, native subagents and mods | `irm https://claude.ai/install.ps1 \| iex` |
+| **Gemini CLI** (optional) | secondary provider (review and docs) | `npm i -g @google/gemini-cli` |
+| **Codex CLI** (optional) | fallback provider / standalone agents and skills | `npm i -g @openai/codex` |
 
-No API key is needed: everything runs on the CLI login (a Claude subscription or a ChatGPT account).
+No API key is needed: everything runs on the CLI login (Claude subscription, Google/Gemini account, or ChatGPT account).
 
 ### Steps
 
@@ -78,8 +80,8 @@ python aidw.py install                          # makes /aidw available in any f
 | Step | What it does |
 |---|---|
 | `setup` | Makes sure Python is there, runs the **wizard** and writes `aidw.config.toml`. Checks Git, Node, the CLIs and the login (offers to install what is missing), creates missing folders, installs the plugin, offers to register the context's MCPs and ends with `doctor`. |
-| `install` | Builds the **`aidw`** plugin (agents, skills, commands, hooks) and the **`aidw-mods`** plugin ([mods](docs/mods.md)) and installs both in Claude Code (CLI and desktop app). Adds AiDW's own rules to `~/.claude/settings.json`, only its items. If Codex was installed before, updates it too. |
-| `install --provider codex` | Optional. **Only** the `aidw-*` agents (`~/.codex/agents`) and skills (`~/.agents/skills`). |
+| `install` | Builds the **`aidw`** plugin (6 base agents, skills, commands, hooks) and the **`aidw-mods`** plugin ([mods](docs/mods.md)) and installs both in Claude Code (CLI and desktop app). Adds AiDW's own rules to `~/.claude/settings.json`, only its items. Also updates Codex and Gemini when previously installed (or with `--provider gemini\|codex\|all`). |
+| `install --provider codex \| gemini` | Optional. Installs the `aidw-*` agents and skills for Codex (`~/.codex/agents`, `~/.agents/skills`) or the Gemini CLI extension (`~/.gemini/extensions/aidw/`). |
 | `doctor` | Checks core, CLIs, login, context, environment variables, MCPs, folders and install. Changes nothing. |
 
 **The wizard**, on a first install, offers the **recommended setup** (Claude Code, the default models and agents):
@@ -173,30 +175,37 @@ Coder (e1-r1) | Claude Sonnet | effort high | 67,448 tokens | 156 s
 
 Step by step: [docs/workflow.md](docs/workflow.md).
 
-### Agents and their defaults
+### Agents and per-delegation routing
 
-| Agent | Does | Default model · effort | Exceptions |
+AiDW defines **6 delegated agents** (`explorer`, `planner`, `coder`, `reviewer`, `qa`, `documenter`) plus the
+`orchestrator` (the main chat):
+
+| Agent | Does | Light / Standard | Complex |
 |---|---|---|---|
-| `orchestrator` | The main chat: drives, reads the plan, delegates, brings decisions to you, opens the PR with your OK | the chat's (see below) | — |
-| `explorer` | Reads code and environment and answers numbered questions with `file:line` | Haiku · low | Sonnet medium (redo once), Sonnet high (survey) |
-| `planner` | Writes the plan with its deliveries; adjusts it when you ask | Sonnet · high | medium (plan adjustment) |
-| `coder` | Implements one delivery at a time: code, tests, build | Sonnet · high | medium (small fix, test adjustment), Opus medium (complex delivery or a fix that failed twice) |
-| `reviewer` | Reviews the diff against the plan: quality, bugs, security | Sonnet · high | medium (re-review), low (trivial fix) |
-| `qa` | Test script and data in parallel with the code; then the tests | Sonnet · medium | high (redo once) |
-| `documenter` | The demand README and the Tasks on the board, and the PR text | Haiku · medium | — |
+| `orchestrator` | Main chat: drives, reads the plan, delegates, brings decisions to you, opens the PR with your OK | chat model & effort | — |
+| `explorer` | Reads code and environment and answers numbered questions with `file:line` | `fast` (Haiku / Hydrogen) · `medium` | `mid` · `high` |
+| `planner` | Writes the plan (`Complexity:` block per delivery); adjusts when you ask | `mid` (Sonnet / Neon) · `high` (**floor**) | `top` · `high` |
+| `coder` | Implements one delivery at a time: code, tests, build | `mid` · `medium` (light) / `high` (standard) | `top` · `medium` |
+| `reviewer` | Reviews the diff against the plan (quality, bugs, security); fix round → `mid` `low`/`medium` | `mid` (Gemini Neon or Claude Sonnet) · `high` (**floor** r1) | `top` · `high` |
+| `qa` | Test script and data in parallel with code; then runs automated tests | `mid` · `medium` | `mid` · `high` |
+| `documenter` | Demand README, Tasks on the board, and the PR text | `fast` (Gemini Hydrogen or Claude Haiku) · `medium` | `fast` · `medium` |
 
-- The defaults live in `DEFAULT_AGENTS` in `aidw.py` (each role's model **tier** and effort) and in
-  `config/models.toml` (which model is each tier); the exceptions live in `[effort.variants]` of
-  `orchestrator/config/routing.toml`. Your `aidw.config.toml` overrides the defaults.
-- **The orchestrator runs with the model and effort of the chat it is opened in — the config value is only the
-  recommendation shown in the Runtime section.**
+- Before every delegation, `aidw.py route` combines the delivery's `Complexity:` signals (`files`, `systems`, `signals`
+  in `plan-<id>.md`), `[routing.matrix]` (`orchestrator/config/routing.toml`), your local `[execution]` profile
+  (`native`, `work`, `personal`, `custom`), and the **model family ruler** (`config/models.toml`, resolved to the
+  newest available version via `aidw.py models`).
+- In profile **`work`**, Claude is primary (`planner`, `coder`, `explorer`, `qa`), Gemini is secondary (`reviewer`,
+  `documenter` for cross-provider review and docs), and Codex enters only as a fallback if both Claude and Gemini fail.
+- **The orchestrator always runs with the model and effort of the chat it is opened in**; chat-only families (`fable`,
+  `astra`) are never selected for delegated agents.
 
-Change model and effort: [docs/agents.md](docs/agents.md#change-model-and-effort).
+How routing, the family ruler, and overrides work: [docs/agents.md](docs/agents.md#models-and-effort).
 
 ### Skills
 
-`to-spec` (planner), `code-review` (reviewer), `verify-premise`, `prepare-worktree`, `database-safe`, plus the commands
-`go`, `survey`, `fix`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`, `diff`, `done`, `knowledge`, `context`. See [docs/skills.md](docs/skills.md).
+`to-spec` (planner), `code-review` (reviewer), `verify-premise`, `prepare-worktree`, `database-safe`, plus the modes
+and commands `go`, `survey`, `fix`, `pr-review`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`,
+`diff`, `done`, `knowledge`, `context`. See [docs/skills.md](docs/skills.md).
 
 ### Contexts
 
@@ -215,31 +224,23 @@ Three layers, each one on top of the previous:
 | **Machine** | `aidw.config.toml`: your profile | no | you |
 
 ```toml
-[provider]
-name = "claude"                     # or "codex"
+[ui]
+language = "en"                     # language of the chat and the mods (BCP-47: "en", "pt-BR", ...)
 
 [workspace]
 project_dirs = ["C:/Repos"]         # where your repositories live
 
-[worktree]
-root = "C:/wt"                      # where the demands' worktrees are created
+[execution]
+profile = "work"                    # native | work | personal | custom (local only)
+providers = ["claude", "gemini", "codex"]
 
-[context]
-active = "my-team"                  # which context to use ("" = none)
-
-[ui]
-language = "en"                     # language of the chat and the mods (BCP-47: "en", "pt-BR", ...)
-
-[agents.coder]
-model = "opus"                      # a key of config/models.toml
-effort = "high"
-
-[agents.qa]
-enabled = false                     # turn an agent off
+[agents.coder]                      # optional custom display name
+name = "Dev"
 ```
 
+The active context is kept in `state/config.json` via `python aidw.py context use <name>` (not in `aidw.config.toml`).
 `python aidw.py configure` reruns the wizard; or edit by hand, run `python aidw.py install` and open a new chat. Field
-by field, the language settings and example profiles:
+by field, language settings, and execution profiles:
 [docs/configuration.md](docs/configuration.md).
 
 ## 5. Security
@@ -248,8 +249,11 @@ by field, the language settings and example profiles:
 
 - **CLI rules:** force push, `reset --hard`, `clean -f` and reading `.env` are always denied; what the context or your
   config marks as `ask` (commit, push, write SQL…) always asks for your OK.
-- **Worktree and guard:** agents work in the worktree; a hook stops them from editing the main working copy, and a
-  commit with a leftover test adjustment is refused.
+- **Worktree and guard:** agents work in the worktree; hooks stop native agents from editing the main working copy,
+  `aidw.py guard` snapshots and verifies read-only cross-provider agents (`state: "agent_wrote"` triggers approval),
+  and commits with a leftover test adjustment are refused.
+- **Privacy guard:** a context can declare `[privacy] terms` in `context.toml`; `doctor`, `context check`, and tests
+  fail if any sensitive term appears in tracked AiDW files.
 - **Per-agent scope:** each role has only the tools and MCP servers it needs.
 - **Context validators:** risky operations go through scripts that refuse what is not allowed.
 - **Locked actions become proposals:** the agent returns the exact command, the orchestrator asks for your OK once.
@@ -261,14 +265,14 @@ On Codex, AiDW installs none of this: only Codex's own approvals apply. Details:
 | Document | Content |
 |---|---|
 | [docs/workflow.md](docs/workflow.md) | The flow step by step, where you decide, states, review, tests, PR, PR review, survey, artifacts |
-| [docs/agents.md](docs/agents.md) | Each agent, defaults, how to change model and effort, variants, output contract, creating an agent |
-| [docs/configuration.md](docs/configuration.md) | `aidw.config.toml` field by field, language, profiles, core config files |
+| [docs/agents.md](docs/agents.md) | Each agent, routing matrix, complexity levels, model family ruler, output contract, creating an agent |
+| [docs/configuration.md](docs/configuration.md) | `aidw.config.toml` field by field, language, execution profiles, core config files |
 | [docs/commands.md](docs/commands.md) | Every chat command and every `aidw.py` command |
-| [docs/contexts.md](docs/contexts.md) | A context's structure, `context.toml`, policies, knowledge base, creating one |
+| [docs/contexts.md](docs/contexts.md) | A context's structure, `context.toml`, policies, knowledge base, `[privacy]`, creating one |
 | [docs/demands-and-worktrees.md](docs/demands-and-worktrees.md) | Demand folder, worktrees, several repositories, `/aidw diff`, resume and clean up |
 | [docs/skills.md](docs/skills.md) | Each skill, `skills` × `preload`, context skills, writing one |
-| [docs/mods.md](docs/mods.md) | The Claude Code mods (`aidw-mods`): strip, metrics, delegation locks, secret filter |
+| [docs/mods.md](docs/mods.md) | The Claude Code mods (`aidw-mods`): strip, metrics, `routes.json` delegation locks, secret filter |
 | [docs/panel.md](docs/panel.md) | What each panel shows and where its data comes from |
-| [docs/security.md](docs/security.md) | The protection layers and the core policies |
-| [docs/claude-and-codex.md](docs/claude-and-codex.md) | What Claude Code and Codex get, native agents and generated files |
+| [docs/security.md](docs/security.md) | The protection layers, cross-provider guard, privacy guard, and core policies |
+| [docs/claude-and-codex.md](docs/claude-and-codex.md) | Claude Code, Codex CLI, Gemini CLI, T3 Code cross-provider delegation, and generated files |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Common symptoms and fixes |

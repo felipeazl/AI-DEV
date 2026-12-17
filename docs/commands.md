@@ -50,10 +50,10 @@ With no command, `aidw.py` runs `setup`. Commands that take `--json` print machi
 |---|---|
 | `setup [--reconfigure] [--skip-tools]` | Prerequisites, wizard (only when there is no config, or with `--reconfigure`), folders, plugin installation, MCP registration and `doctor`. `setup.ps1`/`setup.sh` call it |
 | `configure [--defaults [--language <tag>]]` | Only the wizard; rewrites `aidw.config.toml`. `--defaults` writes the default config without asking |
-| `install [--provider claude\|codex\|all] [--dry-run] [--force] [--mcp]` | Claude (default): the `aidw` and `aidw-mods` plugins and AiDW's rules in `~/.claude/settings.json`; `--mcp` also registers the catalog MCPs in user scope. Codex: **only** the `aidw-*` agents and skills. Without `--provider`: Claude, plus Codex when it was installed. `--force` overwrites a generated file edited by hand |
-| `uninstall [--provider claude\|codex\|all] [--dry-run]` | Removes only what `install` added (default `all`) |
+| `install [--provider claude\|codex\|gemini\|all] [--dry-run] [--force] [--mcp]` | Claude (default): the `aidw` and `aidw-mods` plugins and AiDW's rules in `~/.claude/settings.json`; `--mcp` also registers the catalog MCPs in user scope. Codex: **only** the `aidw-*` agents and skills. Gemini: the `~/.gemini/extensions/aidw/` extension. Without `--provider`: Claude, plus Codex/Gemini when previously installed. `--force` overwrites a generated file edited by hand |
+| `uninstall [--provider claude\|codex\|gemini\|all] [--dry-run]` | Removes only what `install` added (default `all`) |
 | `apply [--dry-run]` | Validates `aidw.config.toml`, the context and every prompt, and writes only the run-time state under `.aidw/` (`runtime.json`, the agents' definitions for `delegate`); also removes what the old project mode generated at the root. Generates no chat environment: the product is `install`, which runs it too |
-| `doctor` | Core, CLIs and login, context, variables, MCPs, folders, install, the config lines equal to the default and the run-time state; ends with **READY** or **NOT READY** |
+| `doctor` | Core, CLIs and login, context (including `[privacy] terms` leak scan), variables, MCPs, folders, install, the config lines equal to the default and the run-time state; ends with **READY** or **NOT READY** |
 | `status [--json]` | Quick view without calling the CLIs: context, execution profile, install, active demands with step and worktree, and what needs attention |
 | `status --agents` | Name, display name, role, model, effort and kind of each agent, the state folder and the languages |
 | `migrate [--apply]` | One-shot migration of the old (Portuguese, pre-flow-v3) names to the current ones in `aidw.config.toml`, each context (`context.toml`, workflow files) and its demand folders (`demand.json` steps, artifact file names and the references to them in the demand's own artifacts, the old Level column of `metrics.md`), plus the Codex leftovers of old installs. Dry run by default: prints each change; `--apply` writes. A naming conflict blocks every write until it is settled. Before changing `aidw.config.toml`, it creates a unique `before-migrate` backup. Idempotent |
@@ -88,7 +88,7 @@ With no command, `aidw.py` runs `setup`. Commands that take `--json` print machi
 | Command | What it does |
 |---|---|
 | `context list` | Lists the contexts |
-| `context check [<name>] [--no-fetch]` | Validates a context as if it were active (default: the active one): full build, own Git repository, ignored by AiDW, exclusive state folder, knowledge base, upstreams (fetched first, unless `--no-fetch`) |
+| `context check [<name>] [--no-fetch]` | Validates a context as if it were active (default: the active one): full build, own Git repository, ignored by AiDW, exclusive state folder, `[privacy] terms` leak guard, knowledge base, upstreams (fetched first, unless `--no-fetch`) |
 | `context check --upstream [--no-fetch]` | Only the active context's upstreams: fetches them and warns when the copies (`synced`) or the local checkout fell behind the remote; silent when up to date; run at the start of every workflow |
 | `context use [<name>] [--skip-install]` | Activates it (empty name = none) and, if installed, refreshes the plugin |
 | `context create <name> [--description d] [--mcp a,b] [--env A,B] [--language <tag>]` | Creates `contexts/<name>/` with the minimal structure and its own Git repository |
@@ -103,19 +103,32 @@ With no command, `aidw.py` runs `setup`. Commands that take `--json` print machi
 | `kb index` | Regenerates `index.md`: notes by type and the concepts glossary |
 | `kb collect <demand> [--json]` | Gathers what the demand learned (the reports' *Knowledge base* sections, `learnings-<id>.md`, the summary's notes, the plan's decisions, the answered questions of a survey, refinement or explanation) into `collect-<id>.md`, for `/aidw:done` |
 
+### Routing, models and host (v4)
+
+| Command | What it does |
+|---|---|
+| `models [--capabilities <file>] [--json]` | Shows the model family ruler (`config/models.toml`), newest resolved models per provider (`claude`, `codex`, `gemini`), chat-only families (`fable`, `astra`) and warnings for unknown families |
+| `route --role <r> [--demand <d>] [--delivery E1] [--round N] [--kind k] [--signal s] [--raise-to lvl --reason r] [--dev-provider p] [--host h] [--chat-provider p] [--capabilities f] [--no-save] [--json]` | Resolves complexity level, tier, effort, provider, model and method (`native` \| `t3` \| `executor`) before a delegation and saves `<demand>/routes.json` |
+| `route --session [--json]` | Prints the current session routing table for all 6 delegated roles |
+| `route --report [--json]` | Calibration report across demands: level × provider × delegations × kept/discarded findings × cost |
+| `host [--json]` | Detects the current host (`t3-code`, `claude-code`, `codex`, `gemini`) and chat provider |
+| `guard snapshot\|check --worktree <dir> --demand <d> [--label x] [--json]` | Snapshots the worktree before a read-only cross-provider agent runs and verifies nothing changed (`state: "agent_wrote"` if modified) |
+
 ### Used by the orchestrator and the mods
 
 | Command | What it does |
 |---|---|
-| `record --agent <name> [--effort e] --label <x> --demand <dir> [--state s] (--tokens N --tool-uses N --duration-ms N \| --codex-task <t>)` | Records a native delegation in `metrics.md` and prints the header and summary |
+| `record --agent <name> [--effort e] --label <x> --demand <dir> [--state s] [--provider p] [--host h] [--t3-task id] [--model m] [--level l] [--signals s] (--tokens N --tool-uses N --duration-ms N \| --codex-task <t>)` | Records a delegation in `metrics.md` (with `Level` and `Signals`) and prints the header and summary |
 | `record --orchestrator --demand <dir> --session <id> [--model m] [--step S] …` | Adds a turn of the main chat to `orchestrator-metrics.md` (run by the mod) |
-| `delegate --agent <a> --task <file> --demand <dir> [--effort e] [--model m] [--label x] [--max-turns n] [--timeout s]` | Runs a headless agent for one task (headless mode). `AIDW_DEBUG=1` writes a debug log in the demand |
+| `delegate [--provider claude\|codex\|gemini] --agent <a> --task <file> --demand <dir> [--worktree <dir>] [--effort e] [--model m] [--label x] [--max-turns n] [--timeout s]` | Cross-provider executor outside T3 Code: runs the provider adapter with automatic read-only `guard` when `--worktree` is passed. `AIDW_DEBUG=1` writes a debug log in the demand |
 
 ## Scripts and tests
 
 ```powershell
-.\setup.ps1          # ./setup.sh on Linux/macOS
-.\doctor.ps1         # ./doctor.sh — checks only, changes nothing
-python tests/run.py                      # the tests, in parallel (~1 min); one class: python tests/run.py WorktreeTest
-python tests/test_apply.py --update     # rewrites the reference files when an output change is intended
+.\setup.ps1                              # ./setup.sh on Linux/macOS
+.\doctor.ps1                             # ./doctor.sh — checks only, changes nothing
+python tests/run.py                      # the Python tests, in parallel (~1–2 min); one class: python tests/run.py WorktreeTest
+python tests/test_apply.py --update      # rewrites the golden reference files when a prompt change is intended
+claude plugin validate mods/aidw-mods    # validates the Claude Code mods plugin manifest
+claude plugin test mods/aidw-mods        # runs the 115 mod tests (run separately from tests/run.py)
 ```

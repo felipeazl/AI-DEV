@@ -1330,7 +1330,7 @@ class SessionModeTest(unittest.TestCase):
             self.assertIn("on demand us-8", out["hookSpecificOutput"]["additionalContext"])
             with unittest.mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "t3"}):
                 wt.aidw_json(root, "session", "bind", "--json")
-                code, d = wt.aidw_json(root, "demand", "set", "inv-hope-timeout", "--step", "ANSWER", "--json")
+                code, d = wt.aidw_json(root, "demand", "set", "inv-api-timeout", "--step", "ANSWER", "--json")
                 self.assertEqual((code, d["step"]), (0, "ANSWER"), d)
             out = json.loads(hook({"session_id": "t3", "hook_event_name": "SessionStart", "source": "compact"}))
             self.assertIn("aidw/skills/aidw/modes/investigate.md", out["hookSpecificOutput"]["additionalContext"],
@@ -1548,8 +1548,6 @@ class RouterTest(unittest.TestCase):
                    *sorted((REPO / "orchestrator").rglob("*.md")), *sorted((REPO / "skills").rglob("*.md")),
                    REPO / "aidw.py", *sorted((REPO / "mods" / "aidw-mods" / "hooks").glob("*.ts*"))]
         for path in sources:
-            if path.name.startswith("plano-"):
-                continue
             for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 if old.search(line):
                     self.assertRegex(line, r"\b(?:now|agora)\b", f"{path.relative_to(REPO)}:{n}: an old command "
@@ -2429,14 +2427,17 @@ class RoutingAndRulerTest(unittest.TestCase):
             demand = root / "contexts" / "exemplo" / "demandas" / "us-99"
             demand.mkdir(parents=True)
 
-            # 1) Profile `work` with claude + gemini (no Codex): coder on Claude (native), reviewer & docs on Gemini (t3)
+            # 1) Profile `work` with claude + gemini + codex: primary Claude (planner/coder/explorer/qa),
+            #    secondary Gemini (reviewer/documenter), Codex fallback only after both Claude and Gemini fail.
             cfg_file = root / "aidw.config.toml"
             cfg_file.write_text(
                 '[ui]\nlanguage = "en"\n[workspace]\nproject_dirs = []\n'
-                '[execution]\nprofile = "work"\nproviders = ["claude", "gemini"]\n', encoding="utf-8")
-            code, dev = wt.aidw_json(root, "route", "--role", "coder", "--demand", str(demand), "--delivery", "E1",
-                                     "--host", "t3-code", "--chat-provider", "claude", "--capabilities", str(caps), "--json")
-            self.assertEqual((code, dev["provider"], dev["method"]), (0, "claude", "native"))
+                '[execution]\nprofile = "work"\nproviders = ["claude", "gemini", "codex"]\n', encoding="utf-8")
+            for role in ("planner", "coder", "explorer", "qa"):
+                code, r = wt.aidw_json(root, "route", "--role", role, "--demand", str(demand), "--delivery", "E1",
+                                       "--host", "t3-code", "--chat-provider", "claude", "--capabilities", str(caps),
+                                       "--json")
+                self.assertEqual((code, r["provider"], r["method"]), (0, "claude", "native"), (role, r))
             code, rev = wt.aidw_json(root, "route", "--role", "reviewer", "--demand", str(demand), "--delivery", "E1",
                                      "--round", "1", "--host", "t3-code", "--chat-provider", "claude",
                                      "--capabilities", str(caps), "--json")
@@ -2448,6 +2449,52 @@ class RoutingAndRulerTest(unittest.TestCase):
             self.assertEqual((code, doc["provider"], doc["model_id"], doc["method"]),
                              (0, "gemini", "gemini-4-hydrogen", "t3"))
 
+            # Cross-provider review when coder ran on Gemini: picks Claude (not Codex)
+            code, rev_gem_dev = wt.aidw_json(root, "route", "--role", "reviewer", "--round", "1",
+                                             "--dev-provider", "gemini", "--host", "t3-code", "--chat-provider", "claude",
+                                             "--capabilities", str(caps), "--no-save", "--json")
+            self.assertEqual((code, rev_gem_dev["provider"], rev_gem_dev["method"]), (0, "claude", "native"))
+
+            # Gemini unavailable while Claude and Codex are available: falls back to Claude (Codex does NOT jump ahead)
+            caps_no_gemini = root.parent / "caps-no-gemini.json"
+            caps_no_gemini.write_text(json.dumps({
+                "providers": [
+                    {"provider": "claudeAgent", "providerInstanceId": "claudeAgent", "canRunChildTask": True,
+                     "models": [{"id": "opus"}, {"id": "sonnet"}, {"id": "haiku"}]},
+                    {"provider": "codex", "providerInstanceId": "codex", "canRunChildTask": True,
+                     "models": [{"id": "gpt-6.2-sol"}, {"id": "gpt-6.1-terra"}, {"id": "gpt-6-luna"}]},
+                ]
+            }), encoding="utf-8")
+            code, rev_claude_fb = wt.aidw_json(root, "route", "--role", "reviewer", "--round", "1",
+                                               "--dev-provider", "claude", "--host", "t3-code",
+                                               "--chat-provider", "claude", "--capabilities", str(caps_no_gemini),
+                                               "--no-save", "--json")
+            self.assertEqual((code, rev_claude_fb["provider"], rev_claude_fb["method"]), (0, "claude", "native"))
+            self.assertTrue(any("same-provider review" in w for w in rev_claude_fb["warnings"]),
+                            rev_claude_fb["warnings"])
+            code, doc_claude_fb = wt.aidw_json(root, "route", "--role", "documenter", "--host", "t3-code",
+                                               "--chat-provider", "claude", "--capabilities", str(caps_no_gemini),
+                                               "--no-save", "--json")
+            self.assertEqual((code, doc_claude_fb["provider"], doc_claude_fb["method"]), (0, "claude", "native"))
+
+            # Both Claude and Gemini unavailable, Codex available: Codex enters as fallback
+            caps_only_codex = root.parent / "caps-only-codex.json"
+            caps_only_codex.write_text(json.dumps({
+                "providers": [
+                    {"provider": "claudeAgent", "providerInstanceId": "claudeAgent", "canRunChildTask": False,
+                     "reason": "quota exhausted", "models": []},
+                    {"provider": "antigravity", "providerInstanceId": "antigravity", "canRunChildTask": False,
+                     "reason": "unavailable", "models": []},
+                    {"provider": "codex", "providerInstanceId": "codex", "canRunChildTask": True,
+                     "models": [{"id": "gpt-6.2-sol"}, {"id": "gpt-6.1-terra"}, {"id": "gpt-6-luna"}]},
+                ]
+            }), encoding="utf-8")
+            for role in ("coder", "reviewer", "documenter"):
+                code, r_codex = wt.aidw_json(root, "route", "--role", role, "--host", "t3-code",
+                                             "--chat-provider", "claude", "--capabilities", str(caps_only_codex),
+                                             "--no-save", "--json")
+                self.assertEqual((code, r_codex["provider"], r_codex["method"]), (0, "codex", "t3"), (role, r_codex))
+
             # Round stickiness: round 2 keeps round 1's provider (gemini) when available, switches cleanly if unavailable
             code, rev_r2 = wt.aidw_json(root, "route", "--role", "reviewer", "--demand", str(demand), "--delivery", "E1",
                                         "--round", "2", "--host", "t3-code", "--chat-provider", "claude",
@@ -2458,7 +2505,7 @@ class RoutingAndRulerTest(unittest.TestCase):
             self.assertEqual((code, rev_fb["provider"], rev_fb["method"]), (0, "claude", "native"))
             self.assertTrue(any("same-provider review" in w for w in rev_fb["warnings"]), rev_fb["warnings"])
 
-            # 2) Profile `personal` NEVER selects Claude even if Claude is in capabilities and providers
+            # 2) Profile `personal` NEVER selects Claude; Gemini for reviewer/documenter, Codex for others
             cfg_file.write_text(
                 '[ui]\nlanguage = "en"\n[workspace]\nproject_dirs = []\n'
                 '[execution]\nprofile = "personal"\nproviders = ["claude", "codex", "gemini"]\n', encoding="utf-8")
@@ -2468,6 +2515,16 @@ class RoutingAndRulerTest(unittest.TestCase):
                 self.assertEqual(code, 0, r)
                 self.assertNotEqual(r["provider"], "claude", f"personal must never select Claude ({role})")
                 self.assertNotIn("astra", r["model_id"], f"astra is chat-only ({role})")
+                expected = "gemini" if role in ("reviewer", "documenter") else "codex"
+                self.assertEqual(r["provider"], expected, (role, r))
+
+            # "opencode" is rejected as an unknown provider
+            cfg_file.write_text(
+                '[ui]\nlanguage = "en"\n[workspace]\nproject_dirs = []\n'
+                '[execution]\nprofile = "work"\nproviders = ["claude", "opencode"]\n', encoding="utf-8")
+            bad_op = run_aidw(root, "apply", "--dry-run")
+            self.assertNotEqual(bad_op.returncode, 0)
+            self.assertIn("opencode", bad_op.stdout + bad_op.stderr)
 
             # 3) Record picks up routes.json level/signals and route --report aggregates metrics + triage
             cfg_file.write_text(
@@ -2767,6 +2824,67 @@ class Phase5AdaptersAndT3Test(unittest.TestCase):
             uninst = run_aidw(root, "uninstall", "--provider", "gemini")
             self.assertEqual(uninst.returncode, 0, uninst.stdout + uninst.stderr)
             self.assertFalse(ext.exists(), "Gemini extension removed cleanly")
+
+
+class PrivacyGuardTest(unittest.TestCase):
+    """Plan v4 (F7): [privacy] terms in context.toml fails doctor and context check on leaks."""
+
+    def test_privacy_check_passes_clean_and_blocks_leaked_term(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            aidw = load_aidw(root)
+            (root / ".gitignore").write_text("contexts/\n.aidw/\naidw.config.toml\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "init"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.email", "t@t.local"], check=True,
+                           capture_output=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.name", "T"], check=True, capture_output=True)
+            # Clean tracked file with benign substrings (`orbital` has `orb`, `zetabyte` has `zeta`, neither a token)
+            (root / "clean.md").write_text("See orbital telemetry and zetabyte metrics — clean.\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", ".gitignore", "clean.md"], check=True, capture_output=True)
+
+            ctx_dir = root / "contexts" / "exemplo"
+            subprocess.run(["git", "-C", str(ctx_dir), "init"], check=True, capture_output=True)
+            (ctx_dir / "context.toml").write_text(
+                (ctx_dir / "context.toml").read_text(encoding="utf-8")
+                + '\n[privacy]\nterms = ["AcmeCorp", "Zeta", "Orb"]\n', encoding="utf-8")
+            # Content inside contexts/ contains the private terms and must NOT fail the guard
+            (ctx_dir / "secret-notes.md").write_text("AcmeCorp Zeta Orb internal note.\n", encoding="utf-8")
+
+            ctx = aidw.load_context(aidw.load_config(), aidw.Report(quiet=True))
+            clean = aidw.privacy_check(ctx, root=root)
+            self.assertTrue(clean["ok"], clean)
+
+            # Leaking sensitive terms into a tracked AiDW file outside contexts/ triggers errors
+            (root / "leaked.md").write_text("Bug in inv-zeta-timeout using AcmeCorpClient.\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "leaked.md"], check=True, capture_output=True)
+            dirty = aidw.privacy_check(ctx, root=root)
+            self.assertFalse(dirty["ok"], dirty)
+            self.assertEqual(len(dirty["hits"]), 2, dirty["hits"])
+            self.assertTrue(any("leaked.md:1" in e and "Zeta" in e for e in dirty["errors"]))
+            self.assertTrue(any("leaked.md:1" in e and "AcmeCorp" in e for e in dirty["errors"]))
+
+            wt = WorktreeTest()
+            code, chk = wt.aidw_json(root, "context", "check", "exemplo", "--no-fetch", "--json")
+            self.assertEqual(code, 1)
+            self.assertTrue(any("privacy:" in e and "leaked.md:1" in e for e in chk["errors"]), chk)
+
+            # Adding to [privacy] ignore exempts the path
+            (ctx_dir / "context.toml").write_text(
+                (ctx_dir / "context.toml").read_text(encoding="utf-8").replace(
+                    'terms = ["AcmeCorp", "Zeta", "Orb"]',
+                    'terms = ["AcmeCorp", "Zeta", "Orb"]\nignore = ["leaked.md"]'),
+                encoding="utf-8")
+            ctx2 = aidw.load_context(aidw.load_config(), aidw.Report(quiet=True))
+            self.assertTrue(aidw.privacy_check(ctx2, root=root)["ok"])
+
+    def test_active_context_privacy_guard_on_real_repo(self) -> None:
+        aidw = load_aidw(REPO)
+        cfg = aidw.load_config()
+        if not cfg:
+            return
+        ctx = aidw.load_context(cfg, aidw.Report(quiet=True))
+        res = aidw.privacy_check(ctx, root=REPO)
+        self.assertTrue(res["ok"], res.get("errors"))
 
 
 if __name__ == "__main__":

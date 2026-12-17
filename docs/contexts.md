@@ -58,6 +58,7 @@ Every section is optional except the identity. At a glance:
 | [`[agents.<role>]`](#what-each-agent-gets) | what each agent always reads, reads on demand, may use or may not use |
 | [`[knowledge]`](#knowledge-base) | the knowledge base folder |
 | [`[upstream.<name>]`](#upstream) | an outside repository the context summarizes, to detect when it changed |
+| [`[privacy]`](#privacy-guard) | sensitive context terms that must never appear in versioned AiDW files |
 
 After editing `context.toml` (or any file of the context), run `python aidw.py install` and open a new chat.
 
@@ -271,6 +272,19 @@ branch = "main"                       # optional: compared as origin/<branch>; d
 
 The orchestrator runs it at the start of every workflow; `doctor` and `context check` run the same check.
 
+### Privacy guard
+
+```toml
+[privacy]
+terms = ["CompanyName", "InternalApp"]   # sensitive words/identifiers that belong only to this context
+ignore = []                              # optional: tracked AiDW relative paths exempt from the scan
+```
+
+Whenever a context defines `[privacy] terms`, `python aidw.py doctor`, `python aidw.py context check`, and
+`python tests/run.py` scan every tracked file in AiDW (outside `contexts/`) and fail if any declared term appears.
+Short alphanumeric terms (up to 4 characters) match on token boundaries to avoid false positives; longer terms match
+case-insensitively anywhere in the line.
+
 ## Policies
 
 A `.md` in `policies/` applies to the orchestrator and every agent. Two optional frontmatter keys narrow it:
@@ -315,7 +329,7 @@ fixed (in Portuguese):
 
 | Folder | `tipo` | One note per |
 |---|---|---|
-| `sistemas/` | `sistema` | system of `context.toml` — the file name is the key (`[systems.portal]` → `sistemas/portal.md`) |
+| `sistemas/` | `sistema` | system of `context.toml` — the file name is the key (`[systems.payments-api]` → `sistemas/payments-api.md`) |
 | `componentes/` | `componente` | shared library or project |
 | `integracoes/` | `integracao` | contract between two sides: endpoint, SOAP, enum, event, shared config, external service |
 | `conceitos/` | `conceito` | domain term; `evitar:` lists terms not to use (becomes the index glossary) |

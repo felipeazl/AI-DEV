@@ -50,7 +50,8 @@ test script covers the regression. A context may add outside steps (e.g. a UX va
 ## How the next step is chosen
 
 Each agent ends with `"state": "<key>"`, and `[rules]` in `orchestrator/config/routing.toml` maps it to the next
-action (`plan_ready` → `PLAN_APPROVAL`, `review_findings` → `TRIAGE`, `tests_passed` → `PR`…). The orchestrator applies
+action (`plan_ready` → `PLAN_APPROVAL`, `review_findings` → `TRIAGE`, `tests_passed` → `PR`, `agent_wrote` →
+`HUMAN_APPROVAL`…). The orchestrator applies
 the rule; agents never choose the next step. A missing or unknown `state` is a failed result: the orchestrator asks
 once more, only for the JSON. A context may override rules in `contexts/<name>/routing.toml`.
 
@@ -59,8 +60,12 @@ named reason.
 
 ## Agents and effort
 
-No demand levels. Every agent runs on its default model and effort; the orchestrator switches to an **exception** (a
-variant with another model or effort) only for the reason written next to it. Defaults, exceptions and how to change them: [agents.md](agents.md#models-and-effort).
+Each step is routed dynamically per delegation with `aidw.py route`: complexity levels (`light | standard | complex`)
+computed from the delivery's `Complexity:` signals (`files`, `systems`, `signals` in `plan-<id>.md`), optional floors,
+the local `[execution]` profile, cross-provider review, and the model family ruler (`config/models.toml`). There are
+only 6 base delegated agents and no variant copies; every decision is saved to `<demand>/routes.json`, and `metrics.md`
+records the resolved `Level` and `Signals` (`aidw.py route --report` aggregates them across demands). See
+[agents.md](agents.md#models-and-effort).
 
 ## Review and triage
 

@@ -15,15 +15,15 @@ project_dirs = []
 [execution]
 # The execution profile of THIS machine (local only; used by `aidw.py route`).
 #   native   — one tool: the chat's provider runs every step (default)
-#   work     — a Claude chat with Gemini (then Claude) for review and docs
-#   personal — a Codex chat with Gemini/OpenCode authorized on this machine (never Claude)
+#   work     — primary Claude, secondary Gemini (review and docs), Codex only if both fail
+#   personal — Codex primary, Gemini secondary (review and docs); never Claude
 #   custom   — another combination, set explicitly under [routing]
-# providers: the ones this machine may use (claude, codex, gemini, opencode); [] = the chat's provider.
+# providers: the ones this machine may use (claude, codex, gemini); [] = the chat's provider.
 profile = "native"
 providers = []
 # Examples:
 # profile = "work"
-# providers = ["claude", "gemini"]
+# providers = ["claude", "gemini", "codex"]
 # profile = "personal"
 # providers = ["codex", "gemini"]
 

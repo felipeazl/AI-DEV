@@ -49,7 +49,8 @@ regressão. O contexto pode acrescentar etapas de fora (ex.: uma validação de 
 ## Como o próximo passo é escolhido
 
 Cada agente termina com `"state": "<chave>"`, e o `[rules]` do `orchestrator/config/routing.toml` dá a próxima ação
-(`plan_ready` → `PLAN_APPROVAL`, `review_findings` → `TRIAGE`, `tests_passed` → `PR`…). O orquestrador aplica a regra;
+(`plan_ready` → `PLAN_APPROVAL`, `review_findings` → `TRIAGE`, `tests_passed` → `PR`, `agent_wrote` →
+`HUMAN_APPROVAL`…). O orquestrador aplica a regra;
 os agentes não escolhem o próximo passo. Um `state` ausente ou desconhecido é falha: o orquestrador pede de novo só o
 JSON. O contexto pode sobrepor regras em `contexts/<nome>/routing.toml`.
 
@@ -58,8 +59,11 @@ nova precisa de um motivo nomeado.
 
 ## Agentes e effort
 
-Não há nível de demanda. Cada agente roda no seu modelo e effort padrão; o orquestrador só troca para uma **exceção**
-(uma variante com outro modelo ou effort) pelo motivo escrito ao lado dela. Padrões, exceções e como trocar: [agents.md](agents.md#modelos-e-effort).
+Cada etapa é roteada dinamicamente por delegação com o `aidw.py route`: níveis de complexidade (`light | standard | complex`)
+calculados a partir dos sinais `Complexity:` da entrega (`files`, `systems`, `signals` no `plan-<id>.md`), pisos
+opcionais, perfil `[execution]` local, revisão entre provedores e régua de famílias (`config/models.toml`). São apenas 6
+agentes base, sem cópias de variantes; cada decisão vai para `<demanda>/routes.json`, e o `metrics.md` grava `Level` e
+`Signals` (`aidw.py route --report` consolida entre demandas). Veja [agents.md](agents.md#modelos-e-effort).
 
 ## Revisão e triagem
 

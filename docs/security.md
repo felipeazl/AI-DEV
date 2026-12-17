@@ -12,13 +12,14 @@ only Codex's own approvals and sandbox apply ([claude-and-codex.md](claude-and-c
 |---|---|
 | **Global CLI rules** | `install` writes into `~/.claude/settings.json`: `deny` for force push, `reset --hard`, `clean -f` and reading `.env` (the default `[policies] deny`); `ask` for what your `[policies] ask` and the context's `ask`/`git_ask` list (typically commit, push, merge, rebase, checkout, write SQL); `allow` only for routine (the `aidw.py` commands, the context's `allow`, the MCP servers `config/mcp.toml` marks `allow`). They apply in **every** session, with or without the orchestrator |
 | **Guard (hook)** | An AiDW agent cannot edit the main working copy of a repository that has an active demand worktree; the main conversation stays free. Shell commands are not checked (tasks point only to the worktree), with one exception: `git commit` in a demand worktree that still has a test adjustment (`AIDW-TEST`) is refused, for any session |
+| **Cross-provider read-only guard** | `aidw.py guard snapshot\|check` fingerprints the worktree before a read-only cross-provider agent runs (`explorer`, `planner`, `reviewer`, `qa`) and checks afterward; any edit triggers `state: "agent_wrote"` → `HUMAN_APPROVAL`. Outside T3, CLI adapters also enforce `--disallowedTools` (Claude), `-s read-only` (Codex), or `--approval-mode plan` (Gemini) |
 | **Worktree** | The demand's code stays out of your working copy; `worktree remove` refuses a worktree with local changes or unpushed commits |
 | **Per-agent scope** | Each role has only the tools and MCP servers it needs (`tools`/`disallowedTools` of the subagent). The context can block tools per role (e.g. only the orchestrator comments on a card, after your OK) |
 | **Context validators** | Risky operations go through scripts that refuse what is not allowed (e.g. read-only SQL, run inside a `ROLLBACK`) |
 | **Locked action → proposal** | An agent that needs a locked action returns the exact command or text with `policy_requires_approval`; the orchestrator batches the proposals and asks your OK once. A denial is never worked around with another tool, script or command |
-| **Delegation locks (mod)** | `aidw-mods` refuses a delegation with an unexpected `subagent_type`, a `model` you did not ask for, a missing demand folder or a pasted input ([mods.md](mods.md#delegation-locks)) |
+| **Delegation locks (mod)** | `aidw-mods` validates `Agent` calls against `<demand>/routes.json` and the 6 base agents, refusing an unrequested `model`, missing demand folder or pasted input ([mods.md](mods.md#delegation-locks)) |
 | **Secret filter (mod)** | Tool results are masked before they enter the conversation: only the secret's name and length remain ([mods.md](mods.md#secret-filter)) |
-| **Private contexts** | The context repository is its own and ignored by AiDW's Git; `doctor` and `context check` fail if it stops being so |
+| **Private contexts & privacy guard** | The context repository is its own and ignored by AiDW's Git; `doctor`, `context check`, and `tests/run.py` fail if that stops being true or if any `[privacy] terms` word leaks into tracked AiDW files |
 | **Secrets** | Never in a file, log, plan, review or comment. `doctor` only checks that variables exist; `context list` shows the remote only by host |
 
 ## Core policies

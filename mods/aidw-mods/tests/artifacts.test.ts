@@ -31,7 +31,7 @@ describe('tipo de uso e linha do tempo', () => {
 
   test('os modos enxutos vêm do prefixo do id e param em ANSWER', async () => {
     expect(kindOf({ id: 'ask-token-expira' }, ['answer-ask-token-expira.md'])).toBe('ask')
-    expect(kindOf({ id: 'inv-hope-timeout' }, [])).toBe('investigate')
+    expect(kindOf({ id: 'inv-api-timeout' }, [])).toBe('investigate')
     expect(kindOf({ id: 'card-retry-liveness' }, [])).toBe('card')
     expect(kindOf({ id: 'kb-review-2026-11-11' }, [])).toBe('kb-review')
     expect(kindOf({ id: 'us-1' }, ['plan-1.md'])).toBe('development')

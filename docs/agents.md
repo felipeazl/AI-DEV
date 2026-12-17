@@ -1,16 +1,17 @@
 # Agents
 
-An agent is a **role** with a definition (`agents/<role>/AGENT.md`), a model, an effort, tools and skills. The
-orchestrator is the main chat; the others are the provider's **native subagents** (the `Agent` tool on Claude,
-`spawn_agent` on Codex), each one in a fresh context on every delegation.
+An agent is a **role** with a definition (`agents/<role>/AGENT.md`), tools and skills. The orchestrator is the main
+chat; the others are **6 base delegated agents** (`explorer`, `planner`, `coder`, `reviewer`, `qa`, `documenter`), run
+either as the chat provider's native subagents (`Agent` on Claude, `spawn_agent` on Codex, subagent on Gemini) or
+cross-provider via T3 Code (`delegate_task`) or `aidw.py delegate --provider`. There are no variant copies.
 
-There are seven: orchestrator, explorer, planner, coder, reviewer, qa and documenter.
+There are seven roles in all: orchestrator, explorer, planner, coder, reviewer, qa and documenter.
 
 ## Role and name
 
 The **role** is fixed and is what AiDW uses internally (`coder`, `reviewer`…). The **name** is what you see and can be
-changed in `aidw.config.toml` (by default it equals the role). In the Claude plugin the agents are called
-`aidw:<name>`; on Codex, `aidw-<name>`.
+changed in `aidw.config.toml` (by default it equals the role). In Claude Code the 6 agents are called `aidw:<name>`; on
+Codex, `aidw-<name>`; on Gemini CLI, `aidw-<name>`.
 
 | Role | Tools | Writes code? |
 |---|---|---|
@@ -77,95 +78,90 @@ fields.
 
 ## Models and effort
 
-There are no demand levels. Each agent has a **default** model and effort, and only the **exceptions** listed for it,
-each with the reason that allows it:
+AiDW routes **every delegation dynamically** with `aidw.py route` before spawning the agent. Each role has a
+complexity matrix, optional floors, a model family ruler per provider and a local execution profile.
 
-| Agent | Default | Exceptions (only for the reason) |
-|---|---|---|
-| orchestrator | the chat's (see below) | — |
-| explorer | Haiku low | Sonnet medium — redo once when the result made no sense; Sonnet high — survey |
-| planner | Sonnet high | medium — plan adjustment you asked for at approval |
-| coder | Sonnet high | medium — small fix (kept finding, failed test, your adjustment) or temporary test adjustment; Opus medium — a delivery the plan marks as complex (migration, concurrency, performance, contract between systems), or a fix that failed twice |
-| reviewer | Sonnet high | medium — re-review of only the fixes; low — re-review of a trivial fix |
-| qa | Sonnet medium | high — redo once when the result made no sense |
-| documenter | Haiku medium | — |
+| Role | Light | Standard | Complex | Floor |
+|---|---|---|---|---|
+| `orchestrator` | chat model & effort (never overridden) | — | — | — |
+| `explorer` | `fast` · medium | `fast` · medium | `mid` · high | — |
+| `planner` | `mid` · high | `mid` · high | `top` · high | `mid` · high |
+| `coder` | `mid` · medium | `mid` · high | `top` · medium | — |
+| `reviewer` | `mid` · high | `mid` · high | `top` · high | `mid` · high (r1) |
+| `reviewer` (fix / trivial) | `mid` · low | `mid` · medium | `mid` · medium | — |
+| `qa` | `mid` · medium | `mid` · medium | `mid` · high | — |
+| `documenter` | `fast` · medium | `fast` · medium | `fast` · medium | — |
 
-**The orchestrator runs with the model and effort of the chat it is opened in — the config value is only the
-recommendation shown in the Runtime section.** (Default recommendation: Opus, medium.)
+### How `aidw.py route` decides
+
+1. **Complexity level (`light | standard | complex`):** computed from the delivery's structured `- Complexity: files=<N>,
+   systems=<N>, signals=[...]` block (written by `planner` in `plan-<id>.md`), card type, survey SP and round. High-risk
+   signals (`contract`, `migration`, `sql_write`, `concurrency`, `performance`, `auth`, `legacy_no_tests`) raise the level.
+   The orchestrator can raise **at most one level** with `--raise-to` and a named `--reason`, and can never lower it or
+   drop below a floor.
+2. **Execution profile & provider:** reads `[execution] profile` and `providers` from `aidw.config.toml`:
+   - `native`: uses the chat's provider for every role.
+   - `work`: primary **Claude** (`planner`, `coder`, `explorer`, `qa`), secondary **Gemini** (`reviewer`, `documenter`),
+     and **Codex** fallback only if both Claude and Gemini fail. Keeps round-1 provider stickiness on re-reviews.
+   - `personal`: **Codex** primary, **Gemini** (`reviewer`, `documenter`); **never Claude**.
+   - `custom`: reads explicit per-role lists from `[routing]` in `aidw.config.toml`.
+3. **Model family ruler (`config/models.toml` + `aidw.py models`):** resolves each tier to the newest model version of that
+   family available in the live catalog (or `t3-capabilities.json`). Chat-only families (`fable`, `astra`) are **never**
+   picked for agents. `aidw.py route` writes the decision into `<demand>/routes.json` (which `aidw-mods` validates).
+
+**The orchestrator runs with the model and effort of the chat it is opened in — `[agents.orchestrator]` only sets
+the recommendation shown in the Runtime section.**
 
 ### Where the defaults live
 
 | What | Where |
 |---|---|
-| Each role's model **tier** (`top`/`mid`/`fast`) and default effort | `DEFAULT_AGENTS` in `aidw.py` — orchestrator `top`/medium (only the recommendation), planner, coder and reviewer `mid`/high, qa `mid`/medium, explorer `fast`/low, documenter `fast`/medium |
-| Which model is each tier, and which efforts it accepts | `config/models.toml` — Claude: `top` = Opus, `mid` = Sonnet, `fast` = Haiku (Haiku accepts only `low`, `medium` and `high`) |
-| The exceptions | `[[effort.variants.<role>]]` in `orchestrator/config/routing.toml` (`effort`, optional `model`, and `when`, the reason) |
-| Your overrides | `[agents.<role>]` in `aidw.config.toml` |
-| A team's overrides of the exceptions | `contexts/<name>/routing.toml` (merged on top of the core file) |
+| Complexity matrix (`light`/`standard`/`complex`), `floor` and `[rules]` | `[routing.matrix.<role>]` in `orchestrator/config/routing.toml` |
+| Role defaults (`enabled`, `model` tier, `effort`) | `DEFAULT_AGENTS` in `aidw.py` |
+| Provider family ruler (`top`/`mid`/`fast`, `chat_only`) and catalog | `[providers.<p>]` and `[models.*]` in `config/models.toml` |
+| Your local profile, model ruler overrides and agent names | `[execution]`, `[routing]`, `[models.<p>]`, `[agents.<role>]` in `aidw.config.toml` |
+| A team's overrides of rules and routing matrix | `contexts/<name>/routing.toml` (merged on top of the core file) |
 
-`python aidw.py status --agents` prints the resolved name, model and effort of every agent.
+`python aidw.py status --agents` prints the resolved base agents, and `python aidw.py route --session` shows the active
+session's routed provider, model, tier and method per role.
 
 ### Change model and effort
 
-**For good** — in `aidw.config.toml`, then `python aidw.py install` and a new chat:
+**By profile (recommended)** — set `[execution]` in `aidw.config.toml` (`work`, `personal`, `native` or `custom`), then
+run `python aidw.py install` and open a new chat.
+
+**Per-role override** — in `aidw.config.toml`, then `python aidw.py install`:
 
 ```toml
 [agents.coder]
-model = "opus"            # a key of config/models.toml; without it, the role's tier applies
-effort = "medium"         # one of the model's efforts: low, medium, high, xhigh, max
+model = "opus"            # a key of config/models.toml; without it, `aidw.py route` selects by tier
+effort = "medium"         # overrides default effort
 
-[agents.reviewer]
-effort = "medium"
+[routing]
+reviewer = ["gemini", "claude", "codex", "chat"]   # custom provider priority for one role
 ```
 
-Or rerun the wizard (`python aidw.py configure`, step 2). A model of the other provider becomes its equivalent by tier.
+**When a provider ships a new model family** — `aidw.py models` warns and shows how to assign it in `[models.<p>]`
+inside `aidw.config.toml` (`top = "<family>"`, `mid = ...`, `fast = ...`, or `chat_only = [...]`).
 
-**The orchestrator** — pick the model and effort in the chat itself (Claude Code's model picker or `/model`). The
-`[agents.orchestrator] effort` value only changes the recommendation printed in its Runtime section.
+**The orchestrator** — pick the model and effort in the chat itself (Claude Code's model picker or `/model`).
 
 **For one task** — tell the orchestrator ("use Opus for the coder on this ticket"). It passes `model` in that
-delegation only because you asked; the `aidw-mods` lock refuses a `model` nobody asked for.
+delegation only because you asked; the `aidw-mods` lock checks `routes.json` and rejects unrequested model overrides.
 
-**A new exception** — add an entry to `routing.toml` (core, by PR) or to the context's `routing.toml`:
+### Model family equivalence
 
-```toml
-[[effort.variants.coder]]
-effort = "medium"
-when = "small fix (kept finding, failed test, user adjustment) or temporary test adjustment"
+`config/models.toml` uses Claude as the reference ruler and maps each tier to equivalent families across providers:
 
-[[effort.variants.explorer]]
-model = "sonnet"          # a Claude key; on Codex the equivalent by tier applies
-effort = "high"
-when = "survey: the end-to-end flow map is the deliverable"
-```
+| Tier | Claude (`claude`) | Gemini (`gemini`) | Codex (`codex`) |
+|---|---|---|---|
+| `top` | `opus` | `carbon` | `sol` |
+| `mid` | `sonnet` | `neon` | `terra` |
+| `fast` | `haiku` | `hydrogen` | `luna` |
+| `chat_only` (orchestrator only) | `fable` | — | `astra` |
 
-Every exception needs a `when`. Run the tests (`python tests/run.py`) when changing the core file.
-
-### Variants
-
-On Claude the model and effort are pinned in the subagent file, so each exception becomes a **variant** subagent:
-
-```text
-aidw:coder                    ← the default (Sonnet high)
-aidw:coder-medium             ← same model, effort medium
-aidw:explorer-sonnet-high     ← another model: <name>-<alias>-<effort>
-```
-
-The orchestrator's *Agents and effort* table lists the `subagent_type` of each one, and the `aidw-mods` lock refuses a
-variant outside it. On Codex each variant is a role too (`aidw-coder-medium`): see [claude-and-codex.md](claude-and-codex.md#agents-and-effort).
-
-### Codex equivalence
-
-The same table serves both providers through each model's **tier** (`config/models.toml`):
-
-| Claude | Tier | Codex |
-|---|---|---|
-| Opus | `top` | the top model enabled for the account |
-| Sonnet | `mid` | the middle one |
-| Haiku | `fast` | the light one |
-
-On Claude, `model_id` is the **alias** (`opus`, `sonnet`, `haiku`), which Claude Code resolves to the newest model of the
-family it knows. On Codex it is the exact ID, and `metrics.md` records the model the session really used.
+On Claude, `model_id` is the self-resolving alias (`opus`, `sonnet`, `haiku`). On Codex and Gemini, `aidw.py models`
+picks the newest version matching the family from `~/.codex/models_cache.json`, `~/.gemini/`, or `state/t3-capabilities.json`.
 
 ## Output contract
 
@@ -191,7 +187,7 @@ options. `approvals`: locked actions proposed (exact command or text) for the or
 | explorer | `exploration_complete`, `environment_blocked` |
 | planner | `plan_ready`, `plan_has_open_questions`, `plan_needs_exploration` |
 | coder | `implementation_complete`, `implementation_failed`, `environment_blocked`, `implementation_has_open_questions`, `policy_requires_approval` |
-| reviewer | `review_findings`, `review_approved`, `pr_review_done` (PR mode) |
+| reviewer | `review_findings`, `review_approved`, `pr_review_done` (PR mode), `agent_wrote` (if a read-only cross-provider reviewer edited a file) |
 | qa | `test_plan_ready`, `test_plan_has_open_questions` (plan); `tests_passed`, `tests_failed`, `manual_test_required`, `test_adjustment_needed`, `environment_blocked`, `policy_requires_approval` (test) |
 | documenter | `task_complete`, `pr_ready`, `environment_blocked`, `policy_requires_approval` |
 
@@ -226,7 +222,7 @@ Names that collide with the CLI's own agents (`plan`, `explore`, `default`, `gen
 1. `agents/<role>/AGENT.md` with frontmatter `tools` and `description`, and the sections ROLE, INPUT, PROCESS, OUTPUT
    (with its `state` values) and RULES.
 2. The new states in `[rules]` of `orchestrator/config/routing.toml`.
-3. The role in `DEFAULT_AGENTS`, `DEFAULT_NAMES` and `RUN_PROFILE` in `aidw.py` (tier and effort, name, headless profile).
-4. Its exceptions, if any, in `[[effort.variants.<role>]]`.
+3. The role in `DEFAULT_AGENTS`, `DEFAULT_NAMES`, `DELEGATED_ROLES`, `PROFILE_PREFERENCES` and `RUN_PROFILE` in `aidw.py`.
+4. Its complexity matrix in `[routing.matrix.<role>]` of `orchestrator/config/routing.toml`.
 5. `[agents.<role>]` in `aidw.config.example.toml` and, if needed, the MCPs in `config/mcp.toml`.
 6. `python tests/run.py` and `python aidw.py install`.

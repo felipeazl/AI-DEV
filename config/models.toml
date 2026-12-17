@@ -8,7 +8,7 @@
 #
 # Fields in [models.*]:
 #   name       human-readable name
-#   provider   claude | codex | gemini | opencode
+#   provider   claude | codex | gemini
 #   model_id   ID passed to the CLI (`claude --model` / `codex -m`). On Claude it is the alias (opus, sonnet…),
 #              which Claude Code resolves to the newest model of the family it knows; on Codex it is the
 #              exact ID, because Codex has no aliases.
@@ -43,13 +43,6 @@ label = "Gemini"
 t3_provider = "antigravity"
 effort_option = "effort"
 tiers = { top = "carbon", mid = "neon", fast = "hydrogen" }
-chat_only = []
-
-[providers.opencode]
-label = "OpenCode"
-t3_provider = "opencode"
-effort_option = "variant"
-tiers = {}
 chat_only = []
 
 # --- Claude (Claude Code, subscription login) ------------------------------------------------

@@ -4,7 +4,7 @@ Mods are Claude Code *function-hook* plugins: code that runs inside the session,
 prompt, panels, status) and reacts to events (a tool call, a message sent, a subagent that finished). AiDW ships its
 own in the **`aidw-mods`** plugin, which `install` installs together with the `aidw` plugin.
 
-**They exist only on Claude Code.** Codex has no mods ([claude-and-codex.md](claude-and-codex.md)).
+**They exist only on Claude Code.** Codex and Gemini have no mods ([claude-and-codex.md](claude-and-codex.md)).
 
 The mods speak the `[ui] language` of `aidw.config.toml` (a `pt*` tag shows them in Portuguese, anything else in
 English; [configuration.md](configuration.md#language)).
@@ -110,14 +110,15 @@ finishes. The mod runs `aidw.py record` with the numbers Claude Code measured: t
 
 ## Delegation locks
 
-Before an AiDW agent runs, the mod checks the call against the *Agents and effort* table, which `install`
-write to `.aidw/runtime.json`. It refuses, with the reason (`AiDW (delegation lock): …`), when:
+Before an AiDW `Agent` runs, the mod validates the call against `<demand>/routes.json` (recorded by `aidw.py route`)
+and the 6 base agents that `install` writes to `.aidw/runtime.json`. It also forwards the resolved `model` and `effort`
+to `aidw.py record`. It refuses, with the reason (`AiDW (delegation lock): …`), when:
 
 | Rule | Refuses when |
 |---|---|
-| Model | the call passes `model` and you did not mention a model in your recent messages |
+| Model | the call passes `model` without an active route in `routes.json` and you did not mention a model in your recent messages |
 | Format | the prompt lacks `Demand folder:` |
-| Table | the `subagent_type` is neither the agent's default nor one of its exceptions, or the agent is off |
+| Agent | the `subagent_type` is not one of the 6 registered base agents or the agent is off |
 | Pasted input | the prompt is over 6,000 characters (diff, plan and review go by path) |
 
 There is no round lock: a demand iterates until it is done.

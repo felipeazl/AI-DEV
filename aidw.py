@@ -179,7 +179,7 @@ DEFAULT_LANGUAGE = "en"   # [ui] language when aidw.config.toml does not set it
 # [execution] of the local config (plan v4, sections B and C): the profile and the providers this machine may use.
 DEFAULT_EXECUTION_PROFILE = "native"
 EXECUTION_PROFILES = ("native", "work", "personal", "custom")
-EXECUTION_PROVIDERS = ("claude", "codex", "gemini", "opencode")
+EXECUTION_PROVIDERS = ("claude", "codex", "gemini")
 DELEGATED_ROLES = ("planner", "explorer", "coder", "reviewer", "qa", "documenter")
 TIERS = ("fast", "mid", "top")
 TIER_ORDER = {"fast": 0, "mid": 1, "top": 2}
@@ -222,37 +222,37 @@ DEFAULT_ROUTING_MATRIX: dict[str, dict] = {
     "documenter": {"light": {"tier": "fast", "effort": "medium"}, "standard": {"tier": "fast", "effort": "medium"},
                    "complex": {"tier": "fast", "effort": "medium"}},
 }
-# Provider preference order per local execution profile (plan v4, section B; 2026-12-17: work uses Gemini → Claude
-# for review and docs, no Codex; personal never selects Claude).
+# Provider preference order per local execution profile:
+# - work: primary Claude, secondary Gemini (used for review and docs), Codex only if both Claude and Gemini fail.
+# - personal: Codex + Gemini (Gemini for review and docs); never selects Claude.
 PROFILE_PREFERENCES: dict[str, dict[str, list[str]]] = {
     "native": {r: ["chat"] for r in DELEGATED_ROLES},
     "work": {
-        "planner": ["claude", "chat"],
-        "coder": ["claude", "chat"],
-        "reviewer": ["gemini", "claude", "chat"],
-        "explorer": ["claude", "chat"],
-        "qa": ["claude", "chat"],
-        "documenter": ["gemini", "claude", "chat"],
+        "planner": ["claude", "gemini", "codex", "chat"],
+        "coder": ["claude", "gemini", "codex", "chat"],
+        "reviewer": ["gemini", "claude", "codex", "chat"],
+        "explorer": ["claude", "gemini", "codex", "chat"],
+        "qa": ["claude", "gemini", "codex", "chat"],
+        "documenter": ["gemini", "claude", "codex", "chat"],
     },
     "personal": {
         "planner": ["codex", "gemini"],
         "coder": ["codex", "gemini"],
         "reviewer": ["gemini", "codex"],
-        "explorer": ["codex", "opencode"],
-        "qa": ["codex", "opencode"],
-        "documenter": ["codex", "opencode"],
+        "explorer": ["codex", "gemini"],
+        "qa": ["codex", "gemini"],
+        "documenter": ["gemini", "codex"],
     },
     "custom": {r: ["chat"] for r in DELEGATED_ROLES},
 }
 T3_PROVIDER_MAP = {"claudeagent": "claude", "claude": "claude", "codex": "codex",
-                   "antigravity": "gemini", "gemini": "gemini", "opencode": "opencode"}
+                   "antigravity": "gemini", "gemini": "gemini"}
 ROUTES_FILE_NAME = "routes.json"
 ORCHESTRATOR = "orchestrator"
 PLANNER = "planner"
 EXPLORER = "explorer"
 PROVIDERS = ("claude", "codex")
-PROVIDER_LABEL = {"claude": "Claude (Claude Code)", "codex": "Codex (Codex CLI)",
-                  "gemini": "Gemini", "opencode": "OpenCode"}
+PROVIDER_LABEL = {"claude": "Claude (Claude Code)", "codex": "Codex (Codex CLI)", "gemini": "Gemini"}
 EFFORT_ORDER = {"low": 0, "medium": 1, "high": 2, "xhigh": 3, "max": 4}
 # native   = the provider's native subagents (Claude: Agent tool; Codex: spawn_agent)
 # headless = one CLI process per task, via `aidw.py delegate`
@@ -943,8 +943,8 @@ def render_config(cfg: dict) -> str:
         f"project_dirs = {toml_value(cfg['workspace']['project_dirs'])}",
         "",
         "[execution]",
-        "# profile: native | work | personal | custom (docs/configuration.md). Stored and shown by `status`;",
-        "# routing by profile arrives in a later version. providers: the ones this machine may use ([] = the chat's).",
+        "# profile: native | work | personal | custom (docs/configuration.md). Used by `aidw.py route`.",
+        "# providers: the ones this machine may use (claude, codex, gemini; [] = the chat's).",
         f"profile = {toml_value(ex.get('profile') or DEFAULT_EXECUTION_PROFILE)}",
         f"providers = {toml_value(list(ex.get('providers') or []))}",
     ]
@@ -1065,7 +1065,24 @@ def load_context(cfg: dict, rep: Report) -> dict | None:
             if not Path(repo).is_dir():
                 rep.warn(f"context {name}: repository of system {key!r} does not exist: {repo}")
     check_environments(ctx, rep)
+    check_privacy_config(ctx, rep)
     return ctx
+
+
+def check_privacy_config(ctx: dict, rep: Report) -> None:
+    """Validates optional [privacy] section in context.toml (terms and ignore lists)."""
+    if "privacy" not in ctx:
+        return
+    priv = ctx["privacy"]
+    if not isinstance(priv, dict):
+        rep.error(f"context {ctx['name']}: [privacy] must be a table (terms = [...], ignore = [...])")
+        return
+    for key in ("terms", "ignore"):
+        if key not in priv:
+            continue
+        val = priv[key]
+        if not isinstance(val, list) or any(not isinstance(item, str) or not item.strip() for item in val):
+            rep.error(f"context {ctx['name']}: [privacy] {key} must be a list of non-empty strings")
 
 
 def check_environments(ctx: dict, rep: Report) -> None:
@@ -1944,12 +1961,12 @@ def compute_route(cfg: dict, catalog: dict, routing: dict, role_arg: str, *,
     if round_num > 1 and sticky and sticky in prefs:
         prefs = [sticky, *[p for p in prefs if p != sticky]]
 
-    # Cross-provider review: prefer an authorized provider different from the coder's provider.
+    # Cross-provider review: when the top preference matches the coder's provider, try the next
+    # preference first without promoting lower-priority fallbacks ahead of earlier providers.
     dev_prov = ctx_signals.get("dev_provider")
-    if role == "reviewer" and dev_prov and not (round_num > 1 and sticky):
-        other = [p for p in prefs if p != dev_prov]
-        same = [p for p in prefs if p == dev_prov]
-        prefs = [*other, *same]
+    if (role == "reviewer" and dev_prov and not (round_num > 1 and sticky)
+            and len(prefs) > 1 and prefs[0] == dev_prov):
+        prefs = [prefs[1], prefs[0], *prefs[2:]]
 
     provider_cache = {p: resolve_provider_models(p, cfg, catalog, capabilities, chat_provider)
                       for p in set(prefs) | {chat_provider}}
@@ -1982,7 +1999,7 @@ def compute_route(cfg: dict, catalog: dict, routing: dict, role_arg: str, *,
                                           f"{profile!r}", "skipped": skipped}
 
     if role == "reviewer" and dev_prov and chosen_provider == dev_prov:
-        warnings.append(f"same-provider review ({chosen_provider}): no alternative authorized provider available; "
+        warnings.append(f"same-provider review ({chosen_provider}): preferred cross-provider unavailable; "
                         "use a fresh reviewer")
 
     eff_final = clamp_effort(effort, chosen_model.get("efforts") or [])
@@ -2054,8 +2071,6 @@ def models_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     caps_path = getattr(args, "capabilities", None) or (t3_capabilities_file(ctx) if host == "t3-code" else None)
     caps = load_capabilities(caps_path)
     providers = ["claude", "codex", "gemini"]
-    if "opencode" in (cfg.get("execution", {}).get("providers") or []) or (caps and "opencode" in caps):
-        providers.append("opencode")
     data = {p: resolve_provider_models(p, cfg, catalog, caps, chat) for p in providers}
     if getattr(args, "json", False):
         print(json.dumps({"chat_provider": chat, "providers": data}, ensure_ascii=False, indent=2))
@@ -2358,8 +2373,8 @@ def wizard(cfg: dict, catalog: dict) -> dict:
 
 EXECUTION_PROFILE_HELP = {
     "native": "native   — one tool: the chat's provider runs every step",
-    "work": "work     — a Claude chat with a second provider for some roles (e.g. review)",
-    "personal": "personal — a Codex chat with other authorized providers",
+    "work": "work     — primary Claude, secondary Gemini (review & docs), Codex fallback",
+    "personal": "personal — Codex with Gemini (review & docs); never Claude",
     "custom": "custom   — another combination, set explicitly",
 }
 
@@ -2367,7 +2382,7 @@ EXECUTION_PROFILE_HELP = {
 def ask_execution(cfg: dict, step: str) -> None:
     """[execution] profile (asked once; default native) and the providers this machine may use."""
     ex = cfg.setdefault("execution", {"profile": DEFAULT_EXECUTION_PROFILE, "providers": []})
-    print(f"{step} Execution profile (stored now; routing by profile arrives in a later version):")
+    print(f"{step} Execution profile (used by `aidw.py route`):")
     ex["profile"] = choose("  Profile:", [(p, EXECUTION_PROFILE_HELP[p]) for p in EXECUTION_PROFILES],
                            ex.get("profile") if ex.get("profile") in EXECUTION_PROFILES else DEFAULT_EXECUTION_PROFILE)
     found = [p for p in EXECUTION_PROVIDERS if shutil.which(p)]
@@ -5926,6 +5941,8 @@ def context_check(cfg: dict, catalog: dict, name: str, fetch: bool = False) -> d
     kb = kb_check(ctx)
     errors += [f"knowledge base: {e}" for e in kb["errors"]]
     warnings += [f"knowledge base: {w}" for w in kb["warnings"]]
+    priv = privacy_check(ctx)
+    errors += priv["errors"]
     warnings += upstream_check(ctx, fetch=fetch)
     st = context_status(cfg, name)
     if not st.get("git"):
@@ -5937,6 +5954,58 @@ def context_check(cfg: dict, catalog: dict, name: str, fetch: bool = False) -> d
         if other != name and context_status(cfg, other).get("state_dir") == mine:
             errors.append(f"state_dir {mine!r} is the same as context {other!r}'s: each context needs its own folder")
     return {"ok": not errors, "errors": errors, "warnings": warnings, **{k: st.get(k) for k in ("description", "systems")}}
+
+
+def privacy_check(ctx: dict | None, root: Path | None = None) -> dict:
+    """Scans git-tracked AiDW files outside contexts/ for sensitive context terms declared in [privacy] terms."""
+    base = root or ROOT
+    priv = (ctx or {}).get("privacy") if isinstance((ctx or {}).get("privacy"), dict) else {}
+    terms = [str(t).strip() for t in (priv.get("terms") or []) if isinstance(t, str) and str(t).strip()]
+    ignore = {
+        str(p).replace("\\", "/").lstrip("./")
+        for p in (priv.get("ignore") or [])
+        if isinstance(p, str) and str(p).strip()
+    }
+    if not terms:
+        return {"ok": True, "terms": [], "scanned": 0, "hits": [], "errors": []}
+    ls = subprocess.run(["git", "-C", str(base), "ls-files", "-z"], capture_output=True)
+    if ls.returncode != 0:
+        return {"ok": True, "terms": terms, "scanned": 0, "hits": [], "errors": [], "skipped": "not a git repository"}
+    compiled: list[tuple[str, re.Pattern[str]]] = []
+    for t in terms:
+        if len(t) <= 4 and t.isalnum():
+            rx = re.compile(r"(?<![A-Za-z0-9])" + re.escape(t) + r"(?![A-Za-z0-9])", re.IGNORECASE)
+        else:
+            rx = re.compile(re.escape(t), re.IGNORECASE)
+        compiled.append((t, rx))
+    hits: list[dict] = []
+    errors: list[str] = []
+    scanned = 0
+    for raw_path in ls.stdout.split(b"\x00"):
+        path_str = raw_path.decode("utf-8", errors="replace").replace("\\", "/").strip()
+        if not path_str or path_str.startswith("contexts/") or path_str in ignore:
+            continue
+        file_path = base / path_str
+        if not file_path.is_file():
+            continue
+        try:
+            raw = file_path.read_bytes()
+        except OSError:
+            continue
+        if b"\x00" in raw[:8192]:
+            continue
+        scanned += 1
+        text = raw.decode("utf-8", errors="replace")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            seen_terms: set[str] = set()
+            for term, rx in compiled:
+                if term in seen_terms:
+                    continue
+                if rx.search(line):
+                    seen_terms.add(term)
+                    hits.append({"path": path_str, "line": lineno, "term": term})
+                    errors.append(f"privacy: {path_str}:{lineno} contains sensitive context term {term!r}")
+    return {"ok": not errors, "terms": terms, "scanned": scanned, "hits": hits, "errors": errors}
 
 
 def upstream_ref(repo: str, up: dict) -> str:
@@ -6183,7 +6252,7 @@ def kb_frontmatter(text: str) -> tuple[dict, str]:
 
 
 def kb_key(target: str) -> str:
-    """`[[sistemas/Portal.md]]` → `portal`: Obsidian finds the note by its name, in any folder."""
+    """`[[sistemas/payments-api.md]]` → `payments-api`: Obsidian finds the note by its name, in any folder."""
     name = target.strip().replace("\\", "/").split("/")[-1]
     return (name[:-3] if name.lower().endswith(".md") else name).strip().lower()
 
@@ -7623,6 +7692,13 @@ def doctor(cfg: dict, catalog: dict) -> bool:
                 rep.warn(f"variable {var} not defined (needed by context {ctx['name']})")
         for w in upstream_check(ctx, fetch=True):
             rep.warn(w)
+        priv = privacy_check(ctx)
+        if priv["terms"]:
+            if priv["errors"]:
+                for e in priv["errors"]:
+                    rep.error(e)
+            elif not priv.get("skipped"):
+                rep.ok(f"privacy: 0 sensitive context term(s) in {priv['scanned']} tracked AiDW file(s)")
     else:
         rep.info("no active work context")
 

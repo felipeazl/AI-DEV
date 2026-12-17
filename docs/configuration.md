@@ -46,20 +46,31 @@ which can go. The **active context** is not in this file: `python aidw.py contex
 ```toml
 [execution]
 profile = "native"              # native | work | personal | custom
-providers = ["claude"]          # the providers this machine may use: claude, codex, gemini, opencode
+providers = ["claude"]          # providers this machine may use: claude, codex, gemini ([] = chat provider)
 ```
 
 | Profile | When to use it |
 |---|---|
-| `native` | One tool: the chat's provider runs every step. The default. |
-| `work` | A Claude chat with a second contracted provider for some roles (e.g. review on another provider). |
-| `personal` | A Codex chat with other providers authorized on that machine. |
-| `custom` | Another combination, set explicitly. |
+| `native` | One tool: the chat's provider runs every step (default). |
+| `work` | Primary **Claude** (`planner`, `coder`, `explorer`, `qa`), secondary **Gemini** (`reviewer`, `documenter`), **Codex** fallback only if both fail. |
+| `personal` | **Codex** primary, **Gemini** secondary (`reviewer`, `documenter`); never selects Claude. |
+| `custom` | Explicit per-role provider order set in `[routing]`. |
 
-The profile lives **only in the local config** (`aidw.config.toml` is not versioned; the template only shows the key).
-It describes this machine, never a team or a person. An unknown profile or provider is an error. Today the profile is
-stored, validated and shown by `status`; **routing by profile arrives in a later version** — until then every role
-runs as configured below.
+The profile lives **only in the local config** (`aidw.config.toml` is not versioned; the template only shows comments
+and examples). It describes this machine, never a team or a person. An unknown profile or provider is an error.
+`aidw.py route` applies the active profile together with the delivery's `Complexity:` signals, the role floors, and the
+model family ruler (`aidw.py models`). Inside T3 Code, available providers and models come from `state/t3-capabilities.json`
+(populated from `orchestrator_capabilities`).
+
+Optional per-machine overrides in `aidw.config.toml`:
+
+```toml
+[models.codex]
+top = "sol"                     # override a tier family in the ruler (`aidw.py models` warns on new families)
+
+[routing]
+reviewer = ["gemini", "claude", "codex", "chat"]   # custom provider preference for a role (or profile = "custom")
+```
 
 ### `[workspace]`, and `[worktree]` (advanced)
 
@@ -122,25 +133,25 @@ in `aidw.config.example.toml`) and add yours.
 ```toml
 [agents.reviewer]
 name = "reviewer"         # name shown in the chat (accents and spaces allowed); without it, the role
-# advanced — only to differ from the role's default:
+# advanced — only to differ from the role's routing matrix default:
 enabled = true            # false = the orchestrator never delegates to it
-model = "sonnet"          # key of config/models.toml; without it, the role's default tier
-effort = "high"           # default effort; the exceptions live in [effort.variants] of routing.toml
+model = "sonnet"          # key of config/models.toml; without it, `aidw.py route` picks tier and model from complexity
+effort = "high"           # override default effort when `aidw.py route` is bypassed
 skills = ["code-review", "verify-premise"]
 preload = ["code-review"]
 ```
 
-| Role | Default tier (Claude model) | Default effort |
+| Role | Default tier (light / standard / complex) | Default effort |
 |---|---|---|
-| `orchestrator` | the chat's model — it is never overridden by an agent setting | the chat's effort |
-| `planner` | `mid` (Sonnet) | high |
-| `explorer` | `fast` (Haiku) | low |
-| `coder` | `mid` (Sonnet) | high |
-| `reviewer` | `mid` (Sonnet) | high |
-| `qa` | `mid` (Sonnet) | medium |
-| `documenter` | `fast` (Haiku) | medium |
+| `orchestrator` | the chat's model — never overridden by an agent setting | the chat's effort |
+| `planner` | `mid` / `mid` / `top` (**floor:** `mid high`) | `high` |
+| `explorer` | `fast` / `fast` / `mid` | `medium` / `medium` / `high` |
+| `coder` | `mid` / `mid` / `top` | `medium` / `high` / `medium` |
+| `reviewer` | `mid` / `mid` / `top` (**floor:** `mid high` r1) | `high` (fix round: `mid low`/`medium`) |
+| `qa` | `mid` / `mid` / `mid` | `medium` / `medium` / `high` |
+| `documenter` | `fast` / `fast` / `fast` | `medium` |
 
-These come from `DEFAULT_AGENTS` in `aidw.py` and `config/models.toml`
+These come from `[routing.matrix]` in `orchestrator/config/routing.toml` and the family ruler in `config/models.toml`
 ([agents.md](agents.md#where-the-defaults-live)).
 
 - Each `[agents.<role>]` goes on top of that role's default: a config that names one agent keeps every other agent with
@@ -153,7 +164,8 @@ These come from `DEFAULT_AGENTS` in `aidw.py` and `config/models.toml`
 
 ### Default
 
-What the wizard writes. Nothing to change: each agent's default and the exceptions already balance cost and quality.
+What the wizard writes (`profile = "native"`), or `work` (primary Claude, secondary Gemini for review and docs,
+Codex fallback after both fail). `aidw.py route` balances cost and quality per delegation without extra config.
 
 ### Save the session (smaller plan)
 
@@ -198,8 +210,8 @@ Changes here apply to everyone who uses AiDW: do them by PR.
 
 | File | What it defines |
 |---|---|
-| `config/models.toml` | Model catalog per provider: `model_id` (on Claude, the alias), `label`, `tiers` (`top`/`mid`/`fast`), accepted `efforts`, `min_cli`, `alias` |
-| `orchestrator/config/routing.toml` | `[rules]` (`state` → action) and `[[effort.variants.<role>]]` (the exceptions: `effort`, optional `model`, `when`) |
+| `config/models.toml` | Model catalog and **provider family ruler**: `[providers.<p>]` (`top`/`mid`/`fast` families, `chat_only`), `[models.*]` (`model_id`, `label`, `tiers`, `efforts`, `min_cli`, `alias`) |
+| `orchestrator/config/routing.toml` | `[rules]` (`state` → action, including `agent_wrote`) and `[routing.matrix.<role>]` (`light`, `standard`, `complex`, and optional `floor`) |
 | `config/mcp.toml` | MCP catalog: command or URL, `auth`, `allow`, the roles that may use each (`agents`), `use_when` and `triggers` |
 | `orchestrator/ORCHESTRATOR.md` · `FIX.md` · `SURVEY.md` · `ASK.md` · `INVESTIGATE.md` · `CARD.md` · `KB_REVIEW.md` · `REFINE.md` · `EXPLAIN.md` | One per mode of `/aidw` (`MODE_SOURCES` in `aidw.py`): the orchestrator's core (`go`), the short path (`fix`) and the lean orchestrators of `survey`, `ask`, `investigate`, `card`, `kb-review`, `refine` and `explain`. The frontmatter has the title, the router table's summary and usage, the roles a lean mode delegates to and the references it includes; the text before the first heading is the mode's intro. `install` renders each as `skills/aidw/modes/<mode>.md`, and the shared part (runtime, delegation, skills, systems, policies) once in `skills/aidw/SKILL.md` |
 | `orchestrator/reference/` | What the orchestrator reads on demand (`short-path`, `testing`, `pr-review`, `pr-triage`, `survey`) |

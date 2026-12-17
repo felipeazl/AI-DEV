@@ -58,6 +58,7 @@ Toda seção é opcional, menos a identificação. Num relance:
 | [`[agents.<papel>]`](#o-que-cada-agente-recebe) | o que cada agente sempre lê, lê sob demanda, pode ou não pode usar |
 | [`[knowledge]`](#base-de-conhecimento) | a pasta da base de conhecimento |
 | [`[upstream.<nome>]`](#upstream) | um repositório de fora que o contexto resume, para saber quando ele mudou |
+| [`[privacy]`](#trava-de-privacidade) | termos sensíveis do contexto que nunca devem aparecer em arquivos versionados do AiDW |
 
 Depois de editar o `context.toml` (ou qualquer arquivo do contexto), rode `python aidw.py install` e abra um chat novo.
 
@@ -273,6 +274,19 @@ O `python aidw.py context check --upstream` faz o fetch de cada upstream e avisa
 
 O orquestrador roda no início de todo workflow; o `doctor` e o `context check` fazem a mesma conferência.
 
+### Trava de privacidade
+
+```toml
+[privacy]
+terms = ["NomeDaEmpresa", "SistemaInterno"]   # palavras ou identificadores restritos a este contexto
+ignore = []                                   # opcional: caminhos relativos no AiDW isentos da varredura
+```
+
+Quando o contexto define `[privacy] terms`, `python aidw.py doctor`, `python aidw.py context check` e
+`python tests/run.py` varrem todos os arquivos versionados do AiDW (fora de `contexts/`) e falham se algum termo
+aparecer. Termos alfanuméricos curtos (até 4 caracteres) casam em limites de palavra para evitar falsos positivos;
+termos maiores casam em qualquer trecho (sem diferenciar maiúsculas/minúsculas).
+
 ## Políticas
 
 Um `.md` em `policies/` vale para o orquestrador e para todos os agentes. Duas chaves opcionais do frontmatter
@@ -318,7 +332,7 @@ fixos:
 
 | Pasta | `tipo` | Uma nota por |
 |---|---|---|
-| `sistemas/` | `sistema` | sistema do `context.toml` — o nome do arquivo é a chave (`[systems.portal]` → `sistemas/portal.md`) |
+| `sistemas/` | `sistema` | sistema do `context.toml` — o nome do arquivo é a chave (`[systems.payments-api]` → `sistemas/payments-api.md`) |
 | `componentes/` | `componente` | biblioteca ou projeto compartilhado |
 | `integracoes/` | `integracao` | contrato entre dois lados: endpoint, SOAP, enum, evento, configuração compartilhada, serviço externo |
 | `conceitos/` | `conceito` | termo do domínio; `evitar:` lista os termos que não se usam (vira o glossário do índice) |

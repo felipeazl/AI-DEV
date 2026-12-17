@@ -1,38 +1,56 @@
-# Claude Code and Codex
+# Providers & T3 Code (Claude Code, Codex, Gemini)
 
-AiDW is an agentic development plugin **for Claude Code**. Claude Code is the main platform: AiDW runs in full there,
-and every new feature is written for it.
+AiDW is built **first for Claude Code**, with multi-provider support for **Gemini CLI**, **Codex CLI**, and
+cross-provider execution inside **T3 Code** (or via CLI adapters outside T3).
 
-> **On Codex, AiDW is only agents and skills.** `install --provider codex` delivers the `aidw-*` agents and the
-> `aidw-*` skills and nothing else: **no permission rules, no hooks (guard), no profile, no per-agent MCP and no
-> mods.** The demand flow runs through the agents and skills, but protection and configuration stay with your Codex.
-> For real work, use Claude Code.
+> **Claude Code is the full environment.** Hooks, `aidw-mods` strip/panels, route locks, secret filter, and permission
+> rules all run natively in Claude Code. On **Codex CLI** (`install --provider codex`) and **Gemini CLI**
+> (`install --provider gemini`), AiDW installs agents, skills/modes, and extension wiring — CLI permissions and
+> sandboxing stay with each CLI.
 
 ## Comparison
 
-| | Claude Code | Codex |
-|---|---|---|
-| What `install` delivers | the `aidw` plugin (agents and variants, skills, commands, hooks), the `aidw-mods` plugin and AiDW's rules in `~/.claude/settings.json` | **only** the `aidw-*` agents (`~/.codex/agents/aidw-<name>.toml`) and the `aidw-*` skills (`~/.agents/skills`) |
-| Calling the orchestrator | `/aidw <mode or text>` (the router asks the mode when the first word is not one), `/aidw:list`, `/aidw:done` | `$aidw <mode or text>` (the router asks in the chat), `$aidw-list`, `$aidw-done` |
-| User commands | only the three above in the `/` menu; `knowledge`, `context`, a context's modes and the skills the agents use are hidden (`user-invocable: false`) and reached through `/aidw` | every `$aidw-*` skill shows up (Codex does not hide skills); the commands above run only when called (`agents/openai.yaml`) |
-| Agents | `aidw:<name>`, plus one variant per exception (model and effort pinned) | `aidw-<name>`, plus one role per exception (`aidw-<name>-<effort>`), model and effort pinned in each TOML |
-| Models | aliases `opus`, `sonnet`, `haiku` (always the newest version) | exact IDs, the equivalent tier, among those enabled for the account |
-| Workflows (`development`, `pr-review`, `survey`), QA, review | ✅ | ✅ (through the skills) |
-| Open and resume a demand | ✅ | ✅ |
-| A worktree per demand (also `--pr`) | ✅ | ✅ (the sandbox asks for approval on `worktree create`) |
-| AiDW permission rules (force push, `reset --hard`, `.env`; the context's `ask` list) | ✅ `~/.claude/settings.json` | — your Codex's (its sandbox and approvals) |
-| Guard: agent outside the worktree, commit with `AIDW-TEST` | ✅ plugin hooks | — |
-| MCP and tools limited per agent | ✅ the subagent's `tools`/`disallowedTools` | — every agent sees the MCPs of your `~/.codex/config.toml` |
-| Reminder after compaction, orchestrator-mode registry | ✅ plugin hooks | — |
-| Mods: strip and panels, automatic metrics, delegation locks, secret filter | ✅ `aidw-mods` | — the orchestrator runs `record` itself |
-| Moving the chat to the worktree, diff panel (`/aidw diff`), session folders | ✅ | — (`python aidw.py open --provider codex --demand <id>` opens in the worktree) |
-| Browser | Playwright, Chrome DevTools; Claude in Chrome as a fallback | `@Chrome` and `@Browser` (app), Playwright (if it is in your Codex) |
+| | Claude Code | Gemini CLI | Codex |
+|---|---|---|---|
+| What `install` delivers | `aidw` plugin (6 base agents, skills, modes, hooks), `aidw-mods` plugin, `~/.claude/settings.json` rules | `~/.gemini/extensions/aidw/` extension (`gemini-extension.json`, `GEMINI.md`, 6 subagents, modes, skills, references) | **only** 6 `aidw-*` agents (`~/.codex/agents/aidw-<name>.toml`) and `aidw-*` skills (`~/.agents/skills`) |
+| Calling the orchestrator | `/aidw <mode or text>`, `/aidw:list`, `/aidw:done` | `GEMINI.md` + `/aidw` mode instructions | `$aidw <mode or text>`, `$aidw-list`, `$aidw-done` |
+| User commands | only the 3 above in `/` menu (`knowledge`, `context`, and agent skills hidden) | extension modes and skills | every `$aidw-*` skill shows up (Codex does not hide skills) |
+| Agents | 6 base agents `aidw:<name>` (model and effort routed per delegation) | 6 base agents `aidw-<name>` | 6 base agents `aidw-<name>` (`model` and `model_reasoning_effort` per TOML) |
+| Models | aliases `opus`, `sonnet`, `haiku` (newest per family) | `carbon`, `neon`, `hydrogen` family ruler from cache/T3 | `sol`, `terra`, `luna` from `~/.codex/models_cache.json` / T3 |
+| Workflows (`development`, `pr-review`, `survey`), QA, review | ✅ | ✅ (via modes & skills) | ✅ (via skills) |
+| Open and resume a demand | ✅ | ✅ | ✅ |
+| A worktree per demand (also `--pr`) | ✅ | ✅ | ✅ (sandbox asks approval on `worktree create`) |
+| AiDW permission rules (`~/.claude/settings.json`) | ✅ | — (`--approval-mode plan` for read-only) | — (Codex sandbox and approvals) |
+| Guard: read-only worktree & `AIDW-TEST` | ✅ plugin hooks + `aidw.py guard` | ✅ `aidw.py guard` on cross-provider runs | ✅ `aidw.py guard` on cross-provider runs |
+| MCP and tools limited per agent | ✅ subagent `tools`/`disallowedTools` | — (`~/.gemini` config) | — (`~/.codex/config.toml`) |
+| Mods: strip and panels, automatic metrics, `routes.json` locks, secret filter | ✅ `aidw-mods` | — | — (`record --codex-task`) |
+| Moving the chat to the worktree (`/aidw diff`) | ✅ | — | — (`python aidw.py open --provider codex --demand <id>`) |
 
-### Rule for new features
+## Cross-provider execution (inside T3 Code vs outside T3)
 
-Every new feature starts on Claude Code. It goes to Codex only if it fits in an agent or a skill, without needing a
-session, interface, hook or configuration feature of Codex. When it does not fit, it goes in the table above and Codex
-goes without it: no partial equivalent is built just to keep parity.
+`aidw.py route` decides the provider, model, effort and method (`native`, `t3`, or `executor`) before every delegation:
+
+- **Same provider as chat (`native`):** runs as the CLI's native subagent (`Agent` on Claude with `model`/`effort`
+  parameters, `spawn_agent` on Codex, subagent on Gemini). On Claude, `aidw-mods` records `metrics.md` automatically and
+  verifies the delegation against `<demand>/routes.json`.
+- **Another provider inside T3 Code (`t3`):**
+  1. The `SessionStart` hook runs `aidw.py host` (detecting `t3-code` on `startup`, or on `compact`/`resume` only when in orchestrator mode).
+  2. `orchestrator_capabilities` is cached to `state/t3-capabilities.json`, which `aidw.py models` and `aidw.py route` read automatically.
+  3. For read-only roles (`explorer`, `planner`, `reviewer`, `qa`), the orchestrator takes `aidw.py guard snapshot` before `delegate_task` and runs `aidw.py guard check` after — if modified, it returns `state: "agent_wrote"` (`HUMAN_APPROVAL`).
+  4. `aidw.py record --host t3 --t3-task <id> --provider <p>` records the delegation in `metrics.md`.
+- **Another provider outside T3 Code (`executor`):**
+  The orchestrator runs `aidw.py delegate --provider <claude|codex|gemini> --worktree <wt> ...`. Uniform provider
+  adapters execute `claude -p --disallowedTools ...`, `codex exec -s read-only`, or `gemini -p --approval-mode plan`,
+  running `aidw.py guard` automatically for read-only roles and recording `metrics.md`.
+
+### Using Gemini CLI
+
+```powershell
+python aidw.py install --provider gemini
+```
+
+This installs the AiDW extension into `~/.gemini/extensions/aidw/` (`gemini-extension.json`, `GEMINI.md`, the 6 base
+agents, modes, skills, and references). `aidw.py uninstall --provider gemini` cleanly removes only what `install` added.
 
 ## Using AiDW on Codex
 
@@ -56,12 +74,10 @@ python aidw.py open --provider codex --demand 1234   # the session in the demand
 
 ### Agents and effort
 
-As on Claude, each variant is its own role: `~/.codex/agents/aidw-<name>.toml` is the default and
-`aidw-<name>-<effort>.toml` (or `aidw-<name>-<model>-<effort>.toml`) each exception, every one with its model
-(`model`, the Codex equivalent of its tier) and effort (`model_reasoning_effort`) pinned, plus the agent's
-instructions. The orchestrator spawns the role named in its *Agents and effort* cell and never passes `model` or
-`reasoning_effort` (another model only when you ask). The chat's selected model and effort always remain those of the
-orchestrator.
+`install` generates only the **6 base agents** (`~/.codex/agents/aidw-<name>.toml` on Codex, `aidw:<name>` on Claude,
+`aidw-<name>` on Gemini). Each Codex TOML pins the tier equivalent from `config/models.toml` and default effort, while
+`aidw.py route` supplies the resolved `model` and `effort` dynamically per delegation when running inside Claude,
+T3 Code, or the CLI executor.
 
 ### Old installs
 
@@ -69,23 +85,20 @@ Earlier installs put into Codex the `aidw` profile (`~/.codex/aidw.config.toml`)
 (`~/.codex/rules/aidw.rules`) and AiDW hooks in `~/.codex/hooks.json`. Today's `install --provider codex` removes all
 three (in `hooks.json`, only AiDW's groups), and `doctor` warns if any is left.
 
-## Native mode
+- **Native delegation (`native`):** when the role runs on the chat's own provider:
+  - **Claude:** the `Agent` tool targeting one of the 6 base agents (`aidw:<name>`), passing `model` and `effort`
+    chosen by `aidw.py route`. `omitClaudeMd` prevents loading unrelated orchestrator instructions, and `aidw-mods`
+    verifies the call against `<demand>/routes.json` and records `metrics.md` automatically.
+  - **Codex:** `spawn_agent` with the base role (`aidw-<name>`), requiring `multi_agent_v2`; the orchestrator runs
+    `aidw.py record --codex-task`.
+  - **Gemini CLI:** native subagent defined in `~/.gemini/extensions/aidw/agents/`.
 
-The default (`[delegation] mode = "native"`). The agents are the CLI's own subagents:
+## Executor mode (`executor`)
 
-- **Claude:** the `Agent` tool with the `subagent_type` from the table. Model and effort are pinned in the subagent
-  file, hence the variants (`aidw:coder-medium`, `aidw:explorer-sonnet-high`). `omitClaudeMd` keeps the agent from
-  loading the orchestrator's rules. Each role's tools and MCPs live in the subagent itself.
-- **Codex:** `spawn_agent` with the agent type from the table (`aidw-coder`, `aidw-coder-medium`…), which needs `multi_agent_v2`.
-
-After each subagent, the metric goes into `metrics.md`: on Claude the `aidw-mods` mod records it by itself (without it,
-the orchestrator runs `aidw.py record`); on Codex the orchestrator runs `record --codex-task`.
-
-## Executor mode
-
-When a role uses another provider outside T3, AiDW uses that provider's executor through `aidw.py delegate`. Each
-adapter owns its command, structured result and permission boundary. It becomes available only after the provider is
-installed, authenticated and its adapter passes the local contract test.
+When a role uses another provider outside T3 Code, AiDW runs `aidw.py delegate --provider <claude|codex|gemini>` with a
+uniform adapter per provider (`run_cli_adapter` / `ADAPTERS`). Each adapter enforces read-only boundaries on
+read-only roles (`--disallowedTools` on Claude, `-s read-only` on Codex, `--approval-mode plan` on Gemini), runs
+`aidw.py guard` around `--worktree`, parses structured JSON output, and records `metrics.md`.
 
 ## Browser
 
@@ -113,12 +126,13 @@ None of this is versioned.
 
 | File | Made by | Content |
 |---|---|---|
-| `.aidw/marketplace/plugins/aidw/` | `install` | The plugin: agents and variants, skills, the entry `skills/aidw` (the router, with one file per mode in `modes/`) and `list`, references, hooks |
-| `.aidw/marketplace/plugins/aidw-mods/` | `install` | The Claude Code mods, copied from `mods/aidw-mods` (without the tests) with this machine's AiDW root |
-| `.aidw/install-manifest.json` | `install` | What install added in Claude and Codex (so `uninstall` removes only that) |
+| `.aidw/marketplace/plugins/aidw/` | `install` | The plugin: 6 base agents, skills, the entry `skills/aidw` (router + `modes/`) and `list`, references, hooks (including `SessionStart` T3 host hook) |
+| `.aidw/marketplace/plugins/aidw-mods/` | `install` | The Claude Code mods, copied from `mods/aidw-mods` (without tests) with this machine's AiDW root |
+| `.aidw/install-manifest.json` | `install` | What install added in Claude, Codex and Gemini (so `uninstall` removes only that) |
 | `~/.claude/settings.json` (merge) | `install` | `deny`/`ask`/`allow` rules, allowed folders and `env`, only AiDW's items |
-| `~/.codex/agents/aidw-*.toml`, `~/.agents/skills/aidw-*` | `install --provider codex` | Agents and skills — and only that |
-| `state/worktrees.json`, `state/sessions.json` | commands and hooks | The worktree registry and the sessions in orchestrator mode |
+| `~/.gemini/extensions/aidw/` | `install --provider gemini` | Gemini CLI extension (`gemini-extension.json`, `GEMINI.md`, 6 agents, modes, skills, references) |
+| `~/.codex/agents/aidw-*.toml`, `~/.agents/skills/aidw-*` | `install --provider codex` | 6 base agents and skills — and only that |
+| `state/worktrees.json`, `state/sessions.json`, `state/t3-capabilities.json`, `<demand>/routes.json` | commands and hooks | Worktree registry, orchestrator-mode sessions, cached T3 capabilities, and per-delegation routing decisions |
 
 Guarantees: everything is validated before writing; with no change, nothing is written; only files generated by AiDW
 are removed; a generated file edited by hand stops `install` (unless `--force`).

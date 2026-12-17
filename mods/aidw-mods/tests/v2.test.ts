@@ -186,44 +186,44 @@ describe('teste manual V2', () => {
 describe('levantamento V2', () => {
   const lev = [
     '## 1. O que o card pede × o que existe',
-    '**Card:** integrar o App ao Portal. **Sem critérios de aceite.**',
+    '**Card:** integrar o App ao WebApp. **Sem critérios de aceite.**',
     '',
     '| Hoje no código | Efeito para a demanda |',
     '|---|---|',
-    '| Nuvem só pelo SafeID | Nenhum outro PSC entra |',
+    '| Nuvem só pelo PayGate | Nenhum outro PSP entra |',
     '| Cadastro em si | **Não mudam**: a origem é que muda. |',
-    '| Plurio só como tipo | Nada a reaproveitar. |',
+    '| OldPay só como tipo | Nada a reaproveitar. |',
     '',
     '## 3. Esforço e story points',
     '| Bloco | Dev (dias) |',
     '|---|---|',
-    '| PoC no Hub | 1–2 |',
+    '| PoC no Gateway | 1–2 |',
     '| Banco | 0,5–1 |',
     '| **Total dev** | **≈ 12–18 dias** |',
-    '| QA integrado (por PSC) | 3–5 |',
+    '| QA integrado (por PSP) | 3–5 |',
     '',
     '- **Como está, o card é 21 SP ou mais**, grande demais.',
     '| # | Item | SP |',
     '|---|---|---|',
-    '| 1 | Spike do Hub | 3 |',
+    '| 1 | Spike do Gateway | 3 |',
     '| 2 | Back | 13 |',
     '  Total **≈ 29 SP**.',
     '- **Nível AiDW: complexa** (externo).',
     '## 4. Dúvidas sobre o card',
     '**Escopo e produto**',
-    '- **D1. Qual é o produto?** O título fala em A3,',
-    '  e a Feature em SafeID. *Para:* PO',
-    '- **D3. SafeID passa pelo Hub?** Migrar padroniza. *Muda a estimativa:* +3 SP se migrar',
+    '- **D1. Qual é o produto?** O título fala em V1,',
+    '  e a Feature em PayGate. *Para:* PO',
+    '- **D3. PayGate passa pelo Gateway?** Migrar padroniza. *Muda a estimativa:* +3 SP se migrar',
     '**Regras**',
     '- **D14. Critérios de aceite:** o card não tem nenhum.',
     '## 5. Riscos',
   ].join('\n')
 
   test('card × código, esforço, quebra e números', async () => {
-    expect(parseCardAsk(lev)).toBe('integrar o App ao Portal. Sem critérios de aceite.')
+    expect(parseCardAsk(lev)).toBe('integrar o App ao WebApp. Sem critérios de aceite.')
     expect(parseCardPoints(lev).map(p => p.situation)).toEqual(['precisa mudar', 'não muda', 'nada a reaproveitar'])
     expect(parseEffort(lev)).toEqual([
-      { name: 'PoC no Hub', min: 1, max: 2, label: '1–2' },
+      { name: 'PoC no Gateway', min: 1, max: 2, label: '1–2' },
       { name: 'Banco', min: 0.5, max: 1, label: '0,5–1' },
     ])
     expect(parseSplit(lev).map(i => [i.n, i.sp])).toEqual([['1', '3'], ['2', '13']])
@@ -236,7 +236,7 @@ describe('levantamento V2', () => {
       '## Card × código',
       '| Hoje no código | Para a demanda | Situação |',
       '|---|---|---|',
-      '| Usa sempre `Certificados[0]` | O Hub usa slot_alias | precisa mudar |',
+      '| Usa sempre `Accounts[0]` | O Gateway usa account_alias | precisa mudar |',
       '## Estimativa',
       '| Bloco | Dev (h) |',
       '|---|---|',
@@ -246,7 +246,7 @@ describe('levantamento V2', () => {
       '- **Story points:** 8 — dois sistemas',
       '- **Nível AiDW:** padrao · **Passadas extras:** segurança',
     ].join('\n')
-    expect(parseCardPoints(ref)).toEqual([{ today: 'Usa sempre `Certificados[0]`', effect: 'O Hub usa slot_alias', situation: 'precisa mudar' }])
+    expect(parseCardPoints(ref)).toEqual([{ today: 'Usa sempre `Accounts[0]`', effect: 'O Gateway usa account_alias', situation: 'precisa mudar' }])
     expect(parseEffort(ref)).toEqual([{ name: 'Back', min: 16, max: 24, label: '16–24' }])
     const e = parseEstimate(ref)
     expect([e.sp, e.devDays, e.qaDays, e.level, e.passes]).toEqual(['8', '24–40 h', '8–12 h', 'padrao', 'segurança'])
@@ -259,7 +259,7 @@ describe('levantamento V2', () => {
       ['D3', 'Escopo e produto', '', '+3 SP se migrar'],
       ['D14', 'Regras', '', ''],
     ])
-    expect(d[0]?.why).toBe('O título fala em A3, e a Feature em SafeID.')
+    expect(d[0]?.why).toBe('O título fala em V1, e a Feature em PayGate.')
   })
 
   test('pergunta que quebra de linha e respondida só com o número em negrito', async () => {
