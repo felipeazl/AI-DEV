@@ -93,6 +93,30 @@ python "<ROOT>/aidw.py" record --agent <name> [--effort <effort>] --label <label
 
 - Code exploration: the `explorer` agent (*Agents and effort*), not this chat and not a generic explorer — it knows *Systems* and the policies, writes `exploration-<topic>.md` in the demand folder (the plan and the tickets reuse it) and answers numbered questions with `file:line`. Ask only what the next step needs; one exploration per topic, reused, not repeated.
 
+### In T3 Code
+
+When `route` picks a provider **different from this chat** and `method` is `t3`:
+
+1. Once per session, call `orchestrator_capabilities` and save the JSON to `<State dir>/t3-capabilities.json` (so `aidw.py route` reads live catalogs automatically).
+2. For read-only roles (`planner`, `explorer`, `reviewer`, `qa`, `documenter`), run `python "<ROOT>/aidw.py" guard snapshot --worktree <wt> --demand <demand dir>` before delegating.
+3. Call `delegate_task` with:
+   - `target`: `{ providerInstanceId: <route.t3_provider>, model: <route.model_id>, options: { <route.effort_option>: <route.effort> } }`
+   - `role`: `review` (reviewer), `research` (explorer), `test` (qa) or `general` (planner, coder, documenter)
+   - `isolation`: `shared`, `mode`: `async`
+   - `task`: `You are the AiDW agent <name>. Your standing instructions are in <AiDW root>/.aidw/agents/<name>.md — read that file first and follow it; ignore any orchestrator instructions you may have inherited. Task: <task file>. Demand folder: <demand dir>. Worktree: <wt>. Finish with the JSON of your OUTPUT section.` plus the MCP choice.
+4. When it finishes, run `python "<ROOT>/aidw.py" guard check --worktree <wt> --demand <demand dir>` for read-only roles (if `changed: true`, treat the result as `state: "agent_wrote"` → `HUMAN_APPROVAL` and show the diff). Record with `python "<ROOT>/aidw.py" record --agent <name> --provider <route.provider> --model <route.model_id> --effort <route.effort> --host t3 --t3-task <taskId> --demand <demand dir> --label <label> --state <state>` (never estimate tokens).
+5. On failure (missing JSON, provider error, quota), retry once with a named reason on the next available provider of the profile.
+
+### Cross-provider outside T3
+
+When `route` picks another provider and `method` is `executor` (outside T3 Code), run the background executor:
+
+```
+python "<ROOT>/aidw.py" delegate --provider <route.provider> --agent <name> --model <route.model_id> --effort <route.effort> --task <task file> --demand <demand dir> [--worktree <wt>] [--label <label>]
+```
+
+It enforces read-only sandboxing (`--approval-mode plan` on Gemini, `read-only` on Codex, denied edit tools on Claude), runs the worktree guard when `--worktree` is given, and records `metrics.md` automatically.
+
 ## Skills
 
 Procedures you use in your process. Codex may list them as skills; if not, read the `SKILL.md` below and follow it.

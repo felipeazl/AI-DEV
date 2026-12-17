@@ -219,23 +219,35 @@ def mode_of_demand(demand: str) -> str:
 
 
 def session_start(data: dict) -> dict | None:
+    parts: list[str] = []
+    source = str(data.get("source") or "").lower()
     entry = read_json(SESSIONS, {}).get(data.get("session_id") or "")
-    if not entry:
+    in_t3 = bool(os.environ.get("T3CODE_THREAD_ID") or os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "t3-code")
+    if in_t3 and (source == "startup" or entry):
+        state_dir = read_json(RUNTIME, {}).get("state_dir") or (ROOT / "state").as_posix()
+        parts.append(
+            f"AiDW host: T3 Code — cross-provider routes in \"How to delegate › In T3 Code\" "
+            f"(call orchestrator_capabilities once and save to {state_dir}/t3-capabilities.json)."
+        )
+    if source in ("compact", "resume", "") and entry:
+        codex = entry.get("provider") == "codex"
+        skill_dir = CODEX_SKILLS / "aidw" if codex else MARKETPLACE / "plugins" / entry["plugin"] / "skills" / "aidw"
+        mode = str(entry.get("mode") or "")
+        if not re.fullmatch(r"[\w-]+", mode):
+            mode = mode_of_demand(entry.get("demand") or "")
+        skill = f"{(skill_dir / 'SKILL.md').as_posix()} and {(skill_dir / 'modes' / f'{mode}.md').as_posix()}"
+        leave = "$aidw exit" if codex else f"/{entry['plugin']} exit"
+        arg = f' (the user\'s literal request: "{entry["argument"]}")' if entry.get("argument") else ""
+        if entry.get("demand"):
+            arg += f", on demand {entry['demand']} of context {entry.get('context') or '?'} ({entry.get('folder')})"
+        parts.append(
+            f"AiDW: this session has been in orchestrator mode{arg} since {entry['since']}. Before going on, "
+            f"re-read {skill} and the demand's demand.json (python \"{ROOT.as_posix()}/aidw.py\" demand list "
+            f"--active) and resume from the recorded step. {leave} ends the mode."
+        )
+    if not parts:
         return None
-    codex = entry.get("provider") == "codex"
-    skill_dir = CODEX_SKILLS / "aidw" if codex else MARKETPLACE / "plugins" / entry["plugin"] / "skills" / "aidw"
-    mode = str(entry.get("mode") or "")
-    if not re.fullmatch(r"[\w-]+", mode):
-        mode = mode_of_demand(entry.get("demand") or "")
-    skill = f"{(skill_dir / 'SKILL.md').as_posix()} and {(skill_dir / 'modes' / f'{mode}.md').as_posix()}"
-    leave = "$aidw exit" if codex else f"/{entry['plugin']} exit"
-    arg = f' (the user\'s literal request: "{entry["argument"]}")' if entry.get("argument") else ""
-    if entry.get("demand"):
-        arg += f", on demand {entry['demand']} of context {entry.get('context') or '?'} ({entry.get('folder')})"
-    text = (f"AiDW: this session has been in orchestrator mode{arg} since {entry['since']}. Before going on, re-read "
-            f"{skill} and the demand's demand.json (python \"{ROOT.as_posix()}/aidw.py\" demand list "
-            f"--active) and resume from the recorded step. {leave} ends the mode.")
-    return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
+    return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n".join(parts)}}
 
 
 def main() -> int:

@@ -8,8 +8,10 @@ Usage:
     python aidw.py doctor                  # checks everything and says whether the environment is ready
     python aidw.py install [--dry-run]     # AiDW in any folder in Claude (aidw plugin): the product
     python aidw.py uninstall [--dry-run]   # removes only what install added
-    python aidw.py install --provider codex|all   # also in Codex (agents and skills only)
+    python aidw.py install --provider codex|gemini|all   # also in Codex (agents/skills) or Gemini CLI (extension)
     python aidw.py open [--provider codex] [--demand <id>]   # opens the chat in the demand's worktree
+    python aidw.py host [--json]           # detects current host (t3-code, claude-code, codex, gemini)
+    python aidw.py guard snapshot|check --worktree <wt> --demand <d>   # read-only worktree guard
     python aidw.py worktree create --repo <dir> --demand <id> [--slug s] [--base b] [--pr n]
     python aidw.py worktree list | inspect | remove | cleanup
     python aidw.py project detect [--path <dir>] [--json]
@@ -20,7 +22,7 @@ Usage:
     python aidw.py route --role <r> --demand <d> [--delivery E1] [--round N]   # provider/model/effort per delegation
     python aidw.py route --session | --report   # session routing table or calibration report across demands
     python aidw.py migrate [--apply]       # one-shot: old (Portuguese / pre-flow-v3) names → current ones
-    python aidw.py delegate --agent <role|name> --effort <e> --task <file> --demand <dir>
+    python aidw.py delegate [--provider claude|codex|gemini] --agent <role|name> --task <file> --demand <dir>
 
 Claude Code is the main platform; on Codex, agents and skills (docs/claude-and-codex.md).
 The orchestrator is the chat (`/aidw <text>` in any folder, from the installed plugin); 6 base agents (one per
@@ -151,6 +153,12 @@ CODEX_AGENTS_HOME = CODEX_HOME / "agents"
 CODEX_GLOBAL_RULES = CODEX_HOME / "rules" / "aidw.rules"
 CODEX_HOOKS_FILE = CODEX_HOME / "hooks.json"
 CODEX_PROFILE = CODEX_HOME / "aidw.config.toml"
+# Global install in Gemini CLI (aidw.py install --provider gemini): Gemini CLI extension.
+GEMINI_HOME = Path(os.environ.get("GEMINI_HOME") or Path.home() / ".gemini")
+GEMINI_EXT_DIR = Path(os.environ.get("AIDW_GEMINI_EXTENSIONS_DIR") or GEMINI_HOME / "extensions") / "aidw"
+READ_ONLY_ROLES = ("planner", "explorer", "reviewer", "qa", "documenter")
+T3_CAPS_FILE_NAME = "t3-capabilities.json"
+GUARD_SNAPSHOT_FILE = "guard-snapshot.json"
 # Plugin descriptions enter every session: the guard keeps Claude from using AiDW outside a demand.
 PLUGIN_GUARD = "[AiDW] Only inside a demand run by the AiDW orchestrator."
 ADMIN_GUARD = "[AiDW] AiDW administration."  # skills with `aidw: admin` (contexts): valid outside a demand
@@ -590,8 +598,32 @@ def discover_provider_models(provider: str, catalog: dict, capabilities: dict | 
         return {"provider": "codex", "available": False, "source": "none", "provider_instance_id": "codex",
                 "reason": "no ~/.codex/models_cache.json (authenticate Codex or pass --capabilities)", "models": []}
     if provider == "gemini":
+        # Outside T3: read an authenticated local Gemini model cache (or AIDW_GEMINI_MODELS env list);
+        # never assume model IDs without an authenticated catalog.
+        cache_file = GEMINI_HOME / "models_cache.json"
+        if cache_file.is_file():
+            try:
+                raw = json.loads(cache_file.read_text(encoding="utf-8"))
+                entries = raw.get("models", raw) if isinstance(raw, dict) else raw
+                models = []
+                for item in entries if isinstance(entries, list) else []:
+                    slug = item if isinstance(item, str) else (item.get("id") or item.get("slug") or item.get("name"))
+                    if slug:
+                        effs = (item.get("efforts") if isinstance(item, dict) else None) or ["low", "medium", "high"]
+                        models.append({"slug": str(slug), "efforts": [e for e in effs if e in EFFORTS]})
+                if models:
+                    return {"provider": "gemini", "available": True, "source": "gemini-cache",
+                            "provider_instance_id": "antigravity", "reason": "", "models": models}
+            except (OSError, json.JSONDecodeError):
+                pass
+        env_models = [s.strip() for s in (os.environ.get("AIDW_GEMINI_MODELS") or "").split(",") if s.strip()]
+        if env_models:
+            return {"provider": "gemini", "available": True, "source": "gemini-env",
+                    "provider_instance_id": "antigravity", "reason": "",
+                    "models": [{"slug": s, "efforts": ["low", "medium", "high"]} for s in env_models]}
         return {"provider": "gemini", "available": False, "source": "none", "provider_instance_id": "antigravity",
-                "reason": "no authenticated Gemini catalog (adapter in phase 5, or pass --capabilities)", "models": []}
+                "reason": "no authenticated Gemini catalog (save t3-capabilities.json, ~/.gemini/models_cache.json or pass --capabilities)",
+                "models": []}
     return {"provider": provider, "available": False, "source": "none", "provider_instance_id": provider,
             "reason": f"no authenticated {provider} catalog (pass --capabilities)", "models": []}
 
@@ -1405,6 +1437,8 @@ def detect_host(cfg: dict | None = None, host_override: str = "", chat_override:
             chat = "claude"
         elif os.environ.get("CODEX_THREAD_ID"):
             chat = "codex"
+        elif os.environ.get("GEMINI_CLI") or os.environ.get("GEMINI_SESSION_ID"):
+            chat = "gemini"
         else:
             chat = (cfg or {}).get("provider", {}).get("name") or "claude"
     host = (host_override or "").strip().lower()
@@ -1416,6 +1450,120 @@ def detect_host(cfg: dict | None = None, host_override: str = "", chat_override:
         else:
             host = chat
     return host, chat
+
+
+def host_info(cfg: dict | None = None, host_override: str = "", chat_override: str = "") -> dict:
+    """Structured host snapshot (`aidw.py host`): host, provider, surface, thread."""
+    host, provider = detect_host(cfg, host_override, chat_override)
+    surface = os.environ.get("CLAUDE_CODE_ENTRYPOINT") or ("cli" if host != "t3-code" else "t3-code")
+    out = {"host": host, "provider": provider, "surface": surface}
+    if thread := os.environ.get("T3CODE_THREAD_ID"):
+        out["thread"] = thread
+    return out
+
+
+def host_command(cfg: dict | None, args: argparse.Namespace) -> int:
+    info = host_info(cfg)
+    if getattr(args, "json", False):
+        print(json.dumps(info, ensure_ascii=False))
+    else:
+        print(json.dumps(info, ensure_ascii=False))
+    return 0
+
+
+def t3_capabilities_file(ctx: dict | None) -> Path | None:
+    p = state_dir(ctx) / T3_CAPS_FILE_NAME
+    return p if p.is_file() else None
+
+
+def worktree_fingerprint(worktree: Path) -> dict:
+    """Deterministic fingerprint of a worktree's working tree and index (`git status`, `git diff`, `git diff --cached`)."""
+    import hashlib
+    wt = worktree.resolve()
+    status_p = git_proc(wt, "status", "--porcelain=v1", "-uall")
+    if status_p.returncode != 0:
+        return {"ok": False, "error": f"not a git worktree: {wt.as_posix()} ({status_p.stderr.strip()})"}
+    diff_p = git_proc(wt, "diff", "--no-color")
+    staged_p = git_proc(wt, "diff", "--cached", "--no-color")
+    stat_p = git_proc(wt, "diff", "--stat")
+    status_lines = [ln for ln in status_p.stdout.splitlines() if ln.strip()]
+    h = hashlib.sha256()
+    h.update(status_p.stdout.encode("utf-8", errors="replace"))
+    h.update(b"\x00DIFF\x00")
+    h.update(diff_p.stdout.encode("utf-8", errors="replace"))
+    h.update(b"\x00STAGED\x00")
+    h.update(staged_p.stdout.encode("utf-8", errors="replace"))
+    # Include untracked file contents so a read-only agent adding or editing an untracked file is also caught.
+    for ln in status_lines:
+        if ln.startswith("?? "):
+            rel_f = ln[3:].strip().strip('"')
+            fp = wt / rel_f
+            h.update(b"\x00UNTRACKED\x00" + rel_f.encode("utf-8", errors="replace") + b"\x00")
+            if fp.is_file():
+                h.update(fp.read_bytes())
+    return {"ok": True, "worktree": wt.as_posix(), "hash": h.hexdigest(), "status": status_lines,
+            "diff_stat": stat_p.stdout.strip()}
+
+
+def guard_snapshot(worktree: Path, demand_dir: Path, label: str = "default") -> dict:
+    """Records the pre-delegation fingerprint of a worktree before a read-only cross-provider agent runs."""
+    fp = worktree_fingerprint(worktree)
+    if not fp.get("ok"):
+        return fp
+    demand_dir.mkdir(parents=True, exist_ok=True)
+    snap_file = demand_dir / GUARD_SNAPSHOT_FILE
+    try:
+        data = json.loads(snap_file.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, json.JSONDecodeError):
+        data = {}
+    key = f"{label}:{fp['worktree'].lower()}"
+    entry = {"at": datetime.now().isoformat(timespec="seconds"), "label": label,
+             "worktree": fp["worktree"], "hash": fp["hash"], "status": fp["status"]}
+    data[key] = entry
+    data["_last"] = entry
+    write_json_atomic(snap_file, data)
+    return {"ok": True, "action": "snapshot", "file": snap_file.as_posix(), **entry}
+
+
+def guard_check(worktree: Path, demand_dir: Path, label: str = "default") -> dict:
+    """Compares the current worktree state against the saved snapshot. If anything changed, returns `state: agent_wrote`."""
+    fp = worktree_fingerprint(worktree)
+    if not fp.get("ok"):
+        return fp
+    snap_file = demand_dir / GUARD_SNAPSHOT_FILE
+    try:
+        data = json.loads(snap_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"ok": False, "error": f"no guard snapshot found in {snap_file.as_posix()} (run `guard snapshot` first)"}
+    key = f"{label}:{fp['worktree'].lower()}"
+    before = data.get(key) or data.get("_last")
+    if not isinstance(before, dict):
+        return {"ok": False, "error": f"no guard snapshot for {fp['worktree']} in {snap_file.as_posix()}"}
+    changed = before.get("hash") != fp["hash"]
+    if not changed:
+        return {"ok": True, "changed": False, "state": None, "worktree": fp["worktree"], "hash": fp["hash"]}
+    added_status = [ln for ln in fp["status"] if ln not in set(before.get("status") or [])]
+    return {"ok": False, "changed": True, "state": "agent_wrote", "worktree": fp["worktree"],
+            "before_hash": before.get("hash"), "after_hash": fp["hash"],
+            "status": fp["status"], "new_status": added_status, "diff_stat": fp["diff_stat"]}
+
+
+def guard_command(cfg: dict, args: argparse.Namespace) -> int:
+    ctx = load_context(cfg, Report(quiet=True))
+    ddir = resolve_demand_dir(ctx, args.demand)
+    wt = Path(args.worktree).resolve()
+    label = getattr(args, "label", None) or "default"
+    if args.guard_action == "snapshot":
+        res = guard_snapshot(wt, ddir, label=label)
+        print(json.dumps(res, ensure_ascii=False, indent=2) if args.json else json.dumps(res, ensure_ascii=False))
+        return 0 if res.get("ok") else 2
+    res = guard_check(wt, ddir, label=label)
+    print(json.dumps(res, ensure_ascii=False, indent=2) if args.json else json.dumps(res, ensure_ascii=False))
+    if res.get("changed"):
+        return 1
+    return 0 if res.get("ok") else 2
 
 
 def extract_signal_tokens(text: str) -> list[str]:
@@ -1901,8 +2049,10 @@ def compute_route(cfg: dict, catalog: dict, routing: dict, role_arg: str, *,
 def models_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     """`aidw.py models`: shows the model family ruler, resolved newest models per provider, chat-only families
     and warns about any unknown/new family found in the environment catalog."""
-    caps = load_capabilities(getattr(args, "capabilities", None))
-    _, chat = detect_host(cfg)
+    ctx = load_context(cfg, Report(quiet=True))
+    host, chat = detect_host(cfg)
+    caps_path = getattr(args, "capabilities", None) or (t3_capabilities_file(ctx) if host == "t3-code" else None)
+    caps = load_capabilities(caps_path)
     providers = ["claude", "codex", "gemini"]
     if "opencode" in (cfg.get("execution", {}).get("providers") or []) or (caps and "opencode" in caps):
         providers.append("opencode")
@@ -2014,7 +2164,9 @@ def route_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     ctx = load_context(cfg, rep)
     resolved = resolve(cfg, catalog, ctx, available_skills(ctx, rep), rep)
     routing = load_routing(rep, ctx)
-    caps = load_capabilities(getattr(args, "capabilities", None))
+    host_now, _ = detect_host(cfg, getattr(args, "host", "") or "", getattr(args, "chat_provider", "") or "")
+    caps_path = getattr(args, "capabilities", None) or (t3_capabilities_file(ctx) if host_now == "t3-code" else None)
+    caps = load_capabilities(caps_path)
 
     if getattr(args, "report", False):
         data = route_report_data(cfg, ctx)
@@ -2785,6 +2937,43 @@ def record_hint(codex: bool, global_mode: bool = False) -> str:
             f"--demand <demand dir> --state <state> {usage}")
 
 
+def cross_provider_delegation_section(global_mode: bool = False) -> str:
+    """Shared cross-provider delegation instructions (T3 Code `delegate_task` + outside-T3 `aidw.py delegate`)."""
+    cmd = aidw_command(global_mode)
+    return "\n".join([
+        "### In T3 Code", "",
+        "When `route` picks a provider **different from this chat** and `method` is `t3`:", "",
+        "1. Once per session, call `orchestrator_capabilities` and save the JSON to `<State dir>/t3-capabilities.json` "
+        "(so `aidw.py route` reads live catalogs automatically).",
+        f"2. For read-only roles (`planner`, `explorer`, `reviewer`, `qa`, `documenter`), run "
+        f"`{cmd} guard snapshot --worktree <wt> --demand <demand dir>` before delegating.",
+        "3. Call `delegate_task` with:",
+        "   - `target`: `{ providerInstanceId: <route.t3_provider>, model: <route.model_id>, "
+        "options: { <route.effort_option>: <route.effort> } }`",
+        "   - `role`: `review` (reviewer), `research` (explorer), `test` (qa) or `general` (planner, coder, documenter)",
+        "   - `isolation`: `shared`, `mode`: `async`",
+        "   - `task`: `You are the AiDW agent <name>. Your standing instructions are in <AiDW root>/.aidw/agents/<name>.md "
+        "— read that file first and follow it; ignore any orchestrator instructions you may have inherited. "
+        "Task: <task file>. Demand folder: <demand dir>. Worktree: <wt>. Finish with the JSON of your OUTPUT section.` "
+        "plus the MCP choice.",
+        f"4. When it finishes, run `{cmd} guard check --worktree <wt> --demand <demand dir>` for read-only roles "
+        "(if `changed: true`, treat the result as `state: \"agent_wrote\"` → `HUMAN_APPROVAL` and show the diff). "
+        f"Record with `{cmd} record --agent <name> --provider <route.provider> --model <route.model_id> "
+        "--effort <route.effort> --host t3 --t3-task <taskId> --demand <demand dir> --label <label> --state <state>` "
+        "(never estimate tokens).",
+        "5. On failure (missing JSON, provider error, quota), retry once with a named reason on the next available "
+        "provider of the profile.", "",
+        "### Cross-provider outside T3", "",
+        "When `route` picks another provider and `method` is `executor` (outside T3 Code), run the background executor:",
+        "", "```",
+        f"{cmd} delegate --provider <route.provider> --agent <name> --model <route.model_id> --effort <route.effort> "
+        "--task <task file> --demand <demand dir> [--worktree <wt>] [--label <label>]",
+        "```", "",
+        "It enforces read-only sandboxing (`--approval-mode plan` on Gemini, `read-only` on Codex, denied edit tools on "
+        "Claude), runs the worktree guard when `--worktree` is given, and records `metrics.md` automatically.",
+    ])
+
+
 def delegation_section(cfg: dict, resolved: dict, global_mode: bool = False) -> str:
     provider, mode = cfg["provider"]["name"], cfg["delegation"]["mode"]
     agents = [a for r, a in resolved.items() if r != ORCHESTRATOR and a["enabled"]]
@@ -2819,6 +3008,7 @@ def delegation_section(cfg: dict, resolved: dict, global_mode: bool = False) -> 
             "  - The AiDW panels (`/panel`, `/metrics`, `/review-tests`) only show the demand: every decision "
             "(findings, manual steps, what to publish, PR approval, doubts) is asked and answered in chat.",
             explore_line(resolved),
+            "", cross_provider_delegation_section(global_mode),
         ]
         return "\n".join(lines)
     if global_mode:
@@ -2843,6 +3033,7 @@ def delegation_section(cfg: dict, resolved: dict, global_mode: bool = False) -> 
             "", "```", record_hint(codex=True, global_mode=True), "```", "",
             explore_line(resolved, fallback=f"spawn `{CODEX_NS}{example}` (its lowest-effort route) "
                          "asking for `file:line` pointers, or read short excerpts yourself"),
+            "", cross_provider_delegation_section(True),
         ])
     lines = [
         "## How to delegate", "",
@@ -3876,7 +4067,7 @@ def build_plugin(cfg: dict, catalog: dict, rep: Report) -> dict | None:
         "PreToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell",
                         "hooks": [{"type": "command", "command": f'python "{GUARD_SCRIPT.as_posix()}"'}]}],
         "UserPromptSubmit": [{"hooks": [{"type": "command", "command": f'python "{GUARD_SCRIPT.as_posix()}"'}]}],
-        "SessionStart": [{"matcher": "compact|resume",
+        "SessionStart": [{"matcher": "startup|compact|resume",
                           "hooks": [{"type": "command", "command": f'python "{GUARD_SCRIPT.as_posix()}"'}]}],
         "WorktreeCreate": [{"hooks": [{"type": "command", "command": f"{py} worktree hook-create"}]}],
         "WorktreeRemove": [{"hooks": [{"type": "command", "command": f"{py} worktree hook-remove"}]}],
@@ -4214,9 +4405,10 @@ def uninstall(dry: bool, skip_cli: bool) -> bool:
             if not any(MARKETPLACE_DIR.iterdir()):
                 MARKETPLACE_DIR.rmdir()
         if not rep.errors:
-            codex = load_manifest().get("codex")
-            if codex:  # Codex is still installed: only its record stays
-                write_if_changed(INSTALL_MANIFEST, json.dumps({"codex": codex}, indent=2, ensure_ascii=False) + "\n",
+            cur = load_manifest()
+            kept = {k: cur[k] for k in ("codex", "gemini") if cur.get(k)}
+            if kept:  # Codex or Gemini is still installed: only their records stay
+                write_if_changed(INSTALL_MANIFEST, json.dumps(kept, indent=2, ensure_ascii=False) + "\n",
                                  dry, Report(quiet=True))
             else:
                 INSTALL_MANIFEST.unlink()
@@ -5273,7 +5465,7 @@ def uninstall_codex(dry: bool) -> bool:
     if not dry:
         remove_empty_codex_dirs(old.get("files", {}))
         manifest.pop("codex")
-        if manifest.get("plugins") or manifest.get("files"):
+        if manifest.get("plugins") or manifest.get("files") or manifest.get("gemini"):
             write_if_changed(INSTALL_MANIFEST, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", dry, rep)
         elif INSTALL_MANIFEST.exists():
             INSTALL_MANIFEST.unlink()
@@ -5304,6 +5496,187 @@ def check_codex_install(rep: Report, cfg: dict, catalog: dict) -> None:
         rep.ok("multi_agent_v2 on in ~/.codex/config.toml")
     else:
         rep.info(CODEX_MULTI_AGENT_HINT)
+
+
+# ---------------------------------------------------------------------------
+# Global install in Gemini CLI (aidw.py install --provider gemini)
+# ---------------------------------------------------------------------------
+
+def render_gemini_subagent(role: str, a: dict, meta: dict, prompt: str, model_id: str,
+                           ctx: dict | None, servers: dict) -> str:
+    """Gemini CLI subagent definition (.md with frontmatter: name, description, model, tools, mcpServers)."""
+    entry = claude_agent_entry(role, meta, prompt, ctx, servers)
+    tools = [t for t in entry.get("tools", []) if not t.startswith("mcp__")]
+    if role in READ_ONLY_ROLES:
+        tools = [t for t in tools if t not in ("Edit", "Write", "MultiEdit", "NotebookEdit")]
+    mcps = sorted(mcp_for_role(servers, role))
+    desc = f"{PLUGIN_GUARD} {meta['description']}"
+    front = [
+        "---",
+        f"name: {a['name']}",
+        f"description: {json.dumps(desc, ensure_ascii=False)}",
+    ]
+    if model_id:
+        front.append(f"model: {model_id}")
+    if tools:
+        front.append("tools: " + ", ".join(tools))
+    if mcps:
+        front.append("mcpServers: " + ", ".join(mcps))
+    front.append("---")
+    return "\n".join(front) + "\n\n" + prompt
+
+
+def gemini_mcp_servers(servers: dict) -> dict:
+    """Renders enabled MCP servers for gemini-extension.json (`mcpServers`)."""
+    out: dict[str, dict] = {}
+    for key, s in servers.items():
+        if s.get("type") == "stdio":
+            entry = {"command": s["command"], "args": list(s.get("args") or [])}
+            if s.get("env"):
+                entry["env"] = dict(s["env"])
+            out[key] = entry
+        elif s.get("type") == "http":
+            out[key] = {"httpUrl": s["url"]}
+    return out
+
+
+def build_gemini_install(cfg: dict, catalog: dict, rep: Report, capabilities: dict | None = None) -> dict | None:
+    """Renders the Gemini CLI extension (`~/.gemini/extensions/aidw/`): gemini-extension.json (with contextFileName
+    and mcpServers), GEMINI.md, 6 subagents, modes, references and skills."""
+    b = build(cfg, catalog, rep, ns="", ref_dir=GEMINI_EXT_DIR / "reference")
+    if b is None:
+        return None
+    resolved, ctx, servers = b["resolved"], b["ctx"], b["servers"]
+    gem_models = resolve_provider_models("gemini", cfg, catalog, capabilities, chat_provider="gemini")
+    files: dict[Path, bytes] = {}
+    for role, g in b["agents"].items():
+        a = resolved[role]
+        tier = DEFAULT_AGENTS.get(role, {}).get("tier", "mid")
+        tm = gem_models["tiers"].get(tier)
+        model_id = tm["model_id"] if tm else ""
+        files[GEMINI_EXT_DIR / "agents" / f"{a['name']}.md"] = render_gemini_subagent(
+            role, a, g["meta"], g["prompt"], model_id, ctx, servers).encode("utf-8")
+    for name, src in shipped_skills(b).items():
+        for f in sorted(src.rglob("*")):
+            if f.is_file():
+                data = f.read_bytes()
+                if f.suffix == ".md":
+                    data = data.replace(b"{{root}}", ROOT.as_posix().encode("utf-8"))
+                files[GEMINI_EXT_DIR / "skills" / name / f.relative_to(src)] = data
+    for mode in MODE_SOURCES:
+        if mode not in ("pr-review", "diff"):
+            files[GEMINI_EXT_DIR / "modes" / f"{mode}.md"] = mode_file(
+                mode, plugin_name(), b, GEMINI_EXT_DIR, provider="claude",
+                language=ui_language(cfg)).encode("utf-8")
+    for name, r in b["orchestrator_refs"].items():
+        files[GEMINI_EXT_DIR / "reference" / f"{name}.md"] = r["content"].encode("utf-8")
+    files[GEMINI_EXT_DIR / "GEMINI.md"] = (
+        f"<!-- {GENERATED_MARK} install --provider gemini; do not edit. -->\n\n"
+        + aidw_skill(plugin_name(), b, GEMINI_EXT_DIR, provider="claude")
+    ).encode("utf-8")
+    version = f"{PLUGIN_VERSION_BASE}-{sha(b''.join(str(k).encode() + v for k, v in sorted(files.items())))[:10]}"
+    ext_manifest = {
+        "name": "aidw",
+        "version": version,
+        "description": "AiDW — orchestrator and specialized agents",
+        "contextFileName": "GEMINI.md",
+        "mcpServers": gemini_mcp_servers(servers),
+    }
+    files[GEMINI_EXT_DIR / "gemini-extension.json"] = (json.dumps(ext_manifest, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    return {"files": files, "version": version, "ctx": ctx, "resolved": resolved, "servers": servers}
+
+
+def remove_empty_gemini_dirs(paths) -> None:
+    for d in sorted({Path(k).parent for k in paths}, key=lambda x: -len(x.parts)):
+        while d not in (GEMINI_EXT_DIR.parent, GEMINI_HOME) and d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
+            d = d.parent
+
+
+def install_gemini(cfg: dict, catalog: dict, dry: bool, force: bool) -> bool:
+    """Global install in Gemini CLI: generates the `aidw` extension under ~/.gemini/extensions/aidw/."""
+    heading("Global install in Gemini CLI — extension" + (" (dry-run)" if dry else ""))
+    rep = Report()
+    built = build_gemini_install(cfg, catalog, rep)
+    if built is None:
+        print("\nFix the errors above and run again.")
+        return False
+    manifest = load_manifest()
+    old = manifest.get("gemini", {})
+    files = built["files"]
+    conflicts = [k for k, h in old.get("files", {}).items() if Path(k).is_file() and sha(Path(k).read_bytes()) != h]
+    if conflicts and not force:
+        for k in conflicts:
+            rep.error(f"{k} was changed outside AiDW; change the sources (the file is generated) or run with --force")
+        return False
+    changed = 0
+    for path, content in files.items():
+        if path.is_file() and path.read_bytes() == content:
+            continue
+        changed += 1
+        if not dry:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+    for k in old.get("files", {}):
+        if Path(k) not in files and Path(k).is_file():
+            changed += 1
+            if not dry:
+                Path(k).unlink()
+    if not dry:
+        remove_empty_gemini_dirs(old.get("files", {}))
+    agents = sum(1 for k in files if k.parent == GEMINI_EXT_DIR / "agents")
+    rep.ok(f"extension aidw {built['version']} in {GEMINI_EXT_DIR}: {agents} agents "
+           f"({changed} file(s) {'to change' if dry else 'changed'})")
+    if not dry:
+        manifest["gemini"] = {"version": built["version"], "files": {str(k): sha(v) for k, v in files.items()}}
+        write_if_changed(INSTALL_MANIFEST, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", dry, Report(quiet=True))
+    print(f"\nDone{' (nothing was changed: dry-run)' if dry else ''}. In Gemini CLI, open a new session with the aidw extension.")
+    return not rep.errors
+
+
+def uninstall_gemini(dry: bool) -> bool:
+    heading("Global uninstall from Gemini CLI" + (" (dry-run)" if dry else ""))
+    rep = Report()
+    manifest = load_manifest()
+    old = manifest.get("gemini")
+    if not old:
+        rep.info("nothing installed by AiDW in Gemini CLI")
+        return True
+    for k, h in old.get("files", {}).items():
+        path = Path(k)
+        if not path.is_file():
+            continue
+        if sha(path.read_bytes()) != h:
+            rep.warn(f"{k} was changed outside AiDW; kept")
+        elif not dry:
+            path.unlink()
+    if not dry:
+        remove_empty_gemini_dirs(old.get("files", {}))
+        manifest.pop("gemini")
+        if manifest.get("plugins") or manifest.get("files") or manifest.get("codex"):
+            write_if_changed(INSTALL_MANIFEST, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", dry, rep)
+        elif INSTALL_MANIFEST.exists():
+            INSTALL_MANIFEST.unlink()
+    print(f"\nDone{' (nothing was changed: dry-run)' if dry else ''}.")
+    return not rep.errors
+
+
+def check_gemini_install(rep: Report, cfg: dict, catalog: dict) -> None:
+    heading("Global install (Gemini CLI — extension)")
+    old = load_manifest().get("gemini")
+    if not old:
+        rep.info("not installed (optional): `python aidw.py install --provider gemini`")
+        return
+    missing = [k for k in old.get("files", {}) if not Path(k).is_file()]
+    built = build_gemini_install(cfg, catalog, Report(quiet=True))
+    stale = [] if built is None else [p for p, c in built["files"].items() if not p.is_file() or p.read_bytes() != c]
+    if missing:
+        rep.warn(f"{len(missing)} AiDW file(s) disappeared from Gemini extension (e.g. {missing[0]}) — run install")
+    elif stale:
+        rep.warn(f"Gemini extension is out of date ({len(stale)} file(s), e.g. {stale[0].name}): run "
+                 "`python aidw.py install --provider gemini`")
+    else:
+        rep.ok(f"Gemini extension aidw {old.get('version', '?')} ({len(old.get('files', {}))} files), up to date")
 
 
 def demand_worktrees(demand: str) -> list[dict]:
@@ -6630,16 +7003,26 @@ def record(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         real = next((m for m in catalog.values() if m["model_id"] == row["model"]), {})
         model = {**model, "name": real.get("name", row["model"]), "label": real.get("label", row["model"]),
                  "model_id": row["model"]}
-    head = header({**a, "model": model}, effort)
+    rec_provider = (getattr(args, "provider", None) or active_route.get("provider") or provider).strip().lower()
+    head_model = dict(model)
+    if rec_provider != provider and not str(head_model.get("label") or "").startswith(f"{rec_provider}"):
+        head_model["label"] = f"{rec_provider} {head_model['model_id']}"
+    head = header({**a, "model": head_model}, effort)
     if row["tokens_out"] is None:
-        tokens = f"{row['tokens_in']:,} tokens" if row["tokens_in"] is not None else "tokens ?"
+        tokens = f"{row['tokens_in']:,} tokens" if row["tokens_in"] is not None else "no usage reported"
     else:
         tokens = f"{row['tokens_in']:,} input tokens + {row['tokens_out']:,} output"
     shown = model["name"] + (f" ({row['model']})" if real_id else "")  # same family, different versions
     parts = [f"{a['display']} ({args.label})", shown, f"effort {effort or '—'}", tokens, f"{row['duration_s']} s"]
+    if getattr(args, "host", None):
+        parts.append(f"host {args.host}")
+    if getattr(args, "t3_task", None):
+        parts.append(f"t3:{args.t3_task}")
     if row["limits"] != "—":
         parts.append(row["limits"])
-    print(json.dumps({"header": head, "resumo": " | ".join(parts), **row, "warnings": rep.warnings},
+    print(json.dumps({"header": head, "resumo": " | ".join(parts), **row, "provider": rec_provider,
+                      "host": getattr(args, "host", None), "t3_task": getattr(args, "t3_task", None),
+                      "warnings": rep.warnings},
                      ensure_ascii=False))
     return 0
 
@@ -6654,35 +7037,43 @@ def debug_dump(demand: Path, name: str, cmd: list[str], proc: subprocess.Complet
         + "\n--- STDERR ---\n" + (proc.stderr or ""), encoding="utf-8", newline="\n")
 
 
-def run_claude(a: dict, role: str, model: dict, effort: str, prompt: str, args, ctx) -> dict:
+# ---------------------------------------------------------------------------
+# Provider adapters for the cross-provider executor outside T3 (plan v4, D)
+# ---------------------------------------------------------------------------
+
+def build_claude_cmd(a: dict, role: str, model: dict, effort: str, prompt: str, args, ctx, cfg, servers,
+                     exe: str | None = None) -> tuple[list[str], str, Path | None]:
     settings = {"claudeMdExcludes": [ROOT_CLAUDE_MD_EXCLUDE]}
     profile = RUN_PROFILE.get(role, {})
-    cmd = [shutil.which("claude"), "-p", "--agents", str(CLAUDE_AGENTS_JSON), "--agent", a["name"],
-           "--model", model["model_id"], "--output-format", "stream-json", "--verbose",
+    cmd = [exe or shutil.which("claude") or "claude", "-p", "--agents", str(CLAUDE_AGENTS_JSON),
+           "--agent", a["name"], "--model", model["model_id"], "--output-format", "stream-json", "--verbose",
            "--settings", json.dumps(settings),
            "--permission-mode", profile.get("claude_mode", "default"),
-           "--max-turns", str(args.max_turns or profile.get("max_turns", 40))]
+           "--max-turns", str(getattr(args, "max_turns", None) or profile.get("max_turns", 40))]
     if effort:
         cmd += ["--effort", effort]
-    started = time.time()
-    proc = subprocess.run(cmd, input=prompt, cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", timeout=args.timeout)
-    debug_dump(Path(args.demand).resolve(), a["name"], cmd, proc)
+    if role in READ_ONLY_ROLES:
+        cmd += ["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"]
+    return cmd, prompt, None
+
+
+def parse_claude_output(stdout: str, stderr: str, returncode: int, duration_s: int,
+                        last_file: Path | None = None) -> dict:
     events = []
-    for line in proc.stdout.splitlines():
+    for line in stdout.splitlines():
         try:
             events.append(json.loads(line))
         except json.JSONDecodeError:
             continue
     data = next((e for e in reversed(events) if e.get("type") == "result"), None)
     if data is None:
-        return {"ok": False, "error": "claude output has no result event", "stderr": proc.stderr[-1500:],
-                "stdout": proc.stdout[-800:]}
+        return {"ok": False, "error": "claude output has no result event", "stderr": stderr[-1500:],
+                "stdout": stdout[-800:]}
     u = data.get("usage", {})
     return {
         "ok": not data.get("is_error"), "text": data.get("result") or "", "raw": data,
         "turns": data.get("num_turns", 0),
-        "duration_s": round(data.get("duration_ms", (time.time() - started) * 1000) / 1000),
+        "duration_s": round(data.get("duration_ms", duration_s * 1000) / 1000),
         "tokens_in": u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
                      + u.get("cache_read_input_tokens", 0),
         "tokens_out": u.get("output_tokens", 0), "cost_usd": data.get("total_cost_usd", 0.0),
@@ -6691,6 +7082,16 @@ def run_claude(a: dict, role: str, model: dict, effort: str, prompt: str, args, 
                     for d in data.get("permission_denials", [])],
         "session": data.get("session_id"), "limits": claude_limits(events),
     }
+
+
+def run_claude(a: dict, role: str, model: dict, effort: str, prompt: str, args, ctx, cfg=None, servers=None) -> dict:
+    cmd, stdin, _ = build_claude_cmd(a, role, model, effort, prompt, args, ctx, cfg or {}, servers or {})
+    started = time.time()
+    proc = subprocess.run(cmd, input=stdin, cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=args.timeout)
+    duration = round(time.time() - started)
+    debug_dump(Path(args.demand).resolve(), a["name"], cmd, proc)
+    return parse_claude_output(proc.stdout, proc.stderr, proc.returncode, duration)
 
 
 def codex_git_env(cfg: dict, ctx: dict | None) -> dict[str, str]:
@@ -6724,23 +7125,25 @@ def codex_role_overrides(role: str, ctx: dict | None, servers: dict) -> list[str
     return out
 
 
-def run_codex(a: dict, role: str, model: dict, effort: str, prompt: str, args, ctx, cfg, servers) -> dict:
+def build_codex_cmd(a: dict, role: str, model: dict, effort: str, prompt: str, args, ctx, cfg, servers,
+                    exe: str | None = None) -> tuple[list[str], str, Path | None]:
     profile = RUN_PROFILE.get(role, {})
     definition = (GEN_AGENTS_DIR / f"{a['name']}.md").read_text(encoding="utf-8")
     last = Path(args.demand).resolve() / f".last-{a['name']}-{os.getpid()}.txt"
-    cmd = [shutil.which("codex"), "exec", "-m", model["model_id"], "-c", "project_doc_max_bytes=0",
-           "-s", "workspace-write", "-C", str(ROOT), "--skip-git-repo-check", "--ephemeral", "--json",
-           "-o", str(last)]
+    sandbox = "read-only" if role in READ_ONLY_ROLES else "workspace-write"
+    cmd = [exe or shutil.which("codex") or "codex", "exec", "-m", model["model_id"], "-c", "project_doc_max_bytes=0",
+           "-s", sandbox, "-C", str(ROOT), "--skip-git-repo-check", "--ephemeral", "--json", "-o", str(last)]
     if effort:
         cmd += ["-c", f'model_reasoning_effort="{effort}"']
-    if profile.get("network"):
-        cmd += ["-c", "sandbox_workspace_write.network_access=true"]
-    write_dirs = [str(Path(args.demand).resolve())]
-    if profile.get("write") == "projects":
-        write_dirs += [win(d) for d in code_dirs(cfg, ctx)]
-    for d in dict.fromkeys(write_dirs):
-        if Path(d).is_dir():
-            cmd += ["--add-dir", d]
+    if sandbox == "workspace-write":
+        if profile.get("network"):
+            cmd += ["-c", "sandbox_workspace_write.network_access=true"]
+        write_dirs = [str(Path(args.demand).resolve())]
+        if profile.get("write") == "projects":
+            write_dirs += [win(d) for d in code_dirs(cfg, ctx)]
+        for d in dict.fromkeys(write_dirs):
+            if Path(d).is_dir():
+                cmd += ["--add-dir", d]
     cmd += codex_role_overrides(role, ctx, servers)
     env = {**({k: str(v) for k, v in ctx.get("env", {}).items()} if ctx else {}), **codex_git_env(cfg, ctx)}
     for k, v in env.items():
@@ -6748,14 +7151,14 @@ def run_codex(a: dict, role: str, model: dict, effort: str, prompt: str, args, c
     cmd.append("-")
     stdin = (f"# Agent definition\n\nThese are your standing instructions for this whole session.\n\n"
              f"{definition}\n\n# Task\n\n{prompt}")
-    started = time.time()
-    proc = subprocess.run(cmd, input=stdin, cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", timeout=args.timeout)
-    duration = round(time.time() - started)
-    debug_dump(Path(args.demand).resolve(), a["name"], cmd, proc)
+    return cmd, stdin, last
+
+
+def parse_codex_output(stdout: str, stderr: str, returncode: int, duration_s: int,
+                       last_file: Path | None = None) -> dict:
     tokens_in = tokens_out = turns = 0
     thread, failed, messages = None, None, []
-    for line in proc.stdout.splitlines():
+    for line in stdout.splitlines():
         try:
             e = json.loads(line)
         except json.JSONDecodeError:
@@ -6771,18 +7174,105 @@ def run_codex(a: dict, role: str, model: dict, effort: str, prompt: str, args, c
             failed = (e.get("error") or {}).get("message") or e.get("message") or json.dumps(e)[:300]
         elif (e.get("item") or {}).get("type") == "agent_message":
             messages.append(e["item"].get("text", ""))
-    text = last.read_text(encoding="utf-8") if last.exists() else (messages[-1] if messages else "")
-    last.unlink(missing_ok=True)
-    # stderr: ... CreateProcess { message: "Rejected(\"approval required by policy ...\")" }
-    denials = list(dict.fromkeys(m.group(1) for m in re.finditer(r'Rejected\(\\?"(.+?)\\?"\)', proc.stderr)))
-    if not text and (failed or proc.returncode != 0):
-        return {"ok": False, "error": failed or f"codex exec exited with code {proc.returncode}",
-                "stderr": proc.stderr[-1500:]}
-    return {"ok": proc.returncode == 0 and not failed, "text": text, "raw": {"thread_id": thread,
-            "returncode": proc.returncode, "error": failed, "stderr_tail": proc.stderr[-4000:]},
-            "turns": turns, "duration_s": duration,
+    text = last_file.read_text(encoding="utf-8") if last_file and last_file.exists() else (messages[-1] if messages else "")
+    if last_file:
+        last_file.unlink(missing_ok=True)
+    denials = list(dict.fromkeys(m.group(1) for m in re.finditer(r'Rejected\(\\?"(.+?)\\?"\)', stderr)))
+    if not text and (failed or returncode != 0):
+        return {"ok": False, "error": failed or f"codex exec exited with code {returncode}", "stderr": stderr[-1500:]}
+    return {"ok": returncode == 0 and not failed, "text": text, "raw": {"thread_id": thread,
+            "returncode": returncode, "error": failed, "stderr_tail": stderr[-4000:]},
+            "turns": turns, "duration_s": duration_s,
             "tokens_in": tokens_in, "tokens_out": tokens_out, "cost_usd": None, "denials": denials,
             "session": thread, "limits": codex_limits()}
+
+
+def run_codex(a: dict, role: str, model: dict, effort: str, prompt: str, args, ctx, cfg, servers) -> dict:
+    cmd, stdin, last = build_codex_cmd(a, role, model, effort, prompt, args, ctx, cfg, servers)
+    started = time.time()
+    proc = subprocess.run(cmd, input=stdin, cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=args.timeout)
+    duration = round(time.time() - started)
+    debug_dump(Path(args.demand).resolve(), a["name"], cmd, proc)
+    return parse_codex_output(proc.stdout, proc.stderr, proc.returncode, duration, last)
+
+
+def build_gemini_cmd(a: dict, role: str, model: dict, effort: str, prompt: str, args, ctx, cfg, servers,
+                     exe: str | None = None) -> tuple[list[str], str, Path | None]:
+    """Gemini CLI executor (`gemini -p <prompt> -m <model> --output-format json`; `--approval-mode plan` for
+    read-only roles, per plan v4 section D)."""
+    definition = (GEN_AGENTS_DIR / f"{a['name']}.md").read_text(encoding="utf-8")
+    cmd = [exe or shutil.which("gemini") or "gemini", "-p", "-", "-m", model["model_id"], "--output-format", "json"]
+    if role in READ_ONLY_ROLES:
+        cmd += ["--approval-mode", "plan"]
+    stdin = (f"# Agent definition\n\nThese are your standing instructions for this whole session.\n\n"
+             f"{definition}\n\n# Task\n\n{prompt}")
+    return cmd, stdin, None
+
+
+def parse_gemini_output(stdout: str, stderr: str, returncode: int, duration_s: int,
+                        last_file: Path | None = None) -> dict:
+    raw_txt = stdout.strip()
+    data = None
+    if raw_txt:
+        try:
+            data = json.loads(raw_txt)
+        except json.JSONDecodeError:
+            for line in reversed(raw_txt.splitlines()):
+                if line.lstrip().startswith("{"):
+                    try:
+                        data = json.loads(line)
+                        break
+                    except json.JSONDecodeError:
+                        continue
+    if not isinstance(data, dict):
+        return {"ok": False, "error": f"gemini output is not valid JSON (exit {returncode})",
+                "stderr": stderr[-1500:], "stdout": stdout[-800:]}
+    err = data.get("error")
+    err_msg = err.get("message") if isinstance(err, dict) else (str(err) if err else None)
+    text = str(data.get("response") if data.get("response") is not None else data.get("text") or "")
+    tokens_in = tokens_out = turns = 0
+    models_stats = (data.get("stats") or {}).get("models") if isinstance(data.get("stats"), dict) else None
+    if isinstance(models_stats, dict):
+        for ms in models_stats.values():
+            if not isinstance(ms, dict):
+                continue
+            tok = ms.get("tokens") or {}
+            tokens_in += int(tok.get("prompt", 0) or 0) + int(tok.get("cached", 0) or 0)
+            tokens_out += int(tok.get("candidates", 0) or 0) + int(tok.get("thoughts", 0) or 0)
+            turns += int((ms.get("api") or {}).get("totalRequests", 0) or 0)
+    elif isinstance(data.get("usage"), dict):
+        u = data["usage"]
+        tokens_in = int(u.get("input_tokens", 0) or 0)
+        tokens_out = int(u.get("output_tokens", 0) or 0)
+        turns = int(u.get("turns", 1) or 1)
+    if not text and (err_msg or returncode != 0):
+        return {"ok": False, "error": err_msg or f"gemini exited with code {returncode}", "stderr": stderr[-1500:]}
+    return {"ok": returncode == 0 and not err_msg, "text": text, "raw": data,
+            "turns": turns or 1, "duration_s": duration_s,
+            "tokens_in": tokens_in, "tokens_out": tokens_out, "cost_usd": None, "denials": [],
+            "session": data.get("session_id"), "limits": "—"}
+
+
+def run_gemini(a: dict, role: str, model: dict, effort: str, prompt: str, args, ctx, cfg, servers) -> dict:
+    cmd, stdin, _ = build_gemini_cmd(a, role, model, effort, prompt, args, ctx, cfg, servers)
+    started = time.time()
+    proc = subprocess.run(cmd, input=stdin, cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=args.timeout)
+    duration = round(time.time() - started)
+    debug_dump(Path(args.demand).resolve(), a["name"], cmd, proc)
+    return parse_gemini_output(proc.stdout, proc.stderr, proc.returncode, duration)
+
+
+# Uniform provider adapter registry (plan v4, section D): discovery, command builder, parser, executor, install.
+ADAPTERS: dict[str, dict] = {
+    "claude": {"cli": "claude", "build_cmd": build_claude_cmd, "parse_output": parse_claude_output, "run": run_claude,
+               "read_only": "disallowedTools"},
+    "codex": {"cli": "codex", "build_cmd": build_codex_cmd, "parse_output": parse_codex_output, "run": run_codex,
+              "read_only": "sandbox read-only"},
+    "gemini": {"cli": "gemini", "build_cmd": build_gemini_cmd, "parse_output": parse_gemini_output, "run": run_gemini,
+               "read_only": "--approval-mode plan"},
+}
 
 
 def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
@@ -6792,7 +7282,6 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     resolved = resolve(cfg, catalog, ctx, skills, rep)
     routing = load_routing(rep, ctx)
     servers = resolve_mcp(cfg, rep)
-    provider = cfg["provider"]["name"]
 
     by_name = {a["name"]: r for r, a in resolved.items()}
     role = args.agent if args.agent in resolved else by_name.get(slugify(args.agent))
@@ -6800,27 +7289,49 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     if a is None or role == ORCHESTRATOR or not a["enabled"]:
         valid = ", ".join(x["name"] for r, x in resolved.items() if r != ORCHESTRATOR and x["enabled"])
         rep.error(f"agent {args.agent!r} does not exist, is disabled or is the orchestrator (valid: {valid})")
+    task, demand = Path(args.task).resolve(), Path(args.demand).resolve()
+    active_route = (load_demand_routes(demand).get("active") or {}).get(role) or {} if role else {}
+    provider = (getattr(args, "provider", None) or active_route.get("provider") or cfg["provider"]["name"]).strip().lower()
+    if provider not in ADAPTERS:
+        rep.error(f"unsupported executor provider {provider!r} (valid: {', '.join(ADAPTERS)})")
+
     attach_variants(resolved, routing, catalog, rep)
-    model = a["model"] if a else {}  # the agent's; `--model` wins (an exception with another model or the user's ask)
-    if a and args.model:
-        m = catalog.get(args.model) or next((dict(v, key=k) for k, v in catalog.items()
-                                             if v["model_id"] == args.model), None)
-        if m is None or m["provider"] != provider:
+    model = a["model"] if a else {}
+    req_model = args.model or (active_route.get("model_id") if active_route.get("provider") == provider else None)
+    if a and req_model:
+        m = catalog.get(req_model) or next((dict(v, key=k) for k, v in catalog.items()
+                                            if v["model_id"] == req_model and v["provider"] == provider), None)
+        if m is not None and m["provider"] == provider:
+            model = {**m, "key": m.get("key", req_model)}
+        elif provider == cfg["provider"]["name"] and args.model:
             rep.error(f"--model {args.model!r} is not a {provider} model of config/models.toml")
         else:
-            model = {**m, "key": m.get("key", args.model)}
-    effort = args.effort or (a["effort"] if a else "")
+            model = {"key": req_model, "provider": provider, "model_id": req_model,
+                     "name": f"{provider.capitalize()} {req_model}", "label": f"{provider} {req_model}",
+                     "efforts": list(EFFORTS)}
+    elif a and provider != cfg["provider"]["name"]:
+        pm = resolve_provider_models(provider, cfg, catalog, chat_provider=cfg["provider"]["name"])
+        tier = DEFAULT_AGENTS.get(role, {}).get("tier", "mid")
+        tm = pm["tiers"].get(tier)
+        if tm:
+            model = {"key": tm["model_id"], "provider": provider, "model_id": tm["model_id"],
+                     "name": tm["name"], "label": tm["label"], "efforts": tm["efforts"]}
+        else:
+            rep.error(f"no resolved {provider} model for tier {tier!r} (pass --model or authenticate {provider})")
+
+    effort = args.effort or (active_route.get("effort") if active_route.get("provider") == provider else "") \
+        or (a["effort"] if a else "")
     if effort and effort not in EFFORTS:
         rep.error(f"invalid --effort {effort!r} (valid: {', '.join(EFFORTS)})")
     if model and not model.get("efforts"):
         effort = ""
     elif model and effort and effort not in model["efforts"]:
         rep.error(f"{model['name']} does not accept effort {effort!r}")
-    task, demand = Path(args.task).resolve(), Path(args.demand).resolve()
     if not task.is_file():
         rep.error(f"task file does not exist: {task}")
-    if not shutil.which(provider):
-        rep.error(f"CLI `{provider}` not found in PATH")
+    adapter = ADAPTERS.get(provider)
+    if adapter and not shutil.which(adapter["cli"]):
+        rep.error(f"CLI `{adapter['cli']}` not found in PATH")
     gen = GEN_AGENTS_DIR / f"{a['name']}.md" if a else None
     if gen and not gen.exists():
         rep.error(f"{rel(gen)} does not exist — run `python aidw.py apply` (or `install`)")
@@ -6834,46 +7345,54 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     head = header(shown, effort)
     label = args.label or task.stem
     effort_txt = f"effort **{effort}**" if effort else "no effort setting"
+    wt_path = Path(args.worktree).resolve() if getattr(args, "worktree", None) else None
+    wt_line = f" Worktree: `{wt_path.as_posix()}`." if wt_path else ""
     prompt = (f"Model for this task: {model['name']} (`{model_tag(model)}`), {effort_txt}.\n\n"
               f"Your task is in the file `{task.as_posix()}`: read it and execute it. Demand folder: "
-              f"`{demand.as_posix()}`. Finish with the JSON of the OUTPUT section of your definition, "
+              f"`{demand.as_posix()}`.{wt_line} Finish with the JSON of the OUTPUT section of your definition, "
               "with `state`.")
     demand.mkdir(parents=True, exist_ok=True)
+    use_guard = bool(wt_path and role in READ_ONLY_ROLES)
+    if use_guard:
+        guard_snapshot(wt_path, demand, label=f"exec-{a['name']}-{label}")
     try:
-        if provider == "claude":
-            res = run_claude(a, role, model, effort, prompt, args, ctx)
-        else:
-            res = run_codex(a, role, model, effort, prompt, args, ctx, cfg, servers)
+        res = adapter["run"](a, role, model, effort, prompt, args, ctx, cfg, servers)
     except subprocess.TimeoutExpired:
         res = {"ok": False, "error": f"timeout of {args.timeout}s"}
 
     if "text" not in res:
-        print(json.dumps({"header": head, "state": "environment_blocked", "agent": a["name"],
+        print(json.dumps({"header": head, "state": "environment_blocked", "agent": a["name"], "provider": provider,
                           "error": res.get("error"), "stderr": res.get("stderr", ""),
                           "stdout": res.get("stdout", "")}, ensure_ascii=False))
         return 1
 
+    guard_res = guard_check(wt_path, demand, label=f"exec-{a['name']}-{label}") if use_guard else None
     base = f"resultado-{a['name']}-{label}"
     (demand / f"{base}.md").write_text(f"{head}\n\n{res['text']}", encoding="utf-8", newline="\n")
     output = final_json(res["text"])
-    state = (output or {}).get("state") or ("implementation_failed" if not res["ok"] else "missing_state")
+    if guard_res and guard_res.get("changed"):
+        state = "agent_wrote"
+    else:
+        state = (output or {}).get("state") or ("implementation_failed" if not res["ok"] else "missing_state")
     row = {"date": date.today().isoformat(), "agent": a["name"], "model": model["model_id"],
            "effort": effort, "label": label, "state": state, "turns": res["turns"],
            "duration_s": res["duration_s"], "tokens_in": res["tokens_in"], "tokens_out": res["tokens_out"],
-           "cost_usd": res["cost_usd"], "limits": res["limits"]}
+           "cost_usd": res["cost_usd"], "limits": res["limits"],
+           "level": active_route.get("level") or "", "signals": active_route.get("signals") or []}
     append_metrics(demand, row)
     cost = f"US$ {res['cost_usd']:.2f}" if res["cost_usd"] is not None else "subscription"
     resumo = " | ".join([f"{a['display']} ({label})", model["name"], f"effort {effort or '—'}",
                          f"{res['tokens_in']:,} input tokens + {res['tokens_out']:,} output",
                          f"{res['duration_s']} s", cost, res["limits"]])
-    summary = {"header": head, "resumo": resumo, **row, "output": output,
+    summary = {"header": head, "resumo": resumo, **row, "provider": provider, "output": output,
                "result_file": (demand / f"{base}.md").as_posix(), "denials": res["denials"],
-               "session": res["session"], "is_error": not res["ok"]}
+               "session": res["session"], "is_error": (not res["ok"]) or bool(guard_res and guard_res.get("changed")),
+               **({"guard": guard_res} if guard_res else {})}
     # The same printed JSON stays on disk: if the chat loses the command output, it reads it from here.
     (demand / f"{base}.json").write_text(json.dumps({**summary, "raw": res["raw"]}, indent=2, ensure_ascii=False),
                                          encoding="utf-8", newline="\n")
     print(json.dumps(summary, ensure_ascii=False))
-    return 0 if res["ok"] else 1
+    return 0 if not summary["is_error"] else 1
 
 
 # ---------------------------------------------------------------------------
@@ -7115,9 +7634,13 @@ def doctor(cfg: dict, catalog: dict) -> bool:
         check_global_install(cfg, catalog, rep)
     if shutil.which("codex") or load_manifest().get("codex"):
         check_codex_install(rep, cfg, catalog)
+    if shutil.which("gemini") or load_manifest().get("gemini"):
+        check_gemini_install(rep, cfg, catalog)
 
     heading("Configuration and run-time state (.aidw)")
-    rep.info(f"execution profile {cfg['execution']['profile']} · providers {', '.join(execution_providers(cfg))}")
+    h = host_info(cfg)
+    rep.info(f"host {h['host']} (provider {h['provider']}) · execution profile {cfg['execution']['profile']} · "
+             f"providers {', '.join(execution_providers(cfg))}")
     for hint in config_hints(catalog):
         rep.info(f"config: {hint}")
     pending = pending_apply(cfg, catalog)
@@ -7567,12 +8090,12 @@ def main() -> int:
     p_inst.add_argument("--mcp", action="store_true",
                         help="registers in user scope the catalog MCPs that are missing (they start in every session)")
     p_inst.add_argument("--skip-cli", action="store_true", help=argparse.SUPPRESS)  # tests: without the Claude CLI
-    p_inst.add_argument("--provider", choices=("claude", "codex", "all"),
-                        help="where to install (default: Claude and, if already installed, Codex)")
-    p_uninst = sub.add_parser("uninstall", help="removes from Claude only what install added")
+    p_inst.add_argument("--provider", choices=("claude", "codex", "gemini", "all"),
+                        help="where to install (default: Claude and any already-installed Codex/Gemini)")
+    p_uninst = sub.add_parser("uninstall", help="removes from Claude/Codex/Gemini only what install added")
     p_uninst.add_argument("--dry-run", action="store_true", help="shows what would change, without changing anything")
     p_uninst.add_argument("--skip-cli", action="store_true", help=argparse.SUPPRESS)
-    p_uninst.add_argument("--provider", choices=("claude", "codex", "all"), default="all")
+    p_uninst.add_argument("--provider", choices=("claude", "codex", "gemini", "all"), default="all")
     p_open = sub.add_parser("open", help="opens Claude or Codex in the folder (or in the demand's worktree)")
     p_open.add_argument("--provider", choices=("claude", "codex"), default="claude")
     p_open.add_argument("--demand", help="demand id: opens in its worktree")
@@ -7692,6 +8215,17 @@ def main() -> int:
     p_detect.add_argument("--path", default=".", help="folder (default: the current one)")
     p_detect.add_argument("--json", action="store_true", help="JSON output")
     sub.add_parser("doctor", help="checks everything and says whether the environment is ready")
+    p_host = sub.add_parser("host", help="detects the current host (t3-code, claude-code, codex, gemini) as JSON")
+    p_host.add_argument("--json", action="store_true", help="JSON output (default)")
+    p_grd = sub.add_parser("guard", help="read-only worktree guard for cross-provider agents: snapshot, check")
+    grd = p_grd.add_subparsers(dest="guard_action", required=True)
+    for g_name, g_help in (("snapshot", "records the worktree fingerprint before a read-only agent runs"),
+                           ("check", "checks whether the worktree changed (returns state: agent_wrote if modified)")):
+        gp = grd.add_parser(g_name, help=g_help)
+        gp.add_argument("--worktree", required=True, help="worktree folder")
+        gp.add_argument("--demand", required=True, help="demand folder or id")
+        gp.add_argument("--label", default="default", help="optional snapshot label")
+        gp.add_argument("--json", action="store_true", help="pretty JSON output")
     p_mod = sub.add_parser("models", help="shows the model family ruler, resolved newest models per provider and "
                            "warns about any new family not yet in the ruler")
     p_mod.add_argument("--capabilities", help="path to a capabilities JSON (e.g. T3 orchestrator_capabilities)")
@@ -7719,12 +8253,14 @@ def main() -> int:
                            "config, the contexts and the demand folders; dry run unless --apply")
     p_mig.add_argument("--apply", action="store_true", help="writes the changes (default: only shows them)")
     p_mig.add_argument("--json", action="store_true", help="JSON output")
-    p_del = sub.add_parser("delegate", help="runs a headless agent for a task")
+    p_del = sub.add_parser("delegate", help="runs an agent via a provider CLI executor (claude, codex, gemini)")
+    p_del.add_argument("--provider", choices=tuple(ADAPTERS), help="provider to execute on (default: routes.json or config)")
     p_del.add_argument("--agent", required=True, help="agent name or role")
-    p_del.add_argument("--effort", choices=EFFORTS, help="effort of this task (default: the level's/agent's)")
-    p_del.add_argument("--model", help="another model of the provider (only when the user asks)")
+    p_del.add_argument("--effort", choices=EFFORTS, help="effort of this task (default: routes.json or agent's)")
+    p_del.add_argument("--model", help="model id or catalog key (default: routes.json or provider ruler)")
     p_del.add_argument("--task", required=True, help=".md file with the task")
     p_del.add_argument("--demand", required=True, help="demand folder (result and metrics.md)")
+    p_del.add_argument("--worktree", help="worktree path (enables automatic read-only guard for read-only roles)")
     p_del.add_argument("--label", help="result label, e.g. t1-r1 (default: the task file name)")
     p_del.add_argument("--max-turns", type=int, help="turn limit (Claude)")
     p_del.add_argument("--timeout", type=int, default=3600, help="maximum time in seconds (default 3600)")
@@ -7747,6 +8283,9 @@ def main() -> int:
                                                                        "subagent")
     p_rec.add_argument("--session", help="with --orchestrator: chat session id")
     p_rec.add_argument("--model", help="model used (alias or model_id; with --orchestrator: API id that answered)")
+    p_rec.add_argument("--provider", choices=EXECUTION_PROVIDERS, help="provider that ran the delegation (e.g. gemini)")
+    p_rec.add_argument("--host", help="host where the delegation ran (e.g. t3, claude-code, codex)")
+    p_rec.add_argument("--t3-task", help="T3 Code delegate_task id (recorded with --host t3)")
     p_rec.add_argument("--level", help="complexity level of this delegation (default: from routes.json)")
     p_rec.add_argument("--signals", help="comma-separated complexity signals (default: from routes.json)")
     p_rec.add_argument("--step", help="with --orchestrator: demand step in which the turn happened")
@@ -7759,6 +8298,8 @@ def main() -> int:
         return record_orchestrator(args)  # on every turn: without loading the catalog or the configuration
     if command == "migrate":
         return migrate_command(args.apply, args.json)
+    if command == "host":
+        return host_command(load_config(), args)
     if command == "record" and not (args.agent and args.label):
         print(json.dumps({"ok": False, "error": "record needs --agent and --label (or --orchestrator)"}))
         return 1
@@ -7831,17 +8372,25 @@ def main() -> int:
                 print(f"  {k:<15} {v}")
         return 0
     if command == "install":
-        if not args.provider:  # both stay the same: whoever has Codex installed updates both at once
-            args.provider = "all" if load_manifest().get("codex") else "claude"
+        manifest_now = load_manifest()
+        targets = (args.provider,) if args.provider else tuple(
+            p for p in ("claude", "codex", "gemini") if p == "claude" or manifest_now.get(p)
+        )
+        if "all" in targets:
+            targets = ("claude", "codex", "gemini")
         heading("Run-time state (.aidw)" + (" (dry-run)" if args.dry_run else ""))
         ok = sync_runtime(cfg, catalog, args.dry_run, Report())  # runtime.json for the guard and the mods
-        if args.provider in ("claude", "all"):
+        if "claude" in targets:
             ok = install(cfg, catalog, args.dry_run, args.force, args.skip_cli, args.mcp) and ok
-        if args.provider in ("codex", "all"):
+        if "codex" in targets:
             ok = install_codex(cfg, catalog, args.dry_run, args.force) and ok
+        if "gemini" in targets:
+            ok = install_gemini(cfg, catalog, args.dry_run, args.force) and ok
         return 0 if ok else 1
     if command == "uninstall":
         ok = True
+        if args.provider in ("gemini", "all"):
+            ok = uninstall_gemini(args.dry_run) and ok
         if args.provider in ("codex", "all"):
             ok = uninstall_codex(args.dry_run) and ok
         if args.provider in ("claude", "all"):
@@ -7861,6 +8410,8 @@ def main() -> int:
         return status_command(cfg, catalog, args.json)
     if command == "doctor":
         return 0 if doctor(cfg, catalog) else 1
+    if command == "guard":
+        return guard_command(cfg, args)
     if command == "models":
         return models_command(cfg, catalog, args)
     if command == "route":

@@ -12,6 +12,7 @@ reference tests are skipped.
 """
 from __future__ import annotations
 
+import argparse
 import contextlib
 import difflib
 import hashlib
@@ -83,7 +84,14 @@ def make_sandbox(tmp: Path, provider: str, mode: str, context: str, copy_context
 def run_aidw(root: Path, *args: str, env_extra: dict | None = None) -> subprocess.CompletedProcess:
     env = {**os.environ, "CODEX_HOME": str(root.parent / "codex-home"), "PYTHONIOENCODING": "utf-8",
            "CLAUDE_CONFIG_DIR": str(root.parent / "claude-home"),  # never the real ~/.claude
-           "AIDW_CODEX_SKILLS_DIR": str(root.parent / "agents-skills"), **(env_extra or {})}  # nor ~/.agents
+           "AIDW_CODEX_SKILLS_DIR": str(root.parent / "agents-skills"),
+           "GEMINI_HOME": str(root.parent / "gemini-home"),
+           "AIDW_GEMINI_EXTENSIONS_DIR": str(root.parent / "gemini-extensions")}
+    for k, v in (env_extra or {}).items():
+        if v is None:
+            env.pop(k, None)
+        else:
+            env[k] = v
     return subprocess.run([sys.executable, str(root / "aidw.py"), *args], cwd=root, env=env,
                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
 
@@ -1361,7 +1369,7 @@ class SessionModeTest(unittest.TestCase):
             hooks = json.loads(files["plugins/aidw/hooks/hooks.json"])["hooks"]
             self.assertEqual(set(hooks), {"PreToolUse", "UserPromptSubmit", "SessionStart", "WorktreeCreate",
                                           "WorktreeRemove"})
-            self.assertEqual(hooks["SessionStart"][0]["matcher"], "compact|resume")
+            self.assertEqual(hooks["SessionStart"][0]["matcher"], "startup|compact|resume")
             self.assertIn("aidw_guard.py", hooks["UserPromptSubmit"][0]["hooks"][0]["command"])
             # Claude Code mods: their own plugin in the marketplace, without the tests, with this machine's AiDW root
             self.assertEqual(plug["mods"]["plugin"], "aidw-mods")
@@ -2485,6 +2493,280 @@ class RoutingAndRulerTest(unittest.TestCase):
             self.assertEqual((row["delegations"], row["review_rounds"], row["kept_findings"], row["discarded_findings"]),
                              (1, 1, 1, 1))
             self.assertGreater(row["cost_usd"], 0)
+
+
+class Phase5AdaptersAndT3Test(unittest.TestCase):
+    """Plan v4 (F5): host detection, SessionStart T3 hook, worktree guard (snapshot/check), provider adapters
+    (Claude, Codex, Gemini), cross-provider executor outside T3, Gemini CLI extension install/uninstall,
+    t3-capabilities.json autoload and record --host t3 --t3-task."""
+
+    def test_host_detection_and_session_start_hook(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            run_aidw(root, "apply")
+            clean_env = {"T3CODE_THREAD_ID": None, "CLAUDE_CODE_ENTRYPOINT": None, "CLAUDECODE": None,
+                         "CODEX_THREAD_ID": None, "GEMINI_CLI": None, "GEMINI_SESSION_ID": None}
+
+            p_t3 = run_aidw(root, "host", env_extra={**clean_env, "T3CODE_THREAD_ID": "th-1", "CLAUDECODE": "1",
+                                                     "CLAUDE_CODE_ENTRYPOINT": "t3-code"})
+            self.assertEqual(p_t3.returncode, 0, p_t3.stderr)
+            self.assertEqual(json.loads(p_t3.stdout),
+                             {"host": "t3-code", "provider": "claude", "surface": "t3-code", "thread": "th-1"})
+
+            p_cc = run_aidw(root, "host", env_extra={**clean_env, "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli"})
+            self.assertEqual(json.loads(p_cc.stdout), {"host": "claude-code", "provider": "claude", "surface": "cli"})
+
+            p_cx = run_aidw(root, "host", env_extra={**clean_env, "CODEX_THREAD_ID": "cx-1"})
+            self.assertEqual(json.loads(p_cx.stdout)["provider"], "codex")
+
+            p_gm = run_aidw(root, "host", env_extra={**clean_env, "GEMINI_CLI": "1"})
+            self.assertEqual((json.loads(p_gm.stdout)["host"], json.loads(p_gm.stdout)["provider"]), ("gemini", "gemini"))
+
+            # SessionStart hook: injects T3 host line inside T3 Code, nothing outside T3 Code
+            payload = json.dumps({"hook_event_name": "SessionStart", "source": "startup", "session_id": "s-new"})
+            env_in = {**os.environ, "T3CODE_THREAD_ID": "th-1", "CLAUDE_CODE_ENTRYPOINT": "t3-code"}
+            hook_in = subprocess.run([sys.executable, str(root / "aidw_guard.py")], input=payload, cwd=root,
+                                     env=env_in, capture_output=True, text=True)
+            self.assertEqual(hook_in.returncode, 0)
+            ctx_line = json.loads(hook_in.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("AiDW host: T3 Code", ctx_line)
+            self.assertIn("t3-capabilities.json", ctx_line)
+
+            env_out = {k: v for k, v in os.environ.items()
+                       if k not in ("T3CODE_THREAD_ID", "CLAUDE_CODE_ENTRYPOINT")}
+            hook_out = subprocess.run([sys.executable, str(root / "aidw_guard.py")], input=payload, cwd=root,
+                                      env=env_out, capture_output=True, text=True)
+            self.assertEqual((hook_out.returncode, hook_out.stdout.strip()), (0, ""), "silent outside T3 Code")
+
+    def test_guard_snapshot_and_check_catches_edits(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            wt_dir = Path(tmp).resolve() / "repo"
+            wt_dir.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=wt_dir, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=wt_dir, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=wt_dir, check=True)
+            (wt_dir / "app.txt").write_text("v1\n", encoding="utf-8")
+            subprocess.run(["git", "add", "app.txt"], cwd=wt_dir, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=wt_dir, check=True)
+            demand = root / "contexts" / "exemplo" / "demandas" / "us-55"
+            demand.mkdir(parents=True)
+
+            snap = run_aidw(root, "guard", "snapshot", "--worktree", str(wt_dir), "--demand", str(demand), "--json")
+            self.assertEqual(snap.returncode, 0, snap.stdout + snap.stderr)
+            self.assertTrue(json.loads(snap.stdout)["ok"])
+
+            ok = run_aidw(root, "guard", "check", "--worktree", str(wt_dir), "--demand", str(demand), "--json")
+            self.assertEqual(ok.returncode, 0)
+            self.assertEqual(json.loads(ok.stdout)["changed"], False)
+
+            (wt_dir / "app.txt").write_text("v2 edited by reviewer\n", encoding="utf-8")
+            bad = run_aidw(root, "guard", "check", "--worktree", str(wt_dir), "--demand", str(demand), "--json")
+            self.assertEqual(bad.returncode, 1)
+            data = json.loads(bad.stdout)
+            self.assertEqual((data["changed"], data["state"]), (True, "agent_wrote"))
+
+    def test_provider_adapter_contracts_claude_codex_gemini(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            self.assertEqual(run_aidw(root, "apply").returncode, 0)
+            aidw = load_aidw(root)
+            cfg, catalog = aidw.load_config(), aidw.load_catalog()
+            rep = aidw.Report(quiet=True)
+            ctx = aidw.load_context(cfg, rep)
+            resolved = aidw.resolve(cfg, catalog, ctx, aidw.available_skills(ctx, rep), rep)
+            servers = aidw.resolve_mcp(cfg, rep)
+            demand = root / "contexts" / "exemplo" / "demandas" / "us-70"
+            demand.mkdir(parents=True)
+            ns = argparse.Namespace(demand=str(demand), max_turns=None, timeout=60)
+
+            # Claude adapter: read-only denies Edit/Write; coder allows them; parses stream-json result
+            c_rev, _, _ = aidw.build_claude_cmd(resolved["reviewer"], "reviewer", resolved["reviewer"]["model"],
+                                                "high", "review", ns, ctx, cfg, servers, exe="claude")
+            self.assertIn("--disallowedTools", c_rev)
+            self.assertIn("--effort", c_rev)
+            c_dev, _, _ = aidw.build_claude_cmd(resolved["coder"], "coder", resolved["coder"]["model"],
+                                                "high", "code", ns, ctx, cfg, servers, exe="claude")
+            self.assertNotIn("--disallowedTools", c_dev)
+            c_out = aidw.parse_claude_output(
+                json.dumps({"type": "result", "is_error": False, "result": 'ok\n{"state": "review_approved"}',
+                            "num_turns": 4, "duration_ms": 5000, "total_cost_usd": 0.12,
+                            "usage": {"input_tokens": 100, "cache_creation_input_tokens": 50,
+                                      "cache_read_input_tokens": 200, "output_tokens": 80}}) + "\n",
+                "", 0, 5)
+            self.assertEqual((c_out["ok"], c_out["tokens_in"], c_out["tokens_out"], c_out["turns"]),
+                             (True, 350, 80, 4))
+
+            # Codex adapter: read-only uses `-s read-only`; coder uses `-s workspace-write`; parses JSONL
+            codex_model = {"model_id": "gpt-6.2-sol", "name": "GPT Sol", "efforts": ["low", "medium", "high"]}
+            x_rev, x_in, x_last = aidw.build_codex_cmd(resolved["reviewer"], "reviewer", codex_model,
+                                                       "high", "review", ns, ctx, cfg, servers, exe="codex")
+            self.assertEqual(x_rev[x_rev.index("-s") + 1], "read-only")
+            self.assertIn("# Agent definition", x_in)
+            x_dev, _, _ = aidw.build_codex_cmd(resolved["coder"], "coder", codex_model,
+                                               "high", "code", ns, ctx, cfg, servers, exe="codex")
+            self.assertEqual(x_dev[x_dev.index("-s") + 1], "workspace-write")
+            x_out = aidw.parse_codex_output(
+                "\n".join([
+                    json.dumps({"type": "thread.started", "thread_id": "t-1"}),
+                    json.dumps({"type": "turn.completed", "usage": {"input_tokens": 500, "output_tokens": 120,
+                                                                    "reasoning_output_tokens": 30}}),
+                    json.dumps({"item": {"type": "agent_message", "text": 'done\n{"state": "review_approved"}'}}),
+                ]), "", 0, 8, x_last)
+            self.assertEqual((x_out["ok"], x_out["tokens_in"], x_out["tokens_out"], x_out["turns"]),
+                             (True, 500, 150, 1))
+
+            # Gemini adapter: read-only uses `--approval-mode plan`; coder omits it; parses Gemini CLI JSON
+            gem_model = {"model_id": "gemini-4-neon", "name": "Gemini Neon", "efforts": ["low", "medium", "high"]}
+            g_rev, g_in, _ = aidw.build_gemini_cmd(resolved["reviewer"], "reviewer", gem_model,
+                                                   "high", "review", ns, ctx, cfg, servers, exe="gemini")
+            self.assertIn("--approval-mode", g_rev)
+            self.assertEqual(g_rev[g_rev.index("--approval-mode") + 1], "plan")
+            self.assertEqual(g_rev[g_rev.index("-m") + 1], "gemini-4-neon")
+            self.assertIn("# Agent definition", g_in)
+            g_dev, _, _ = aidw.build_gemini_cmd(resolved["coder"], "coder", gem_model,
+                                                "high", "code", ns, ctx, cfg, servers, exe="gemini")
+            self.assertNotIn("--approval-mode", g_dev)
+            g_out = aidw.parse_gemini_output(json.dumps({
+                "session_id": "g-1",
+                "response": 'all good\n{"state": "review_approved"}',
+                "stats": {"models": {"gemini-4-neon": {
+                    "api": {"totalRequests": 3},
+                    "tokens": {"prompt": 1000, "cached": 400, "candidates": 200, "thoughts": 50},
+                }}},
+            }), "", 0, 6)
+            self.assertEqual((g_out["ok"], g_out["tokens_in"], g_out["tokens_out"], g_out["turns"]),
+                             (True, 1400, 250, 3))
+
+    def test_cross_provider_executor_and_read_only_guard(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            self.assertEqual(run_aidw(root, "apply").returncode, 0)
+            aidw = load_aidw(root)
+            wt_dir = Path(tmp).resolve() / "wt-repo"
+            wt_dir.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=wt_dir, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=wt_dir, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=wt_dir, check=True)
+            (wt_dir / "file.cs").write_text("class A {}\n", encoding="utf-8")
+            subprocess.run(["git", "add", "file.cs"], cwd=wt_dir, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=wt_dir, check=True)
+            demand = root / "contexts" / "exemplo" / "demandas" / "us-71"
+            demand.mkdir(parents=True)
+            task = demand / "task-reviewer-e1.md"
+            task.write_text("Review E1.\n", encoding="utf-8")
+
+            gemini_json = json.dumps({
+                "session_id": "gem-99",
+                "response": 'Looks clean.\n{"state": "review_approved"}',
+                "stats": {"models": {"gemini-4-neon": {
+                    "api": {"totalRequests": 2},
+                    "tokens": {"prompt": 800, "cached": 200, "candidates": 150, "thoughts": 0},
+                }}},
+            })
+            args = argparse.Namespace(provider="gemini", agent="reviewer", model="gemini-4-neon", effort="high",
+                                      task=str(task), demand=str(demand), worktree=str(wt_dir), label="e1-r1",
+                                      max_turns=None, timeout=60)
+            cfg, catalog = aidw.load_config(), aidw.load_catalog()
+
+            real_run = subprocess.run
+
+            def fake_run_clean(cmd, **kw):
+                if cmd[0] == "git":
+                    return real_run(cmd, **kw)
+                return subprocess.CompletedProcess(cmd, 0, stdout=gemini_json, stderr="")
+
+            buf = io.StringIO()
+            with unittest.mock.patch.object(aidw.shutil, "which", return_value="gemini"), \
+                 unittest.mock.patch.object(aidw.subprocess, "run", side_effect=fake_run_clean), \
+                 contextlib.redirect_stdout(buf):
+                rc = aidw.delegate(cfg, catalog, args)
+            out = json.loads(buf.getvalue())
+            self.assertEqual((rc, out["provider"], out["model"], out["state"], out["guard"]["changed"]),
+                             (0, "gemini", "gemini-4-neon", "review_approved", False))
+            self.assertIn("gemini-4-neon", (demand / "metrics.md").read_text(encoding="utf-8"))
+
+            # If a read-only cross-provider agent edits the worktree, the guard overrides state to `agent_wrote`
+            def fake_run_dirty(cmd, **kw):
+                if cmd[0] == "git":
+                    return real_run(cmd, **kw)
+                (wt_dir / "file.cs").write_text("class A { /* oops */ }\n", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, stdout=gemini_json, stderr="")
+
+            buf2 = io.StringIO()
+            with unittest.mock.patch.object(aidw.shutil, "which", return_value="gemini"), \
+                 unittest.mock.patch.object(aidw.subprocess, "run", side_effect=fake_run_dirty), \
+                 contextlib.redirect_stdout(buf2):
+                rc2 = aidw.delegate(cfg, catalog, args)
+            out2 = json.loads(buf2.getvalue())
+            self.assertEqual((rc2, out2["state"], out2["guard"]["changed"]), (1, "agent_wrote", True))
+
+    def test_gemini_extension_install_uninstall_and_t3_record(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            gem_home = root.parent / "gemini-home"
+            gem_home.mkdir(parents=True)
+            (gem_home / "models_cache.json").write_text(json.dumps({
+                "models": ["gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"]
+            }), encoding="utf-8")
+
+            # Install Gemini CLI extension
+            inst = run_aidw(root, "install", "--provider", "gemini")
+            self.assertEqual(inst.returncode, 0, inst.stdout + inst.stderr)
+            ext = root.parent / "gemini-extensions" / "aidw"
+            ext_json = json.loads((ext / "gemini-extension.json").read_text(encoding="utf-8"))
+            self.assertEqual((ext_json["name"], ext_json["contextFileName"]), ("aidw", "GEMINI.md"))
+            self.assertIn("playwright", ext_json["mcpServers"])
+            self.assertTrue((ext / "GEMINI.md").is_file())
+            self.assertEqual(len(list((ext / "agents").glob("*.md"))), 6, "6 base agents in Gemini extension")
+            self.assertIn("model: gemini-4-neon", (ext / "agents" / "reviewer.md").read_text(encoding="utf-8"))
+
+            # Outside T3, profile `work` routes reviewer to Gemini via `executor` using gemini-home/models_cache.json
+            (root / "aidw.config.toml").write_text(
+                '[ui]\nlanguage = "en"\n[workspace]\nproject_dirs = []\n'
+                '[execution]\nprofile = "work"\nproviders = ["claude", "gemini"]\n', encoding="utf-8")
+            wt = WorktreeTest()
+            clean_env = {"T3CODE_THREAD_ID": None, "CLAUDE_CODE_ENTRYPOINT": None}
+            p_rt = run_aidw(root, "route", "--role", "reviewer", "--host", "claude-code", "--chat-provider", "claude",
+                            "--no-save", "--json", env_extra=clean_env)
+            self.assertEqual(p_rt.returncode, 0, p_rt.stdout + p_rt.stderr)
+            rt_out = json.loads(p_rt.stdout)
+            self.assertEqual((rt_out["provider"], rt_out["model_id"], rt_out["method"]),
+                             ("gemini", "gemini-4-neon", "executor"))
+
+            # Inside T3, saving t3-capabilities.json in state_dir auto-loads without --capabilities
+            state_dir = root / "contexts" / "exemplo" / "demandas"
+            state_dir.mkdir(parents=True, exist_ok=True)
+            (state_dir / "t3-capabilities.json").write_text(json.dumps({
+                "providers": [
+                    {"provider": "claudeAgent", "providerInstanceId": "claudeAgent", "canRunChildTask": True,
+                     "models": [{"id": "opus"}, {"id": "sonnet"}, {"id": "haiku"}]},
+                    {"provider": "antigravity", "providerInstanceId": "antigravity", "canRunChildTask": True,
+                     "models": [{"id": "gemini-4.5-carbon"}, {"id": "gemini-4.5-neon"}, {"id": "gemini-4.5-hydrogen"}]},
+                ]
+            }), encoding="utf-8")
+            p_t3 = run_aidw(root, "route", "--role", "reviewer", "--host", "t3-code", "--chat-provider", "claude",
+                            "--no-save", "--json")
+            t3_out = json.loads(p_t3.stdout)
+            self.assertEqual((t3_out["provider"], t3_out["model_id"], t3_out["method"]),
+                             ("gemini", "gemini-4.5-neon", "t3"))
+
+            # `record --host t3 --t3-task --provider gemini` formats header with provider and never estimates tokens
+            demand = state_dir / "us-88"
+            demand.mkdir(parents=True)
+            code, rec = wt.aidw_json(root, "record", "--agent", "reviewer", "--provider", "gemini",
+                                     "--model", "gemini-4.5-neon", "--effort", "high", "--host", "t3",
+                                     "--t3-task", "t3-task-42", "--demand", str(demand), "--label", "e1-r1",
+                                     "--state", "review_approved")
+            self.assertEqual(code, 0, rec)
+            self.assertEqual(rec["header"], "## Reviewer - gemini-4.5-neon High")
+            self.assertIn("no usage reported", rec["resumo"])
+            self.assertIn("t3:t3-task-42", rec["resumo"])
+
+            # Uninstall Gemini extension cleanly
+            uninst = run_aidw(root, "uninstall", "--provider", "gemini")
+            self.assertEqual(uninst.returncode, 0, uninst.stdout + uninst.stderr)
+            self.assertFalse(ext.exists(), "Gemini extension removed cleanly")
 
 
 if __name__ == "__main__":

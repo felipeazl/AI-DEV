@@ -212,6 +212,7 @@ to `IMPLEMENT`), `CODE_REVIEW` and `QA_TEST` (outside the AiDW: wait for the use
 | `pr_review_done` | `FINAL_REVIEW` | someone else's PR: the user chooses what to publish |
 | `final_review_approved` | `DONE` |  |
 | `policy_requires_approval` | `HUMAN_APPROVAL` | locked action (commit, push, write SQL...) |
+| `agent_wrote` | `HUMAN_APPROVAL` | a read-only cross-provider agent modified the worktree: show the diff to the user |
 
 # SHOWING RESULTS
 
