@@ -38,6 +38,8 @@ cross-provider execution inside **T3 Code** (or via CLI adapters outside T3).
   2. `orchestrator_capabilities` is cached to `state/t3-capabilities.json`, which `aidw.py models` and `aidw.py route` read automatically.
   3. For read-only roles (`explorer`, `planner`, `reviewer`, `qa`), the orchestrator takes `aidw.py guard snapshot` before `delegate_task` and runs `aidw.py guard check` after — if modified, it returns `state: "agent_wrote"` (`HUMAN_APPROVAL`).
   4. `aidw.py record --host t3 --t3-task <id> --provider <p>` records the delegation in `metrics.md`.
+  5. `worktree create`, `worktree remove`, and `worktree sync-t3` sync the demand's worktrees (front, back, etc.) into
+     the T3 project's `trackedFolders` so live diffs appear in T3 Code's sidebar without opening another editor.
 - **Another provider outside T3 Code (`executor`):**
   The orchestrator runs `aidw.py delegate --provider <claude|codex|gemini> --worktree <wt> ...`. Uniform provider
   adapters execute `claude -p --disallowedTools ...`, `codex exec -s read-only`, or `gemini -p --approval-mode plan`,

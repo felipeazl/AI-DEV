@@ -87,6 +87,9 @@ def run_aidw(root: Path, *args: str, env_extra: dict | None = None) -> subproces
            "AIDW_CODEX_SKILLS_DIR": str(root.parent / "agents-skills"),
            "GEMINI_HOME": str(root.parent / "gemini-home"),
            "AIDW_GEMINI_EXTENSIONS_DIR": str(root.parent / "gemini-extensions")}
+    for k in ("T3_ACP_MCP_CALL", "T3_ACP_MCP_NODE", "T3_ACP_MCP_ENTRYPOINT", "T3_ACP_MCP_ENDPOINT",
+              "T3_ACP_MCP_AUTHORIZATION"):
+        env.pop(k, None)
     for k, v in (env_extra or {}).items():
         if v is None:
             env.pop(k, None)
@@ -735,9 +738,18 @@ class WorktreeTest(unittest.TestCase):
         (repo / "node_modules" / "lib" / "index.js").write_text("// dependency\n", encoding="utf-8")
         return repo
 
-    def aidw_json(self, root: Path, *args: str, stdin: str | None = None) -> tuple[int, dict | str]:
+    def aidw_json(self, root: Path, *args: str, stdin: str | None = None,
+                  env_extra: dict | None = None) -> tuple[int, dict | str]:
         env = {**os.environ, "PYTHONIOENCODING": "utf-8", "CLAUDE_CONFIG_DIR": str(root.parent / "claude-home"),
                "CODEX_HOME": str(root.parent / "codex-home"), "AIDW_CODEX_SKILLS_DIR": str(root.parent / "agents-skills")}
+        for k in ("T3_ACP_MCP_CALL", "T3_ACP_MCP_NODE", "T3_ACP_MCP_ENTRYPOINT", "T3_ACP_MCP_ENDPOINT",
+                  "T3_ACP_MCP_AUTHORIZATION"):
+            env.pop(k, None)
+        for k, v in (env_extra or {}).items():
+            if v is None:
+                env.pop(k, None)
+            else:
+                env[k] = v
         proc = subprocess.run([sys.executable, str(root / "aidw.py"), *args], cwd=root, env=env, input=stdin,
                               capture_output=True, text=True, encoding="utf-8", timeout=120)
         try:
@@ -1186,6 +1198,113 @@ class WorktreeTest(unittest.TestCase):
             self.assertEqual(code, 1, err)
             self.assertIn("could not check", err["error"])
             self.assertTrue(path.is_dir(), "a git failure never removes the worktree")
+
+    def test_worktree_list_handles_broken_worktree_error(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            broken_dir = tmp / "wt" / "us-broken" / "App"
+            broken_dir.mkdir(parents=True)
+            reg_file = root / "contexts" / "exemplo" / "demandas"
+            # state/worktrees.json lives under ROOT / state / worktrees.json
+            state_dir = root / "state"
+            state_dir.mkdir(parents=True, exist_ok=True)
+            (state_dir / "worktrees.json").write_text(json.dumps({
+                "worktrees": [{
+                    "demand": "us-broken", "repo": str(tmp / "repos" / "App"),
+                    "path": broken_dir.as_posix(), "branch": "feature/broken",
+                    "base": "origin/main", "links": [], "outside_links": [],
+                    "status": "active", "context": "exemplo", "layout": "demanda",
+                }]
+            }), encoding="utf-8")
+            proc = run_aidw(root, "worktree", "list")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("us-broken", proc.stdout)
+            self.assertIn("could not check", proc.stdout)
+
+    def test_t3_tracked_folders_sync_on_create_remove_and_sync_cmd(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            app_back = self.make_repo(tmp)
+            app_front = tmp / "repos" / "App.Front"
+            app_front.mkdir(parents=True)
+            git(app_front, "init", "-q", "-b", "main")
+            (app_front / "index.ts").write_text("export const x = 1;\n", encoding="utf-8")
+            git(app_front, "add", ".")
+            git(app_front, "commit", "-q", "-m", "initial")
+
+            t3_state = tmp / "t3-projects.json"
+            t3_state.write_text(json.dumps({
+                "projects": [{
+                    "id": "proj-1", "title": "AiDW-Test", "workspaceRoot": str(root),
+                    "trackedFolders": [
+                        {"path": str(root / "contexts" / "exemplo"), "name": "exemplo", "discovered": True},
+                    ],
+                }]
+            }), encoding="utf-8")
+            mock_py = tmp / "mock_t3_mcp.py"
+            mock_py.write_text(
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                f"state_path = Path({repr(str(t3_state))})\n"
+                "req = json.loads(sys.stdin.read())\n"
+                "name, args = req['name'], req.get('arguments') or {}\n"
+                "data = json.loads(state_path.read_text(encoding='utf-8'))\n"
+                "if name == 't3_project_list':\n"
+                "    out = data\n"
+                "elif name == 't3_project_update':\n"
+                "    pid = args['projectId']\n"
+                "    for p in data['projects']:\n"
+                "        if p['id'] == pid:\n"
+                "            p['trackedFolders'] = args['trackedFolders']\n"
+                "    state_path.write_text(json.dumps(data), encoding='utf-8')\n"
+                "    out = {'ok': True}\n"
+                "else:\n"
+                "    raise SystemExit(1)\n"
+                "print(json.dumps({'content': [], 'structuredContent': out, 'isError': False}))\n",
+                encoding="utf-8")
+            if os.name == "nt":
+                mock_cmd = tmp / "mock_t3_mcp.cmd"
+                mock_cmd.write_text(f'@echo off\r\n"{sys.executable}" "{mock_py}" %*\r\n', encoding="utf-8")
+            else:
+                mock_cmd = mock_py
+                os.chmod(mock_cmd, 0o755)
+
+            t3_env = {"T3CODE_THREAD_ID": "t-1", "T3_ACP_MCP_CALL": str(mock_cmd)}
+            code1, wt1 = self.aidw_json(root, "worktree", "create", "--repo", str(app_back),
+                                        "--demand", "us-77", "--json", env_extra=t3_env)
+            self.assertEqual(code1, 0, wt1)
+            self.assertTrue(wt1["t3_tracked"]["synced"], wt1)
+
+            code2, wt2 = self.aidw_json(root, "worktree", "create", "--repo", str(app_front),
+                                        "--demand", "us-77", "--json", env_extra=t3_env)
+            self.assertEqual(code2, 0, wt2)
+            self.assertTrue(wt2["t3_tracked"]["synced"], wt2)
+
+            folders = json.loads(t3_state.read_text(encoding="utf-8"))["projects"][0]["trackedFolders"]
+            self.assertEqual([f["name"] for f in folders], ["exemplo", "us-77/Aplicação", "us-77/App.Front"])
+            self.assertEqual(folders[0], {"path": str(root / "contexts" / "exemplo"), "name": "exemplo"},
+                             "existing trackedFolder is preserved without readonly keys like discovered")
+
+            # Re-running sync-t3 is idempotent (no duplicates)
+            code_idemp, res_idemp = self.aidw_json(root, "worktree", "sync-t3", "--demand", "us-77", "--json",
+                                                   env_extra=t3_env)
+            self.assertEqual((code_idemp, res_idemp["changed"], res_idemp["added"]), (0, False, []))
+
+            # Removing one repository detaches only that repository from T3 trackedFolders
+            code_rm, res_rm = self.aidw_json(root, "worktree", "remove", "us-77", "--repo", str(app_back),
+                                             "--json", env_extra=t3_env)
+            self.assertEqual(code_rm, 0, res_rm)
+            folders_after = json.loads(t3_state.read_text(encoding="utf-8"))["projects"][0]["trackedFolders"]
+            self.assertEqual([f["name"] for f in folders_after], ["exemplo", "us-77/App.Front"])
+
+            # Without ACP bridge in shell, sync-t3 inside T3 reports needs_mcp with exact add entries
+            code_nm, res_nm = self.aidw_json(root, "worktree", "sync-t3", "--demand", "us-77", "--json",
+                                             env_extra={"T3CODE_THREAD_ID": "t-1"})
+            self.assertEqual(code_nm, 0, res_nm)
+            self.assertTrue(res_nm["needs_mcp"], res_nm)
+            self.assertEqual([a["name"] for a in res_nm["add"]], ["us-77/App.Front"])
 
 
 class SessionModeTest(unittest.TestCase):

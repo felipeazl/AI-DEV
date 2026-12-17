@@ -58,6 +58,7 @@ Worktrees criados antes da pasta por demanda, em `<root>/<repo>/<demanda>`, cont
 | Vários repositórios, app desktop | a pasta da demanda |
 | Sem worktree (só leitura, ou repositórios usados no lugar, como numa demanda importada), app desktop | a pasta de estado da demanda (`<state_dir>/<id>`), que toda demanda tem |
 | Terminal do Claude | `EnterWorktree` com o id da demanda |
+| T3 Code | fica no projeto do T3; `worktree create` e `worktree sync-t3` adicionam todas as worktrees da demanda em `trackedFolders` |
 | Codex | não muda de pasta: todo comando e toda tarefa usam o caminho absoluto do worktree |
 | Chat já na pasta da demanda ou num worktree dela | fica onde está |
 | Chat aberto na raiz do AiDW | entra no worktree da demanda (com vários, no primeiro criado) |
@@ -85,6 +86,7 @@ outra coisa, tudo na mesma sessão. O orquestrador também troca quando você pe
 
 - **App desktop:** usa o `change_directory` do app, e o painel segue.
 - **Terminal:** `ExitWorktree` e `EnterWorktree` com `<demanda>/<pasta>`; `exit` volta para onde a sessão abriu.
+- **T3 Code:** `worktree create` (e `/aidw diff` / `worktree sync-t3 --demand <id>`) adiciona todas as worktrees ativas da demanda às `trackedFolders` do projeto no T3 Code, exibindo os diffs ao vivo (ex.: back e front juntos) direto no app, sem precisar abrir VS Code ou Visual Studio.
 - **Codex:** não disponível (não há como mudar a pasta da sessão).
 
 Sem worktrees (repositórios usados no lugar), o `/aidw diff` percorre os `repos` do `demand.json` e o `exit` volta para

@@ -68,7 +68,7 @@ Sem comando, o `aidw.py` roda o `setup`. Os comandos com `--json` imprimem a sa�
 | `demand show <id>` · `demand list [--active] [--stale-days N]` | Consulta o estado; `--active` agrupa as não concluídas (sua vez, esperando fora do AiDW, pausadas, paradas há mais de N dias, padrão 14) |
 | `session bind [--mode <modo>] [--request <texto>] [--demand <id>]` · `session unbind` | Põe esta sessão do Claude Code no (ou tira do) modo orquestrador e liga a demanda que ela conduz; o roteador do `/aidw` roda com o modo que escolheu (a sessão retoma nesse modo depois de uma compactação); `--session` substitui o `$CLAUDE_CODE_SESSION_ID` |
 | `worktree create --repo <pasta> --demand <id> [--slug s] [--base b] [--pr n]` | Worktree da demanda, branch e junctions (idempotente); `--pr` cria o worktree só leitura da PR de outra pessoa |
-| `worktree list` · `inspect <id ou pasta>` · `remove <id ou pasta>` · `cleanup` | Situação, remoção segura (`--repo` quando a demanda tem vários) e limpeza do registro |
+| `worktree list` · `inspect <id ou pasta>` · `remove <id ou pasta>` · `cleanup` · `sync-t3 [--demand <id>] [--remove]` | Situação, remoção segura (`--repo` quando a demanda tem vários), limpeza do registro e sincronização das worktrees nas `trackedFolders` do T3 Code |
 
 Opções do `demand set`:
 

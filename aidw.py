@@ -2978,6 +2978,12 @@ def cross_provider_delegation_section(global_mode: bool = False) -> str:
         "(never estimate tokens).",
         "5. On failure (missing JSON, provider error, quota), retry once with a named reason on the next available "
         "provider of the profile.", "",
+        "**Worktrees in T3 Code's Files/Diff sidebar:** `worktree create` and `worktree remove` automatically sync the "
+        "demand's worktrees into the T3 project's `trackedFolders` when the ACP bridge is active. When creating or "
+        f"resuming a demand with worktrees (including multi-repo demands), run `{cmd} worktree sync-t3 --demand "
+        "<id> --json`; if it returns `\"needs_mcp\": true`, call `t3_project_list` via `tool_call`, match this "
+        "workspace's project, and call `t3_project_update` adding the returned `add` items (`{path, name}`) while "
+        "preserving existing `trackedFolders` entries. Detach on `worktree remove` via `--remove`.", "",
         "### Cross-provider outside T3", "",
         "When `route` picks another provider and `method` is `executor` (outside T3 Code), run the background executor:",
         "", "```",
@@ -4024,6 +4030,11 @@ def diff_mode(plugin: str, language: str = DEFAULT_LANGUAGE) -> str:
         "For `exit`, stop there. Then `EnterWorktree` with "
         "`name: \"<demand>/<folder>\"` (e.g. `us-123/App.Front`); the AiDW hook returns the "
         "path. Do not use `path`: Claude only accepts a worktree of the repository where the chat opened.",
+        "   - **In T3 Code:** there is no `change_directory`; run "
+        f"`{aidw} worktree sync-t3 --demand <id> --json` (or `--remove` on `exit`). If it returns "
+        "`\"needs_mcp\": true`, update `trackedFolders` via `t3_project_list` + `t3_project_update` (keeping only "
+        "`path` and `name` and preserving existing entries). All active repositories of the demand then show live "
+        "diffs side by side in T3 Code's Files/Diff sidebar.",
         f"6. Answer in {language_label(language)}, in up to 3 lines: where the chat is now (repository and branch, or the demand folder), "
         "`git -C <path> diff --stat <base>...HEAD` summarized and the next one in the cycle (`/" + plugin + " diff`). "
         "The diff panel shows that repository; in the demand folder it is empty. Orchestrator mode continues: the "
@@ -4675,6 +4686,177 @@ def fresh_base(main: Path, base: str) -> tuple[str, str]:
     return base, f"local branch {base} has commits that are not in {remote}: the base used is the local one"
 
 
+def t3_mcp_call(tool_name: str, arguments: dict) -> tuple[dict | None, str | None]:
+    """Calls a deferred T3 Code MCP tool via T3_ACP_MCP_CALL (Windows) or T3_ACP_MCP_NODE. Best-effort."""
+    if os.environ.get("AIDW_SKIP_T3_SYNC") == "1":
+        return None, "skipped"
+    payload = json.dumps({"name": tool_name, "arguments": arguments}, ensure_ascii=True)
+    call_bin = os.environ.get("T3_ACP_MCP_CALL")
+    node_bin = os.environ.get("T3_ACP_MCP_NODE")
+    try:
+        if call_bin:
+            proc = subprocess.run([call_bin, "tool_call", "-"], input=payload, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=15)
+        elif node_bin:
+            entry = os.environ.get("T3_ACP_MCP_ENTRYPOINT")
+            cmd = [node_bin, *([entry] if entry else []), "acp-mcp-call", "tool_call", payload]
+            proc = subprocess.run(cmd, env={**os.environ, "ELECTRON_RUN_AS_NODE": "1"}, capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace", timeout=15)
+        else:
+            return None, "no_acp_bridge"
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, str(exc)
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout).strip()[-300:] or f"exit {proc.returncode}"
+        return None, err
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        return None, f"invalid T3 MCP JSON: {exc}"
+    if not isinstance(data, dict):
+        return None, "unexpected T3 MCP response"
+    if data.get("isError"):
+        parts = [c.get("text", "") for c in (data.get("content") or []) if isinstance(c, dict)]
+        return None, "\n".join(parts).strip() or "T3 MCP tool error"
+    sc = data.get("structuredContent")
+    if isinstance(sc, dict):
+        return sc, None
+    for item in data.get("content") or []:
+        if isinstance(item, dict) and isinstance(item.get("text"), str):
+            try:
+                parsed = json.loads(item["text"])
+                if isinstance(parsed, dict):
+                    return parsed, None
+            except json.JSONDecodeError:
+                pass
+    return {}, None
+
+
+def t3_find_project(projects: list[dict], target_roots: list[Path]) -> dict | None:
+    """Finds the non-deleted T3 project matching one of `target_roots` by exact workspaceRoot."""
+    seen: list[str] = []
+    for root in target_roots:
+        key = norm_path(root)
+        if key not in seen:
+            seen.append(key)
+    for key in seen:
+        for proj in projects:
+            if not isinstance(proj, dict) or proj.get("deletedAt"):
+                continue
+            ws = proj.get("workspaceRoot")
+            if ws and norm_path(ws) == key:
+                return proj
+    return None
+
+
+def t3_worktree_label(entry: dict) -> str:
+    """Sidebar display name for a worktree tracked folder in T3 Code (`<demand>/<repo-folder>`)."""
+    return f"{entry['demand']}/{wt_folder(entry)}"
+
+
+def t3_sync_tracked_folders(cfg: dict, *, add: list[dict] | None = None, remove: list[str] | None = None,
+                            force: bool = False) -> dict:
+    """Adds/removes worktree paths in the active T3 project's trackedFolders while preserving existing entries."""
+    in_t3 = detect_host(cfg)[0] == "t3-code"
+    if not force and not in_t3:
+        return {"ok": True, "synced": False, "skipped": "outside T3 Code"}
+    norm_add: list[dict[str, str]] = []
+    seen_add: set[str] = set()
+    for item in add or []:
+        p = str(item.get("path") or "").strip()
+        name = str(item.get("name") or "").strip()
+        if not p or not name:
+            continue
+        k = norm_path(p)
+        if k not in seen_add:
+            seen_add.add(k)
+            norm_add.append({"path": os.path.normpath(p), "name": name})
+    remove_keys = {norm_path(p) for p in (remove or []) if p}
+    if not norm_add and not remove_keys:
+        return {"ok": True, "synced": False, "changed": False}
+    listed, err = t3_mcp_call("t3_project_list", {})
+    if listed is None:
+        if err == "no_acp_bridge" and (in_t3 or force):
+            return {"ok": True, "synced": False, "needs_mcp": True, "add": norm_add,
+                    "remove": [os.path.normpath(p) for p in (remove or []) if p]}
+        return {"ok": False, "synced": False, "error": err or "t3_project_list failed"}
+    proj = t3_find_project(listed.get("projects") or [], [Path.cwd(), ROOT])
+    if proj is None:
+        return {"ok": True, "synced": False, "skipped": "no matching T3 project for current workspace"}
+
+    updated: list[dict[str, str]] = []
+    kept_keys: set[str] = set()
+    removed_names: list[str] = []
+    for f in proj.get("trackedFolders") or []:
+        if not isinstance(f, dict) or not f.get("path") or not f.get("name"):
+            continue
+        fk = norm_path(f["path"])
+        if fk in remove_keys:
+            removed_names.append(str(f["name"]))
+            continue
+        if fk not in kept_keys:
+            kept_keys.add(fk)
+            updated.append({"path": str(f["path"]), "name": str(f["name"])})
+    added_names: list[str] = []
+    for item in norm_add:
+        ik = norm_path(item["path"])
+        if ik not in kept_keys:
+            kept_keys.add(ik)
+            updated.append(item)
+            added_names.append(item["name"])
+    if not added_names and not removed_names:
+        return {"ok": True, "synced": True, "changed": False, "project": proj.get("title"),
+                "project_id": proj["id"], "added": [], "removed": [], "tracked_folders": updated}
+    res, err = t3_mcp_call("t3_project_update", {"projectId": proj["id"], "trackedFolders": updated})
+    if res is None:
+        return {"ok": False, "synced": False, "error": err or "t3_project_update failed",
+                "project": proj.get("title")}
+    return {"ok": True, "synced": True, "changed": True, "project": proj.get("title"),
+            "project_id": proj["id"], "added": added_names, "removed": removed_names,
+            "tracked_folders": updated}
+
+
+def worktree_sync_t3(cfg: dict, demand: str = "", remove: bool = False) -> dict:
+    """Syncs active demand worktrees (or removes them / prunes stale ones) in T3 Code's trackedFolders."""
+    reg = load_registry()["worktrees"]
+    if demand:
+        did = demand.strip().lower()
+        hits = [e for e in reg if e["demand"] == did and (remove or (e.get("status") == "active" and Path(e["path"]).is_dir()))]
+        if not hits:
+            return {"ok": False, "error": f"no {'registered' if remove else 'active existing'} worktree found for demand {did!r}"}
+        if remove:
+            return t3_sync_tracked_folders(cfg, remove=[e["path"] for e in hits], force=True)
+        return t3_sync_tracked_folders(
+            cfg, add=[{"path": e["path"], "name": t3_worktree_label(e)} for e in hits], force=True)
+    active = [e for e in reg if e.get("status") == "active" and Path(e["path"]).is_dir()]
+    if remove:
+        wt_root = worktree_root(cfg)
+        active_keys = {norm_path(e["path"]) for e in active}
+        listed, err = t3_mcp_call("t3_project_list", {})
+        if listed is None:
+            if err == "no_acp_bridge":
+                return {"ok": True, "synced": False, "needs_mcp": True, "remove_under": wt_root.as_posix(),
+                        "keep": sorted(active_keys)}
+            return {"ok": False, "synced": False, "error": err or "t3_project_list failed"}
+        proj = t3_find_project(listed.get("projects") or [], [Path.cwd(), ROOT])
+        if proj is None:
+            return {"ok": True, "synced": False, "skipped": "no matching T3 project for current workspace"}
+        stale = [str(f["path"]) for f in (proj.get("trackedFolders") or [])
+                 if isinstance(f, dict) and f.get("path")
+                 and path_inside(f["path"], wt_root) and norm_path(f["path"]) not in active_keys]
+        if not stale:
+            return {"ok": True, "synced": True, "changed": False, "project": proj.get("title"),
+                    "project_id": proj["id"], "added": [], "removed": []}
+        return t3_sync_tracked_folders(cfg, remove=stale, force=True)
+    ctx = load_context(cfg, Report(quiet=True))
+    ctx_name = ctx["name"] if ctx else None
+    scoped = [e for e in active if not ctx_name or e.get("context") == ctx_name]
+    if not scoped:
+        return {"ok": True, "synced": True, "changed": False, "added": [], "removed": []}
+    return t3_sync_tracked_folders(
+        cfg, add=[{"path": e["path"], "name": t3_worktree_label(e)} for e in scoped], force=True)
+
+
 def worktree_create(cfg: dict, repo: str, demand: str, slug: str = "", base: str = "", pr: str = "") -> dict:
     """Creates (or returns, if it exists) the demand's worktree. {ok, path, branch, base, ...} or {ok: False, error}.
     With `pr`: a detached, read-only worktree on the PR already merged into the target, to review someone else's PR."""
@@ -4698,7 +4880,11 @@ def worktree_create(cfg: dict, repo: str, demand: str, slug: str = "", base: str
                 return {"ok": False, "error": f"demand {demand} already has a {main.name} worktree at {e['path']} "
                                               f"({'PR ' + e['pr'] if e.get('pr') else 'branch ' + e['branch']}); "
                                               "one repository per demand: use another demand for this PR"}
-            return {"ok": True, "created": False, **e}
+            t3_res = t3_sync_tracked_folders(cfg, add=[{"path": e["path"], "name": t3_worktree_label(e)}])
+            out = {"ok": True, "created": False, **e}
+            if t3_res.get("synced") or t3_res.get("needs_mcp"):
+                out["t3_tracked"] = t3_res
+            return out
     folder = main.name
     if any(e["demand"] == demand and Path(e["repo"]).name.lower() == folder.lower()
            and norm_path(e["repo"]) != norm_path(main)
@@ -4783,8 +4969,12 @@ def worktree_create(cfg: dict, repo: str, demand: str, slug: str = "", base: str
     save_registry(reg)
     keys = ("repo", "path", "branch", "base", "system") + (("pr", "head", "source") if pr else ())
     demand_file = update_demand_file(ctx, demand, {k: entry[k] for k in keys})
-    return {"ok": True, "created": True, "main_dirty": main_dirty, "warnings": warnings,
-            "demand_file": demand_file.as_posix(), **extra, **entry}
+    t3_res = t3_sync_tracked_folders(cfg, add=[{"path": entry["path"], "name": t3_worktree_label(entry)}])
+    out = {"ok": True, "created": True, "main_dirty": main_dirty, "warnings": warnings,
+           "demand_file": demand_file.as_posix(), **extra, **entry}
+    if t3_res.get("synced") or t3_res.get("needs_mcp"):
+        out["t3_tracked"] = t3_res
+    return out
 
 
 def link_outside(cfg: dict, ctx: dict | None, system: str | None, main: Path, path: Path, warnings: list) -> list[str]:
@@ -4843,7 +5033,7 @@ def worktree_state(e: dict) -> dict:
             "published": published}
 
 
-def worktree_remove(target: str, repo: str | None = None) -> dict:
+def worktree_remove(target: str, repo: str | None = None, cfg: dict | None = None) -> dict:
     """Removes only a clean, integrated worktree (no local changes; commits published or none ahead)."""
     reg = load_registry()
     hits = find_worktree(reg, target, repo)
@@ -4880,9 +5070,13 @@ def worktree_remove(target: str, repo: str | None = None) -> dict:
             for child in children:
                 remove_link(child)  # removes the junction, never deletes through it
             folder.rmdir()
-    return {"ok": True, "path": e["path"], "branch": e["branch"],
-            "note": "PR worktree, no local branch" if e.get("pr") else
-            f"branch {e['branch']} was kept (deleting a branch is a locked action)"}
+    t3_res = t3_sync_tracked_folders(cfg, remove=[e["path"]]) if cfg is not None else {}
+    out = {"ok": True, "path": e["path"], "branch": e["branch"],
+           "note": "PR worktree, no local branch" if e.get("pr") else
+           f"branch {e['branch']} was kept (deleting a branch is a locked action)"}
+    if t3_res.get("synced") or t3_res.get("needs_mcp"):
+        out["t3_tracked"] = t3_res
+    return out
 
 
 def in_demand_folder(e: dict) -> bool:
@@ -4897,7 +5091,7 @@ def wt_folder(e: dict) -> str:
     return p.name if in_demand_folder(e) else p.parent.name
 
 
-def worktree_cleanup() -> dict:
+def worktree_cleanup(cfg: dict | None = None) -> dict:
     """Drops from the registry the worktrees whose folder is gone and runs `git worktree prune` in their repos."""
     reg = load_registry()
     gone = [e for e in reg["worktrees"] if not Path(e["path"]).is_dir()]
@@ -4905,7 +5099,11 @@ def worktree_cleanup() -> dict:
         git_proc(repo, "worktree", "prune")
     reg["worktrees"] = [e for e in reg["worktrees"] if Path(e["path"]).is_dir()]
     save_registry(reg)
-    return {"ok": True, "removed_from_registry": [e["path"] for e in gone]}
+    t3_res = t3_sync_tracked_folders(cfg, remove=[e["path"] for e in gone]) if cfg is not None and gone else {}
+    out = {"ok": True, "removed_from_registry": [e["path"] for e in gone]}
+    if t3_res.get("synced") or t3_res.get("needs_mcp"):
+        out["t3_tracked"] = t3_res
+    return out
 
 
 def project_detect(cfg: dict, path: str) -> dict:
@@ -4989,9 +5187,11 @@ def worktree_command(cfg: dict, args: argparse.Namespace) -> int:
     if action == "create":
         result = worktree_create(cfg, args.repo, args.demand, args.slug or "", args.base or "", args.pr or "")
     elif action == "remove":
-        result = worktree_remove(args.target, args.repo)
+        result = worktree_remove(args.target, args.repo, cfg=cfg)
     elif action == "cleanup":
-        result = worktree_cleanup()
+        result = worktree_cleanup(cfg=cfg)
+    elif action == "sync-t3":
+        result = worktree_sync_t3(cfg, demand=args.demand or "", remove=bool(args.remove))
     elif action == "inspect":
         hits = find_worktree(load_registry(), args.target, args.repo)
         result = ({"ok": True, **hits[0], **worktree_state(hits[0])} if len(hits) == 1 else
@@ -5015,16 +5215,37 @@ def worktree_command(cfg: dict, args: argparse.Namespace) -> int:
                 print(f"        {label}: {result[key]}")
         for w in result.get("warnings", []):
             print(f"[warn]  {w}")
+        if t3t := result.get("t3_tracked"):
+            if t3t.get("synced"):
+                print(f"        T3 project {t3t.get('project')!r}: trackedFolders synced")
+            elif t3t.get("needs_mcp"):
+                print("        T3 Code: add worktree to project trackedFolders via `t3_project_update` (`worktree sync-t3`)")
     elif action == "create":
         print(f"[ok]    worktree {'created' if result['created'] else 'already exists'}: {result['path']}")
         print(f"        branch {result['branch']} (base {result['base']}); junctions: "
               f"{', '.join(result['links'] + result.get('outside_links', [])) or 'none'}")
         for w in result.get("warnings", []):
             print(f"[warn]  {w}")
+        if t3t := result.get("t3_tracked"):
+            if t3t.get("synced"):
+                print(f"        T3 project {t3t.get('project')!r}: trackedFolders synced")
+            elif t3t.get("needs_mcp"):
+                print("        T3 Code: add worktree to project trackedFolders via `t3_project_update` (`worktree sync-t3`)")
     elif action == "remove":
         print(f"[ok]    removed {result['path']}; {result['note']}")
+        if t3t := result.get("t3_tracked"):
+            if t3t.get("synced"):
+                print(f"        T3 project {t3t.get('project')!r}: detached from trackedFolders")
     elif action == "cleanup":
         print(f"[ok]    {len(result['removed_from_registry'])} orphan worktree(s) removed from the registry")
+    elif action == "sync-t3":
+        if result.get("needs_mcp"):
+            print("[info]  no ACP bridge in shell: update T3 `trackedFolders` via `t3_project_list` + `t3_project_update`")
+        elif result.get("skipped"):
+            print(f"[--]    T3 trackedFolders sync skipped: {result['skipped']}")
+        else:
+            print(f"[ok]    T3 project {result.get('project')!r}: added {result.get('added') or 'none'}, "
+                  f"removed {result.get('removed') or 'none'}")
     elif action == "inspect":
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
@@ -5033,6 +5254,8 @@ def worktree_command(cfg: dict, args: argparse.Namespace) -> int:
         for e in result["worktrees"]:
             if not e["exists"]:
                 state = "orphan (folder gone — run `worktree cleanup`)"
+            elif e.get("error"):
+                state = e["error"]
             else:
                 state = ("with changes" if e["dirty"] else "clean") + f", {e['ahead']} ahead of the base" + \
                         (" (published)" if e["ahead"] and e["published"] else "")
@@ -8203,6 +8426,10 @@ def main() -> int:
         w.add_argument("target", help="worktree path or demand id")
         w.add_argument("--repo", help="repository, when the demand has more than one")
     wt.add_parser("cleanup", help="removes from the registry the worktrees whose folder is gone")
+    w_sync = wt.add_parser("sync-t3", help="syncs active demand worktrees into T3 Code project trackedFolders")
+    w_sync.add_argument("--demand", help="demand id (syncs all active worktrees of that demand)")
+    w_sync.add_argument("--remove", action="store_true",
+                        help="detaches the demand's worktrees (or prunes stale ones under worktree root) from T3")
     wt.add_parser("hook-create")  # the plugin's WorktreeCreate/WorktreeRemove hooks (internal use)
     wt.add_parser("hook-remove")
     for w in wt.choices.values():

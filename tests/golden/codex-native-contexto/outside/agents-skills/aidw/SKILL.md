@@ -107,6 +107,8 @@ When `route` picks a provider **different from this chat** and `method` is `t3`:
 4. When it finishes, run `python "<ROOT>/aidw.py" guard check --worktree <wt> --demand <demand dir>` for read-only roles (if `changed: true`, treat the result as `state: "agent_wrote"` → `HUMAN_APPROVAL` and show the diff). Record with `python "<ROOT>/aidw.py" record --agent <name> --provider <route.provider> --model <route.model_id> --effort <route.effort> --host t3 --t3-task <taskId> --demand <demand dir> --label <label> --state <state>` (never estimate tokens).
 5. On failure (missing JSON, provider error, quota), retry once with a named reason on the next available provider of the profile.
 
+**Worktrees in T3 Code's Files/Diff sidebar:** `worktree create` and `worktree remove` automatically sync the demand's worktrees into the T3 project's `trackedFolders` when the ACP bridge is active. When creating or resuming a demand with worktrees (including multi-repo demands), run `python "<ROOT>/aidw.py" worktree sync-t3 --demand <id> --json`; if it returns `"needs_mcp": true`, call `t3_project_list` via `tool_call`, match this workspace's project, and call `t3_project_update` adding the returned `add` items (`{path, name}`) while preserving existing `trackedFolders` entries. Detach on `worktree remove` via `--remove`.
+
 ### Cross-provider outside T3
 
 When `route` picks another provider and `method` is `executor` (outside T3 Code), run the background executor:

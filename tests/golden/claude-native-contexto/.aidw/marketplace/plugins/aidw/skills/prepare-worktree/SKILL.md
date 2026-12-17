@@ -31,11 +31,16 @@ working copy (a hook blocks it). Run it by the absolute path of `aidw.py` shown 
      the Runtime *Session folders* (the active context's folder) with `mcp__ccd_directory__request_directory`, once
      per session, so the plans and reports open in the app.
    - Terminal: `EnterWorktree` with name `<type-id>` (the AiDW hook returns this worktree).
+   - T3 Code: `worktree create` syncs the worktree into the T3 project's `trackedFolders` automatically (or run
+     `worktree sync-t3 --demand <type-id> --json`; if `needs_mcp: true`, add the returned folders via
+     `t3_project_list` + `t3_project_update`, preserving existing entries) so every repository's diff appears live in
+     the app.
    - Every task still names the absolute path of its worktree.
 4. **Validate** with the build command of *Systems*, pointing at the worktree. A failure here is
    environment, not code: report it.
 5. **Hand over** the worktree path and branch in every task (`file:line` and build commands use it).
 6. **Inspect / clean up:** `worktree list`, `worktree inspect <type-id>`. At the end, only after the work is
    pushed or explicitly discarded: `worktree remove <type-id>` — it refuses local changes and unpublished
-   commits, removes the junctions first and keeps the branch (deleting a branch is a locked git action:
-   propose it, do not run it). `worktree cleanup` drops entries whose folder is gone.
+   commits, removes the junctions first, detaches from T3 Code's `trackedFolders` (or run `worktree sync-t3 --demand
+   <type-id> --remove`), and keeps the branch (deleting a branch is a locked git action: propose it, do not run it).
+   `worktree cleanup` drops entries whose folder is gone.

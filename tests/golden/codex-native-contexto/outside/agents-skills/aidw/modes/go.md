@@ -163,7 +163,9 @@ demand live in `<worktree root>/<type-id>/<repo>`. In the Claude desktop app, mo
 `mcp__ccd_directory__change_directory` (to the worktree with one repository, to the demand folder with more, to the
 demand's state folder `<State dir>/<type-id>` with none), then add each Runtime *Session folder* with
 `mcp__ccd_directory__request_directory`, once per session. In the Claude terminal, `EnterWorktree` with name
-`<type-id>`. In Codex, every command and task uses the worktree's absolute path. A hook blocks AiDW agents' Edit/Write in
+`<type-id>`. In T3 Code, `worktree create` and `worktree sync-t3 --demand <type-id>` attach the demand's worktrees to
+the T3 project's `trackedFolders` so live diffs of every repository appear in the app. In Codex, every command and task
+uses the worktree's absolute path. A hook blocks AiDW agents' Edit/Write in
 the main working copy; shell commands are not checked, so tasks point only to the worktree.
 
 **Testing** — the script's *Approvals* go to the user in one batch while the code is being written; test adjustments

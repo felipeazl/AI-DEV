@@ -38,6 +38,8 @@ O `aidw.py route` escolhe provedor, modelo, effort e método (`native`, `t3` ou 
   2. `orchestrator_capabilities` é salvo em `state/t3-capabilities.json`, lido automaticamente por `aidw.py models` e `aidw.py route`.
   3. Para papéis só-leitura (`explorer`, `planner`, `reviewer`, `qa`), o orquestrador tira `aidw.py guard snapshot` antes de `delegate_task` e roda `aidw.py guard check` depois — se houver alteração, retorna `state: "agent_wrote"` (`HUMAN_APPROVAL`).
   4. `aidw.py record --host t3 --t3-task <id> --provider <p>` grava a delegação no `metrics.md`.
+  5. `worktree create`, `worktree remove` e `worktree sync-t3` sincronizam as worktrees da demanda (front, back etc.)
+     nas `trackedFolders` do projeto no T3 Code para mostrar os diffs ao vivo na barra lateral sem abrir outro editor.
 - **Outro provedor fora do T3 Code (`executor`):**
   O orquestrador roda `aidw.py delegate --provider <claude|codex|gemini> --worktree <wt>`. Adaptadores uniformes executam
   `claude -p --disallowedTools ...`, `codex exec -s read-only` ou `gemini -p --approval-mode plan`, aplicando

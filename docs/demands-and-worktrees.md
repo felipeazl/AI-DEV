@@ -54,7 +54,8 @@ Worktrees created before the per-demand folder, in `<root>/<repo>/<demand>`, kee
 | One repository, Claude desktop app | the worktree (the app's `change_directory`; the diff panel follows) |
 | Several repositories, desktop app | the demand folder |
 | No worktree (read-only, or repositories used in place, as in an imported demand), desktop app | the demand's state folder (`<state_dir>/<id>`), which every demand has |
-| Claude terminal | `EnterWorktree` with the demand id |
+| Terminal | `EnterWorktree` with the demand id |
+| T3 Code | stays in the T3 project; `worktree create` and `worktree sync-t3` attach all demand worktrees to `trackedFolders` |
 | Codex | it does not move: every command and task uses the worktree's absolute path |
 | Chat already in the demand folder or one of its worktrees | stays |
 | Chat opened at the AiDW root | goes into the demand's worktree (with several, the first created) |
@@ -83,6 +84,7 @@ back-end diff").
 
 - **Desktop app:** uses the app's `change_directory`, and the panel follows.
 - **Terminal:** `ExitWorktree` and `EnterWorktree` with `<demand>/<folder>`; `exit` returns to where the session opened.
+- **T3 Code:** `worktree create` (and `/aidw diff` / `worktree sync-t3 --demand <id>`) attaches every active worktree of the demand to the T3 project's `trackedFolders`, so live diffs of front and back appear side by side in the T3 Code Files/Diff sidebar without opening VS Code or Visual Studio.
 - **Codex:** not available (there is no way to change the session folder).
 
 Without worktrees (repositories used in place), `/aidw diff` walks the `repos` of `demand.json` and `exit` returns to
