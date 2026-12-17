@@ -55,7 +55,7 @@ Worktrees created before the per-demand folder, in `<root>/<repo>/<demand>`, kee
 | Several repositories, desktop app | the demand folder |
 | No worktree (read-only, or repositories used in place, as in an imported demand), desktop app | the demand's state folder (`<state_dir>/<id>`), which every demand has |
 | Terminal | `EnterWorktree` with the demand id |
-| T3 Code | stays in the T3 project; `worktree create` and `worktree sync-t3` attach all demand worktrees to `trackedFolders` |
+| T3 Code | the demand's own thread (section *T3 Code*) |
 | Codex | it does not move: every command and task uses the worktree's absolute path |
 | Chat already in the demand folder or one of its worktrees | stays |
 | Chat opened at the AiDW root | goes into the demand's worktree (with several, the first created) |
@@ -67,6 +67,28 @@ In the desktop app, after moving (or when the chat already opened in the demand 
 **active context's folder** to the session (and the state folder, when it lives outside the context) with the app's
 `request_directory`, once per session, so the plan, the test script and the reports open in the app. `aidw open
 --demand` does the same with `--add-dir`.
+
+## T3 Code: one thread per demand
+
+T3's diff panel shows only the worktrees T3 itself creates for a thread, so in T3 a code demand (go, fix, pr-review)
+runs in its own thread:
+
+- **Context project** (`aidw.py t3 project`, also run on demand): one T3 project per context, rooted at the plain folder
+  `<worktree root>/.t3-<context>`, with the context's repositories and its demand folder (`demandas`) as tracked
+  folders. Every `.md` the orchestrator links by absolute path opens in T3. The context repository root is never a
+  tracked folder (clicking it would make T3 create a worktree of the context).
+- **Launch:** `worktree t3-launch` prints the `t3_thread_launch` JSON (branch and base as in `worktree create`); the
+  orchestrator launches it, gives you the thread link and stops in the original chat. `demand list` and `session bind`
+  show `continue in <link>`.
+- **Adopt:** in the new thread, `worktree adopt` registers T3's worktrees (layout `t3`), makes the junctions and writes
+  `demand.json`. A repository with another base is re-pointed while it is fresh. In pr-review, the PR comes in as
+  pending changes on `review/pr-<n>` (commit and push blocked); on conflict, the detached PR worktree instead.
+- **Demands from before:** `worktree t3-migrate` backs up each old worktree's uncommitted changes and untracked files in
+  `state/migrations/<id>/` (kept, never deleted automatically), frees the branch and returns the launch; `adopt`
+  restores them, checks the same files changed, and only then removes the old worktree.
+- **Removal:** `worktree remove` removes junctions first, then the worktree, then the empty task folders.
+
+Recommended: set T3's *Worktree location* to the AiDW worktree root, so `worktree_link` junctions stay inside it.
 
 ## See each repository's diff
 
@@ -84,7 +106,7 @@ back-end diff").
 
 - **Desktop app:** uses the app's `change_directory`, and the panel follows.
 - **Terminal:** `ExitWorktree` and `EnterWorktree` with `<demand>/<folder>`; `exit` returns to where the session opened.
-- **T3 Code:** `worktree create` (and `/aidw diff` / `worktree sync-t3 --demand <id>`) attaches every active worktree of the demand to the T3 project's `trackedFolders`, so live diffs of front and back appear side by side in the T3 Code Files/Diff sidebar without opening VS Code or Visual Studio.
+- **T3 Code:** not needed — the demand's thread shows every repository of its task folder in the diff panel.
 - **Codex:** not available (there is no way to change the session folder).
 
 Without worktrees (repositories used in place), `/aidw diff` walks the `repos` of `demand.json` and `exit` returns to

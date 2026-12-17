@@ -68,7 +68,11 @@ With no command, `aidw.py` runs `setup`. Commands that take `--json` print machi
 | `demand show <id>` · `demand list [--active] [--stale-days N]` | Read the state; `--active` groups the unfinished ones (your turn, waiting outside AiDW, paused, idle for more than N days, default 14) |
 | `session bind [--mode <mode>] [--request <text>] [--demand <id>]` · `session unbind` | Puts this Claude Code session into (or out of) orchestrator mode and binds the demand it drives; the `/aidw` router runs it with the mode it chose (the session resumes with that mode after a compaction); `--session` overrides `$CLAUDE_CODE_SESSION_ID` |
 | `worktree create --repo <dir> --demand <id> [--slug s] [--base b] [--pr n]` | The demand's worktree, branch and junctions (idempotent); `--pr` makes a read-only worktree of someone else's PR |
-| `worktree list` · `inspect <id or path>` · `remove <id or path>` · `cleanup` · `sync-t3 [--demand <id>] [--remove]` | Status, safe removal (`--repo` when the demand has several), registry cleanup and syncing worktrees into T3 Code project `trackedFolders` |
+| `worktree list` · `inspect <id or path>` · `remove <id or path>` · `cleanup` | Status, safe removal (`--repo` when the demand has several) and registry cleanup |
+| `worktree t3-launch --demand <id> --repo <dir> [--repo …] [--mode go\|fix\|pr-review] [--slug s] [--base b] [--base-for <repo>=<base>] [--pr n] [--project-id id]` | T3 Code: the `t3_thread_launch` JSON that opens the demand in its own thread, on worktrees T3 creates (same branch and base rules as `create`) |
+| `worktree adopt --demand <id> [--pr n] [--path dir]` | T3 Code, in the demand's thread: registers T3's worktrees, junctions and `demand.json` (idempotent); `--pr` brings the PR in as pending changes on `review/pr-<n>` |
+| `worktree t3-migrate --demand <id> [--mode go\|fix]` | T3 Code: moves an in-progress demand to its own thread — backs up the uncommitted changes in `state/migrations/`, frees the branch; `adopt` restores them |
+| `t3 project` | T3 Code: ensures the context's project (its repositories and demand folder as `trackedFolders`) and drops demand worktrees an older AiDW attached to the current project |
 
 `demand set` options:
 

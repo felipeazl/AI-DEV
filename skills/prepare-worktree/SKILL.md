@@ -30,17 +30,20 @@ working copy (a hook blocks it). Run it by the absolute path of `aidw.py` shown 
      the Runtime *Session folders* (the active context's folder) with `mcp__ccd_directory__request_directory`, once
      per session, so the plans and reports open in the app.
    - Terminal: `EnterWorktree` with name `<type-id>` (the AiDW hook returns this worktree).
-   - T3 Code: `worktree create` syncs the worktree into the T3 project's `trackedFolders` automatically when
-     creating or resuming a demand (or run `worktree sync-t3 --demand <type-id> --json`; if `needs_mcp: true` or
-     `[action] T3 Code:` is output, add the returned folders via `mcp__t3-code__t3_project_list` +
-     `mcp__t3-code__t3_project_update` on Claude, or `t3_project_list` + `t3_project_update` via `tool_call`,
-     preserving existing entries) so every repository's diff appears live in the app.
+   - T3 Code: no `worktree create` — T3 creates the worktrees of the demand's own thread (the only ones its diff
+     panel shows). `worktree t3-launch --demand <type-id> --mode <go|fix|pr-review> --repo <main checkout>...` (same
+     `--slug`, `--base`, `--pr` rules; `--base-for <repo>=<base>` for a repository with another base) prints the
+     `t3_thread_launch` JSON; launch it, give the user the `link` and stop in this chat. In the demand's thread,
+     `worktree adopt --demand <type-id>` registers T3's worktrees, makes the junctions, writes `demand.json`,
+     re-points a fresh repository to its own base and, with `--pr <n>`, brings the PR in as pending changes on
+     `review/pr-<n>` (on conflict it falls back to the detached PR worktree above). A demand with AiDW worktrees
+     from before: `worktree t3-migrate --demand <type-id>` (backup, then the same branch in a T3 thread).
    - Every task still names the absolute path of its worktree.
 4. **Validate** with the build command of *Systems*, pointing at the worktree. A failure here is
    environment, not code: report it.
 5. **Hand over** the worktree path and branch in every task (`file:line` and build commands use it).
 6. **Inspect / clean up:** `worktree list`, `worktree inspect <type-id>`. At the end, only after the work is
    pushed or explicitly discarded: `worktree remove <type-id>` — it refuses local changes and unpublished
-   commits, removes the junctions first, detaches from T3 Code's `trackedFolders` (or run `worktree sync-t3 --demand
-   <type-id> --remove`), and keeps the branch (deleting a branch is a locked git action: propose it, do not run it).
-   `worktree cleanup` drops entries whose folder is gone.
+   commits, removes the junctions first and keeps the branch (deleting a branch is a locked git action: propose it,
+   do not run it). A T3 worktree also takes its now-empty task folders; a T3 review worktree takes its
+   `review/pr-<n>` branch when it has no commits of its own. `worktree cleanup` drops entries whose folder is gone.

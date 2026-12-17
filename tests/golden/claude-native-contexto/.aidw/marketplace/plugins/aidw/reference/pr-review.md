@@ -9,6 +9,10 @@ demand after its work item (or `pr-<n>` without one); one demand may hold PRs of
 - **Worktree:** per PR, `python "<ROOT>/aidw.py" worktree create --repo <repo> --demand <type-id> --pr <n>`: a
   read-only detached worktree of the PR already merged into its target, and `diff-pr<n>-<repo>.patch` in the demand
   folder. Run the system's build in it once, output to `build-pr<n>-<repo>.txt` (only its tail in this chat).
+  **In T3 Code:** `worktree t3-launch --demand <type-id> --repo <repo> --pr <n>` instead (a thread on
+  `review/pr-<n>` from the target); in that thread, `worktree adopt --demand <type-id> --pr <n>` brings the PR in as
+  pending changes, so the panel shows exactly its diff (commit and push are blocked there). On conflict, adopt falls
+  back to the detached worktree above and says so.
 - `REVIEW`: one aidw:reviewer task with every PR of the demand, in PR mode (summary, PR data, diffs, worktree paths
   with `base`/`source`, build output). `pr_review_done` → triage (skill `verify-premise` before dropping a finding)
   following the reference *pr-triage*: findings that say the same thing become one comment (`C1`…).

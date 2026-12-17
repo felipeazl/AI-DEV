@@ -1222,125 +1222,400 @@ class WorktreeTest(unittest.TestCase):
             self.assertIn("us-broken", proc.stdout)
             self.assertIn("could not check", proc.stdout)
 
-    def test_t3_tracked_folders_sync_on_create_remove_and_sync_cmd(self) -> None:
+    def t3_mock(self, tmp: Path, projects: list) -> tuple[Path, Path]:
+        """A T3 MCP bridge (`T3_ACP_MCP_CALL`) over a JSON file: project list/create/update."""
+        state = tmp / "t3-projects.json"
+        state.write_text(json.dumps({"projects": projects}), encoding="utf-8")
+        mock_py = tmp / "mock_t3_mcp.py"
+        mock_py.write_text(
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            f"state_path = Path({repr(str(state))})\n"
+            "req = json.loads(sys.stdin.read())\n"
+            "name, args = req['name'], req.get('arguments') or {}\n"
+            "data = json.loads(state_path.read_text(encoding='utf-8'))\n"
+            "if name == 't3_project_list':\n"
+            "    out = data\n"
+            "elif name == 't3_project_create':\n"
+            "    pid = 'proj-' + str(len(data['projects']) + 1)\n"
+            "    data['projects'].append({'id': pid, 'title': args['title'], 'workspaceRoot': args['workspaceRoot'],\n"
+            "                             'trackedFolders': args.get('trackedFolders', [])})\n"
+            "    state_path.write_text(json.dumps(data), encoding='utf-8')\n"
+            "    out = {'projectId': pid}\n"
+            "elif name == 't3_project_update':\n"
+            "    for p in data['projects']:\n"
+            "        if p['id'] == args['projectId']:\n"
+            "            p['trackedFolders'] = args['trackedFolders']\n"
+            "    state_path.write_text(json.dumps(data), encoding='utf-8')\n"
+            "    out = {'ok': True}\n"
+            "else:\n"
+            "    raise SystemExit(1)\n"
+            "print(json.dumps({'content': [], 'structuredContent': out, 'isError': False}))\n",
+            encoding="utf-8")
+        if os.name == "nt":
+            mock_cmd = tmp / "mock_t3_mcp.cmd"
+            mock_cmd.write_text(f'@echo off\r\n"{sys.executable}" "{mock_py}" %*\r\n', encoding="utf-8")
+        else:
+            mock_cmd = mock_py
+            os.chmod(mock_cmd, 0o755)
+        return mock_cmd, state
+
+    def t3_env(self, tmp: Path, mock: Path | None, thread: str = "th-1") -> dict:
+        userdata = tmp / "t3-userdata"
+        userdata.mkdir(exist_ok=True)
+        (userdata / "environment-id").write_text("env-1\n", encoding="utf-8")
+        return {"T3CODE_THREAD_ID": thread, "AIDW_T3_USERDATA": str(userdata),
+                "AIDW_T3_WORKTREES": str(tmp / "t3wt"), "T3_ACP_MCP_CALL": str(mock) if mock else None}
+
+    def add_system(self, root: Path, *repos: Path) -> None:
+        with open(root / "contexts" / "exemplo" / "context.toml", "a", encoding="utf-8") as f:
+            f.write(f'\n[systems.app]\nname = "App"\nrepos = [{", ".join(json.dumps(r.as_posix()) for r in repos)}]\n')
+
+    def test_t3_context_project(self) -> None:
+        """`t3 project`: creates the context project (plain root, repositories + demand folder, never the context
+        root), updates it preserving the user's entries, prunes the old demand worktrees from the current project and,
+        without the ACP bridge, prints the exact MCP action."""
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
             tmp = Path(tmp).resolve()
             root = make_sandbox(tmp, "claude", "native", "exemplo")
-            app_back = self.make_repo(tmp)
-            app_front = tmp / "repos" / "App.Front"
-            app_front.mkdir(parents=True)
-            git(app_front, "init", "-q", "-b", "main")
-            (app_front / "index.ts").write_text("export const x = 1;\n", encoding="utf-8")
-            git(app_front, "add", ".")
-            git(app_front, "commit", "-q", "-m", "initial")
+            repo = self.make_repo(tmp)
+            self.add_system(root, repo)
+            ctx_dir = root / "contexts" / "exemplo"
+            demands = ctx_dir / "demandas"
+            stale = tmp / "wt" / "us-1" / "Aplicação"
+            mock, state = self.t3_mock(tmp, [{"id": "proj-aidw", "title": "AiDW", "workspaceRoot": str(root),
+                                              "trackedFolders": [{"path": str(stale), "name": "us-1/Aplicação"},
+                                                                 {"path": str(tmp / "mine"), "name": "mine"}]}])
+            env = self.t3_env(tmp, mock)
+            code, res = self.aidw_json(root, "t3", "project", "--json", env_extra=env)
+            self.assertEqual(code, 0, res)
+            self.assertTrue(res["created"], res)
+            projects = json.loads(state.read_text(encoding="utf-8"))["projects"]
+            ctx_proj = projects[1]
+            self.assertEqual((ctx_proj["title"], ctx_proj["workspaceRoot"]),
+                             ("exemplo", os.path.normpath(str(tmp / "wt" / ".t3-exemplo"))))
+            self.assertTrue((tmp / "wt" / ".t3-exemplo").is_dir(), "the plain root folder is created")
+            self.assertEqual(ctx_proj["trackedFolders"], [{"path": os.path.normpath(str(repo)), "name": "Aplicação"},
+                                                          {"path": os.path.normpath(str(demands)), "name": "demandas"}])
+            self.assertEqual(projects[0]["trackedFolders"], [{"path": str(tmp / "mine"), "name": "mine"}],
+                             "the old demand worktree leaves the current project; the user's entry stays")
+            saved = json.loads((root / "state" / "t3-projects.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["exemplo"]["id"], ctx_proj["id"])
 
-            t3_state = tmp / "t3-projects.json"
-            t3_state.write_text(json.dumps({
-                "projects": [{
-                    "id": "proj-1", "title": "AiDW-Test", "workspaceRoot": str(root),
-                    "trackedFolders": [
-                        {"path": str(root / "contexts" / "exemplo"), "name": "exemplo", "discovered": True},
-                    ],
-                }]
-            }), encoding="utf-8")
-            mock_py = tmp / "mock_t3_mcp.py"
-            mock_py.write_text(
-                "import json, sys\n"
-                "from pathlib import Path\n"
-                f"state_path = Path({repr(str(t3_state))})\n"
-                "req = json.loads(sys.stdin.read())\n"
-                "name, args = req['name'], req.get('arguments') or {}\n"
-                "data = json.loads(state_path.read_text(encoding='utf-8'))\n"
-                "if name == 't3_project_list':\n"
-                "    out = data\n"
-                "elif name == 't3_project_update':\n"
-                "    pid = args['projectId']\n"
-                "    for p in data['projects']:\n"
-                "        if p['id'] == pid:\n"
-                "            p['trackedFolders'] = args['trackedFolders']\n"
-                "    state_path.write_text(json.dumps(data), encoding='utf-8')\n"
-                "    out = {'ok': True}\n"
-                "else:\n"
-                "    raise SystemExit(1)\n"
-                "print(json.dumps({'content': [], 'structuredContent': out, 'isError': False}))\n",
-                encoding="utf-8")
-            if os.name == "nt":
-                mock_cmd = tmp / "mock_t3_mcp.cmd"
-                mock_cmd.write_text(f'@echo off\r\n"{sys.executable}" "{mock_py}" %*\r\n', encoding="utf-8")
-            else:
-                mock_cmd = mock_py
-                os.chmod(mock_cmd, 0o755)
+            data = json.loads(state.read_text(encoding="utf-8"))
+            data["projects"][1]["trackedFolders"] = [
+                {"path": str(tmp / "extra"), "name": "extra", "discovered": True},
+                {"path": str(ctx_dir), "name": "exemplo"}]
+            state.write_text(json.dumps(data), encoding="utf-8")
+            code, res = self.aidw_json(root, "t3", "project", "--json", env_extra=env)
+            self.assertEqual((code, res["created"]), (0, False), res)
+            folders = json.loads(state.read_text(encoding="utf-8"))["projects"][1]["trackedFolders"]
+            self.assertEqual([f["name"] for f in folders], ["extra", "Aplicação", "demandas"],
+                             "keeps the user's entry, drops the context root, adds what is missing")
+            self.assertNotIn(os.path.normpath(str(ctx_dir)), [os.path.normpath(f["path"]) for f in folders])
+            self.assertEqual(folders[0], {"path": str(tmp / "extra"), "name": "extra"})
+            code, res = self.aidw_json(root, "t3", "project", "--json", env_extra=env)
+            self.assertEqual((res["added"], res["removed"]), ([], []), "idempotent")
 
-            t3_env = {"T3CODE_THREAD_ID": "t-1", "T3_ACP_MCP_CALL": str(mock_cmd)}
-            code1, wt1 = self.aidw_json(root, "worktree", "create", "--repo", str(app_back),
-                                        "--demand", "us-77", "--json", env_extra=t3_env)
-            self.assertEqual(code1, 0, wt1)
-            self.assertTrue(wt1["t3_tracked"]["synced"], wt1)
+            proc = run_aidw(root, "t3", "project", env_extra={**env, "T3_ACP_MCP_CALL": None})
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("[action] T3 Code:", proc.stdout)
+            self.assertIn("mcp__t3-code__t3_project_create", proc.stdout)
+            self.assertIn(json.dumps(os.path.normpath(str(demands)))[1:-1], proc.stdout)
 
-            code2, wt2 = self.aidw_json(root, "worktree", "create", "--repo", str(app_front),
-                                        "--demand", "us-77", "--json", env_extra=t3_env)
-            self.assertEqual(code2, 0, wt2)
-            self.assertTrue(wt2["t3_tracked"]["synced"], wt2)
+    def test_t3_launch_adopt_and_remove(self) -> None:
+        """`t3-launch` payload (branch/base as `create`, one baseRef, the explicit first steps), `adopt` in the T3
+        task folder (registration, junctions, re-point to its own base, thread link, idempotent), `session bind`
+        and `demand list` pointing to the thread, and the removal that keeps what the junctions reach."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            origin = self.make_repo(tmp)
+            repo = tmp / "clones" / "Aplicação"
+            repo.parent.mkdir(parents=True)
+            subprocess.run(["git", "clone", "-q", str(origin), str(repo)], check=True, capture_output=True)
+            (repo / "node_modules" / "lib").mkdir(parents=True)
+            (repo / "node_modules" / "lib" / "index.js").write_text("// dependency\n", encoding="utf-8")
+            front = tmp / "repos" / "Front"
+            front.mkdir(parents=True)
+            git(front, "init", "-q", "-b", "main")
+            (front / "a.txt").write_text("a\n", encoding="utf-8")
+            git(front, "add", ".")
+            git(front, "commit", "-q", "-m", "initial")
+            git(front, "checkout", "-q", "-b", "dep")
+            (front / "dep.txt").write_text("dep\n", encoding="utf-8")
+            git(front, "add", ".")
+            git(front, "commit", "-q", "-m", "dependency")
+            git(front, "checkout", "-q", "main")
+            dep_sha = git(front, "rev-parse", "dep")
+            self.add_system(root, repo, front)
+            mock, _ = self.t3_mock(tmp, [])
+            env = self.t3_env(tmp, mock)
+            self.aidw_json(root, "demand", "set", "us-12", "--status", "active", "--title", "Short title")
 
-            folders = json.loads(t3_state.read_text(encoding="utf-8"))["projects"][0]["trackedFolders"]
-            self.assertEqual([f["name"] for f in folders], ["exemplo", "us-77/Aplicação", "us-77/App.Front"])
-            self.assertEqual(folders[0], {"path": str(root / "contexts" / "exemplo"), "name": "exemplo"},
-                             "existing trackedFolder is preserved without readonly keys like discovered")
+            code, res = self.aidw_json(root, "worktree", "t3-launch", "--demand", "us-12", "--repo", str(repo),
+                                       "--repo", str(front), "--slug", "slug", "--base-for", "Front=dep",
+                                       "--json", env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertEqual(code, 0, res)
+            launch = res["launch"]
+            self.assertEqual(launch["title"], "us-12 · Short title")
+            self.assertTrue(launch["projectId"].startswith("proj-"), launch)
+            self.assertEqual(launch["workspaceStrategy"], {
+                "type": "worktree", "branch": "feature/12-slug", "baseRef": "origin/main", "startFromOrigin": True,
+                "repositories": [{"path": os.path.normpath(str(repo))}, {"path": os.path.normpath(str(front))}]})
+            self.assertNotIn("modelSelection", launch, "the model is inherited")
+            aidw_abs = (root / "aidw.py").as_posix()
+            self.assertIn(f'1) run `python "{aidw_abs}" session bind --demand us-12 --mode go`', launch["message"])
+            self.assertIn(f'2) run `python "{aidw_abs}" worktree adopt --demand us-12`', launch["message"])
+            self.assertIn("3) continue `/aidw go us-12`", launch["message"])
+            self.assertEqual([r["repoint"] for r in res["repos"]], [False, True])
+            self.assertFalse(res["already_here"])
 
-            # Re-running sync-t3 is idempotent (no duplicates)
-            code_idemp, res_idemp = self.aidw_json(root, "worktree", "sync-t3", "--demand", "us-77", "--json",
-                                                   env_extra=t3_env)
-            self.assertEqual((code_idemp, res_idemp["changed"], res_idemp["added"]), (0, False, []))
+            # T3 creates the task folder: a mirror of each repository path plus an empty anchor folder
+            task = tmp / "t3wt" / "workspace" / "feature-12-slug-ab12"
+            wt_app, wt_front = task / "clones" / "Aplicação", task / "repos" / "Front"
+            git(repo, "worktree", "add", "-q", "-b", "feature/12-slug", str(wt_app), "origin/main")
+            git(front, "worktree", "add", "-q", "-b", "feature/12-slug", str(wt_front), "main")
+            (task / "wt" / ".t3-exemplo").mkdir(parents=True)
+            code, ad = self.aidw_json(root, "worktree", "adopt", "--demand", "us-12", "--path", str(wt_app), "--json",
+                                      env_extra=env)
+            self.assertEqual(code, 0, ad)
+            self.assertEqual(sorted(Path(e["path"]).name for e in ad["worktrees"]), ["Aplicação", "Front"])
+            self.assertTrue(all(e["layout"] == "t3" and e["task_root"] == task.as_posix() for e in ad["worktrees"]))
+            self.assertTrue((wt_app / "node_modules" / "lib" / "index.js").is_file(), "dependency junction")
+            self.assertEqual(git(wt_front, "rev-parse", "HEAD"), dep_sha, "re-pointed to its own base")
+            self.assertEqual(ad["t3_thread"]["link"], "t3-thread://v2/env-1/th-1")
+            demand = json.loads((root / "contexts" / "exemplo" / "demandas" / "us-12" / "demand.json")
+                                .read_text(encoding="utf-8"))
+            self.assertEqual(sorted(Path(r["path"]).name for r in demand["repos"]), ["Aplicação", "Front"])
+            code, again = self.aidw_json(root, "worktree", "adopt", "--demand", "us-12", "--path", str(wt_app),
+                                         "--json", env_extra=env)
+            self.assertEqual(code, 0, again)
+            code, lst = self.aidw_json(root, "worktree", "list", "--json")
+            self.assertEqual(len(lst["worktrees"]), 2, "adopt is idempotent")
+            self.assertEqual({w["folder"] for w in lst["worktrees"]}, {"Aplicação", "Front"})
 
-            # Removing one repository detaches only that repository from T3 trackedFolders
-            code_rm, res_rm = self.aidw_json(root, "worktree", "remove", "us-77", "--repo", str(app_back),
-                                             "--json", env_extra=t3_env)
-            self.assertEqual(code_rm, 0, res_rm)
-            folders_after = json.loads(t3_state.read_text(encoding="utf-8"))["projects"][0]["trackedFolders"]
-            self.assertEqual([f["name"] for f in folders_after], ["exemplo", "us-77/App.Front"])
+            code, here = self.aidw_json(root, "session", "bind", "--demand", "us-12", "--session", "s1", "--json",
+                                        env_extra=env)
+            self.assertTrue(here["in_workspace"], here)
+            proc = run_aidw(root, "session", "bind", "--demand", "us-12", "--session", "s2",
+                            env_extra={**env, "T3CODE_THREAD_ID": "th-2"})
+            self.assertIn("continue in t3-thread://v2/env-1/th-1", proc.stdout)
+            proc = run_aidw(root, "demand", "list", "--active")
+            self.assertIn("continue in t3-thread://v2/env-1/th-1", proc.stdout)
+            code, res = self.aidw_json(root, "worktree", "t3-launch", "--demand", "us-12", "--repo", str(repo),
+                                       "--json", env_extra=env)
+            self.assertTrue(res["already_here"], "the demand's own thread does not launch another")
+            code, res = self.aidw_json(root, "worktree", "t3-launch", "--demand", "us-12", "--repo", str(repo),
+                                       "--json", env_extra={**env, "T3CODE_THREAD_ID": "th-2"})
+            self.assertEqual(res["existing_thread"], "t3-thread://v2/env-1/th-1", "another chat gets the link")
+            self.assertNotIn("launch", res)
 
-            # Without ACP bridge in shell, sync-t3 inside T3 reports needs_mcp with exact add entries
-            code_nm, res_nm = self.aidw_json(root, "worktree", "sync-t3", "--demand", "us-77", "--json",
-                                             env_extra={"T3CODE_THREAD_ID": "t-1"})
-            self.assertEqual(code_nm, 0, res_nm)
-            self.assertTrue(res_nm["needs_mcp"], res_nm)
-            self.assertEqual([a["name"] for a in res_nm["add"]], ["us-77/App.Front"])
+            for r in (repo, front):
+                code, rm = self.aidw_json(root, "worktree", "remove", "us-12", "--repo", str(r), "--json")
+                self.assertEqual(code, 0, rm)
+            self.assertFalse(task.exists(), "the empty task folders (anchor included) go with the last worktree")
+            self.assertTrue((repo / "node_modules" / "lib" / "index.js").is_file(), "never deletes through a junction")
+            self.assertIn("feature/12-slug", git(repo, "branch"), "a development branch is kept")
 
-            # Resume via session bind --demand us-77 WITH ACP bridge re-attaches active worktree
-            cur_t3 = json.loads(t3_state.read_text(encoding="utf-8"))
-            cur_t3["projects"][0]["trackedFolders"] = [
-                f for f in cur_t3["projects"][0]["trackedFolders"] if f["name"] != "us-77/App.Front"
-            ]
-            t3_state.write_text(json.dumps(cur_t3), encoding="utf-8")
-            code_sb, res_sb = self.aidw_json(root, "session", "bind", "--demand", "us-77", "--session", "s-t3",
-                                             "--json", env_extra=t3_env)
-            self.assertEqual(code_sb, 0, res_sb)
-            self.assertTrue(res_sb["t3_tracked"]["synced"], res_sb)
-            folders_reattached = json.loads(t3_state.read_text(encoding="utf-8"))["projects"][0]["trackedFolders"]
-            self.assertEqual([f["name"] for f in folders_reattached], ["exemplo", "us-77/App.Front"])
+    def test_t3_pr_review(self) -> None:
+        """pr-review in T3: `review/pr-<n>` from the target, adopt brings the PR as pending changes, commit/push are
+        blocked, remove deletes the review branch; on conflict it falls back to the detached PR worktree."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            origin = tmp / "origin"
+            origin.mkdir()
+            git(origin, "init", "-q", "-b", "main")
+            (origin / "app.txt").write_text("v1\n", encoding="utf-8")
+            git(origin, "add", ".")
+            git(origin, "commit", "-q", "-m", "initial")
+            git(origin, "checkout", "-q", "-B", "feature/author")
+            (origin / "app.txt").write_text("v2\n", encoding="utf-8")
+            git(origin, "commit", "-q", "-am", "author")
+            git(origin, "checkout", "-q", "--detach", "main")
+            git(origin, "merge", "-q", "--no-ff", "-m", "PR merge", "feature/author")
+            git(origin, "update-ref", "refs/pull/1/merge", "HEAD")
+            git(origin, "checkout", "-q", "main")
+            repo = tmp / "repos" / "Aplicação"
+            repo.parent.mkdir(parents=True)
+            subprocess.run(["git", "clone", "-q", str(origin), str(repo)], check=True, capture_output=True)
+            self.add_system(root, repo)
+            mock, _ = self.t3_mock(tmp, [])
+            env = self.t3_env(tmp, mock)
+            self.aidw_json(root, "demand", "set", "us-7", "--status", "active")
+            code, res = self.aidw_json(root, "worktree", "t3-launch", "--demand", "us-7", "--repo", str(repo),
+                                       "--pr", "1", "--json", env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertEqual(code, 0, res)
+            ws = res["launch"]["workspaceStrategy"]
+            self.assertEqual((ws["branch"], ws["baseRef"]), ("review/pr-1", "origin/main"))
+            self.assertIn("--mode pr-review", res["launch"]["message"])
+            self.assertIn("worktree adopt --demand us-7 --pr 1", res["launch"]["message"])
 
-            # Resume via session bind --demand us-77 WITHOUT ACP bridge emits [action] T3 Code:
-            proc_sb = run_aidw(root, "session", "bind", "--demand", "us-77", "--session", "s-t3",
-                               env_extra={"T3CODE_THREAD_ID": "t-1"})
-            self.assertEqual(proc_sb.returncode, 0, proc_sb.stdout + proc_sb.stderr)
-            self.assertIn("[action] T3 Code:", proc_sb.stdout)
-            self.assertIn("mcp__t3-code__t3_project_update", proc_sb.stdout)
-            self.assertIn("us-77/App.Front", proc_sb.stdout)
+            task = tmp / "t3wt" / "workspace" / "review-pr-1-x"
+            wt = task / "repos" / "Aplicação"
+            git(repo, "worktree", "add", "-q", "-b", "review/pr-1", str(wt), "origin/main")
+            code, ad = self.aidw_json(root, "worktree", "adopt", "--demand", "us-7", "--path", str(wt), "--json",
+                                      env_extra=env)
+            self.assertEqual(code, 0, ad)
+            self.assertEqual((ad["worktrees"][0]["pr"], ad["worktrees"][0]["review"]), ("1", True))
+            self.assertEqual((wt / "app.txt").read_text(encoding="utf-8"), "v2\n", "the PR as pending changes")
+            self.assertIn("app.txt", git(wt, "diff", "--cached", "--name-only"))
+            code, again = self.aidw_json(root, "worktree", "adopt", "--demand", "us-7", "--path", str(wt), "--json",
+                                         env_extra=env)
+            self.assertEqual(code, 0, again)
 
-            # Resume via session bind --demand us-nowt (no worktree) skips T3 trackedFolders sync
-            code_nw_set, res_nw_set = self.aidw_json(root, "demand", "set", "us-nowt", "--status", "active", "--json")
-            self.assertEqual(code_nw_set, 0, res_nw_set)
-            code_nw, res_nw = self.aidw_json(root, "session", "bind", "--demand", "us-nowt", "--session", "s-t3",
-                                             "--json", env_extra={"T3CODE_THREAD_ID": "t-1"})
-            self.assertEqual(code_nw, 0, res_nw)
-            self.assertNotIn("t3_tracked", res_nw)
+            for cmd in (f'git -C "{wt}" commit -m x', f'git -C "{wt}" push origin HEAD', "git push origin review/pr-1"):
+                out = self.guard(root, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(tmp),
+                                        "tool_input": {"command": cmd}})
+                self.assertIn('"deny"', out, cmd)
+                self.assertIn("review", out)
+            self.assertEqual(self.guard(root, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(tmp),
+                                               "tool_input": {"command": f'git -C "{wt}" status'}}), "")
 
-            # worktree remove WITHOUT ACP bridge emits [action] T3 Code: detach instruction
-            proc_rm_nm = run_aidw(root, "worktree", "remove", "us-77", "--repo", str(app_front),
-                                  env_extra={"T3CODE_THREAD_ID": "t-1"})
-            self.assertEqual(proc_rm_nm.returncode, 0, proc_rm_nm.stdout + proc_rm_nm.stderr)
-            self.assertIn("[action] T3 Code:", proc_rm_nm.stdout)
-            self.assertIn("detach", proc_rm_nm.stdout)
+            code, rm = self.aidw_json(root, "worktree", "remove", "us-7", "--json")
+            self.assertEqual(code, 0, rm)
+            self.assertFalse(wt.exists())
+            self.assertNotIn("review/pr-1", git(repo, "branch"), "the review branch had no commits of its own")
+
+            # conflict: the review branch already changed app.txt; adopt falls back to the AiDW PR worktree
+            self.aidw_json(root, "demand", "set", "us-8", "--status", "active")
+            self.aidw_json(root, "worktree", "t3-launch", "--demand", "us-8", "--repo", str(repo), "--pr", "1",
+                           "--json", env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            task2 = tmp / "t3wt" / "workspace" / "review-pr-1-y"
+            wt2 = task2 / "repos" / "Aplicação"
+            git(repo, "worktree", "add", "-q", "-b", "review/pr-1", str(wt2), "origin/main")
+            (wt2 / "app.txt").write_text("local\n", encoding="utf-8")
+            git(wt2, "commit", "-q", "-am", "local change")
+            code, ad = self.aidw_json(root, "worktree", "adopt", "--demand", "us-8", "--path", str(wt2), "--json",
+                                      env_extra={**env, "T3CODE_THREAD_ID": "th-8"})
+            self.assertEqual(code, 0, ad)
+            self.assertEqual(ad["worktrees"], [])
+            self.assertTrue(any("fell back" in w for w in ad["warnings"]), ad["warnings"])
+            self.assertEqual(git(wt2, "status", "--porcelain"), "", "the conflicted merge was undone")
+            self.assertEqual(Path(ad["fallbacks"][0]["path"]), tmp / "wt" / "us-8" / "Aplicação")
+
+    def make_old_demand(self, root: Path, repo: Path, demand: str) -> Path:
+        code, wt = self.aidw_json(root, "worktree", "create", "--repo", str(repo), "--demand", demand, "--json")
+        self.assertEqual(code, 0, wt)
+        path = Path(wt["path"])
+        (path / "app.txt").write_text("changed\n", encoding="utf-8")
+        (path / "staged.txt").write_text("staged\n", encoding="utf-8")
+        git(path, "add", "staged.txt")
+        (path / "notes").mkdir()
+        (path / "notes" / "u.txt").write_text("untracked\n", encoding="utf-8")
+        return path
+
+    def test_t3_migrate(self) -> None:
+        """`t3-migrate`: backup (changes + untracked files, branch, HEAD), detach, launch on the same branch;
+        `adopt` restores, checks and only then removes the old worktree; idempotent; on failure the old worktree
+        stays usable and the backup stays."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            repo = self.make_repo(tmp)
+            self.add_system(root, repo)
+            mock, _ = self.t3_mock(tmp, [])
+            env = self.t3_env(tmp, mock)
+            old = self.make_old_demand(root, repo, "us-30")
+            git(old, "commit", "-q", "-m", "local commit", "--", "staged.txt")
+            (old / "staged.txt").write_text("staged v2\n", encoding="utf-8")
+            git(old, "add", "staged.txt")
+            head = git(old, "rev-parse", "HEAD")
+            code, bind = self.aidw_json(root, "session", "bind", "--demand", "us-30", "--session", "s1", "--json",
+                                        env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertTrue(bind["t3_migrate"], bind)
+            code, res = self.aidw_json(root, "worktree", "t3-launch", "--demand", "us-30", "--repo", str(repo),
+                                       "--json", env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertTrue(res["t3_migrate"], res)
+
+            code, mig = self.aidw_json(root, "worktree", "t3-migrate", "--demand", "us-30", "--json",
+                                       env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertEqual(code, 0, mig)
+            backup = Path(mig["backup"])
+            self.assertTrue(str(backup).startswith(str(root / "state" / "migrations")), backup)
+            self.assertTrue((backup / "Aplicação" / "changes.patch").stat().st_size > 0)
+            self.assertTrue((backup / "Aplicação" / "untracked" / "notes" / "u.txt").is_file())
+            manifest = json.loads((backup / "Aplicação" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual((manifest["branch"], manifest["head"]), ("feature/30", head))
+            self.assertEqual(manifest["files"], ["app.txt", "notes/u.txt", "staged.txt"])
+            self.assertEqual(git(old, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD", "the old worktree is detached")
+            self.assertEqual((old / "app.txt").read_text(encoding="utf-8"), "changed\n", "nothing lost there")
+            ws = mig["launch"]["workspaceStrategy"]
+            self.assertEqual((ws["branch"], ws["baseRef"], ws["startFromOrigin"]), ("feature/30", "feature/30", False))
+            code, mig2 = self.aidw_json(root, "worktree", "t3-migrate", "--demand", "us-30", "--json",
+                                        env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertEqual((code, mig2["backup"]), (0, mig["backup"]), "idempotent: the same backup")
+
+            task = tmp / "t3wt" / "workspace" / "feature-30-x"
+            new = task / "repos" / "Aplicação"
+            git(repo, "worktree", "add", "-q", str(new), "feature/30")
+            code, ad = self.aidw_json(root, "worktree", "adopt", "--demand", "us-30", "--path", str(new), "--json",
+                                      env_extra=env)
+            self.assertEqual(code, 0, ad)
+            self.assertEqual(ad["migrated"], [old.as_posix()])
+            self.assertEqual((new / "app.txt").read_text(encoding="utf-8"), "changed\n")
+            self.assertEqual((new / "staged.txt").read_text(encoding="utf-8"), "staged v2\n")
+            self.assertEqual((new / "notes" / "u.txt").read_text(encoding="utf-8"), "untracked\n")
+            self.assertEqual(git(new, "rev-parse", "HEAD"), head, "the local commit came along")
+            self.assertFalse(old.exists(), "the old worktree goes only after the restore is checked")
+            self.assertTrue((repo / "node_modules" / "lib" / "index.js").is_file(), "never deletes through a junction")
+            self.assertTrue(backup.is_dir(), "the backup is never deleted automatically")
+            demand = json.loads((root / "contexts" / "exemplo" / "demandas" / "us-30" / "demand.json")
+                                .read_text(encoding="utf-8"))
+            self.assertEqual(demand["t3_migration"]["status"], "done")
+            code, again = self.aidw_json(root, "worktree", "adopt", "--demand", "us-30", "--path", str(new), "--json",
+                                         env_extra=env)
+            self.assertEqual((code, again["migrated"]), (0, []), again)
+            self.assertEqual((new / "app.txt").read_text(encoding="utf-8"), "changed\n")
+
+            # failure: T3 put the new worktree on another branch -> stop, keep the old one on its branch
+            old31 = self.make_old_demand(root, repo, "us-31")
+            code, mig = self.aidw_json(root, "worktree", "t3-migrate", "--demand", "us-31", "--json",
+                                       env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertEqual(code, 0, mig)
+            task31 = tmp / "t3wt" / "workspace" / "other-x"
+            wrong = task31 / "repos" / "Aplicação"
+            git(repo, "worktree", "add", "-q", "-b", "other", str(wrong), "main")
+            code, err = self.aidw_json(root, "worktree", "adopt", "--demand", "us-31", "--path", str(wrong), "--json",
+                                       env_extra={**env, "T3CODE_THREAD_ID": "th-31"})
+            self.assertEqual(code, 1, err)
+            self.assertIn("Nothing was removed", err["error"])
+            self.assertTrue(old31.is_dir())
+            self.assertEqual(git(old31, "rev-parse", "--abbrev-ref", "HEAD"), "feature/31", "back on its branch")
+            self.assertEqual((old31 / "app.txt").read_text(encoding="utf-8"), "changed\n")
+            self.assertTrue((old31 / "notes" / "u.txt").is_file())
+            self.assertTrue(Path(mig["backup"]).is_dir())
+            code, lst = self.aidw_json(root, "worktree", "list", "--json")
+            self.assertIn(old31.as_posix(), [w["path"] for w in lst["worktrees"]], "still registered")
+
+    def test_context_refuses_code_in_demand_folder(self) -> None:
+        """`context check` (and so `/aidw:done`) refuses a .git, a gitlink or a junction under the context's
+        demand folder."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            ctx = root / "contexts" / "exemplo"
+            demands = ctx / "demandas"
+            git(ctx, "init", "-q", "-b", "main")
+
+            def errors() -> list[str]:
+                code, chk = self.aidw_json(root, "context", "check", "exemplo", "--no-fetch", "--json")
+                return [e for e in chk["errors"] if "demand folder" in e or "gitlink" in e]
+
+            self.assertEqual(errors(), [])
+            (demands / "us-1" / "code" / ".git").mkdir(parents=True)
+            self.assertTrue(any("Git repository" in e for e in errors()))
+            shutil.rmtree(demands / "us-1" / "code")
+            (tmp / "elsewhere").mkdir()
+            (tmp / "elsewhere" / "keep.txt").write_text("keep\n", encoding="utf-8")
+            load_aidw(root).make_link(demands / "us-1" / "link", tmp / "elsewhere")
+            self.assertTrue(any("junction/symlink" in e for e in errors()))
+            load_aidw(root).remove_link(demands / "us-1" / "link")
+            self.assertTrue((tmp / "elsewhere" / "keep.txt").is_file())
+            sha = "1" * 40
+            git(ctx, "update-index", "--add", "--cacheinfo", f"160000,{sha},demandas/us-2/sub")
+            self.assertTrue(any("gitlink" in e for e in errors()))
 
 
 class SessionModeTest(unittest.TestCase):

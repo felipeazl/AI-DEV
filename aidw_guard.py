@@ -7,6 +7,7 @@
 - PreToolUse (Bash/PowerShell) — `git commit` in an active demand worktree that still has the `AIDW-TEST` mark
   (temporary test adjustment; the old `AIDW-TESTE` matches too) is refused, for any session: the adjustment is
   reverted before the commit.
+  `git commit`/`git push` on a T3 review branch (`review/pr-<n>`, someone else's PR as pending changes) is refused.
 - UserPromptSubmit — takes out of orchestrator mode the session that left it (`/aidw exit` or `/aidw:done` on
   Claude, `$aidw exit` or `$aidw-done` on Codex), in state/sessions.json. The mode is turned on by the `/aidw` router
   itself, once it has chosen the mode (`aidw.py session bind --mode <mode>`). On any other message it only matches
@@ -39,6 +40,9 @@ PATCH_FILE_RE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* M
 # `git [-C <dir>] [-c k=v] commit`; group 1 holds the options before the subcommand
 GIT_COMMIT_RE = re.compile(r"\bgit((?:\s+-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+))*)\s+commit\b")
 GIT_DIR_RE = re.compile(r"-C\s+(\"[^\"]*\"|'[^']*'|\S+)")
+# `git [-C <dir>] commit|push`: refused on a T3 review branch (`review/pr-<n>`), which only holds someone else's PR
+GIT_WRITE_RE = re.compile(r"\bgit((?:\s+-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+))*)\s+(?:commit|push)\b")
+REVIEW_PREFIX = "review/"
 # mark of the temporary test adjustments (coder, test-adjust mode); a fixed-string grep for it also matches the
 # old mark `AIDW-TESTE`, so worktrees adjusted before the rename are still caught
 TEST_MARK = "AIDW-TEST"
@@ -88,9 +92,46 @@ def deny(reason: str) -> dict:
                                    "permissionDecisionReason": reason}}
 
 
+def command_dir(opts: str, cwd: str | None) -> str | None:
+    dirs = GIT_DIR_RE.findall(opts)
+    repo = dirs[-1].strip("\"'") if dirs else cwd
+    if repo and not os.path.isabs(repo) and cwd:
+        repo = os.path.join(cwd, repo)
+    return repo
+
+
+def review_guard(cmd: str, data: dict) -> dict | None:
+    """Refuses `git commit`/`git push` on a T3 review branch (`review/pr-<n>`): it holds someone else's PR as pending
+    changes, for reading only."""
+    if re.search(r"\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*" + re.escape(REVIEW_PREFIX), cmd):
+        return deny("AiDW: review/* branches only hold someone else's PR for review; never push them.")
+    entries = read_json(REGISTRY, {}).get("worktrees", [])
+    for m in GIT_WRITE_RE.finditer(cmd):
+        repo = command_dir(m.group(1), data.get("cwd"))
+        if not repo:
+            continue
+        e = next((e for e in entries if e.get("status") == "active" and inside(repo, e["path"])), None)
+        branch = e.get("branch", "") if e else ""
+        if not e:
+            try:
+                branch = subprocess.run(["git", "-C", repo, "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True,
+                                        text=True, timeout=15).stdout.strip()
+            except (OSError, subprocess.SubprocessError):
+                branch = ""
+        if branch.startswith(REVIEW_PREFIX):
+            return deny(f"AiDW: {branch} is a review branch (someone else's PR as pending changes): commit and push "
+                        "are blocked. Findings go to the review report, never to the PR's code.")
+    return None
+
+
 def commit_guard(data: dict) -> dict | None:
-    """Refuses `git commit` in an active demand worktree that still has a test adjustment (mark AIDW-TEST/AIDW-TESTE)."""
+    """Refuses `git commit` in an active demand worktree that still has a test adjustment (mark AIDW-TEST/AIDW-TESTE),
+    and `git commit`/`git push` on a review branch."""
     cmd = str((data.get("tool_input") or {}).get("command") or "")
+    if "commit" not in cmd and "push" not in cmd:
+        return None
+    if blocked := review_guard(cmd, data):
+        return blocked
     if "commit" not in cmd:
         return None
     active = [e for e in read_json(REGISTRY, {}).get("worktrees", []) if e.get("status") == "active"]
@@ -229,10 +270,9 @@ def session_start(data: dict) -> dict | None:
         parts.append(
             f"AiDW host: T3 Code — cross-provider routes (Gemini/Codex) read {caps_path}: if missing, call "
             f"`mcp__t3-code__orchestrator_capabilities` (or `orchestrator_capabilities`) and save it there BEFORE "
-            f"the first `aidw.py route`. When opening or resuming a demand with worktrees, attach them to T3 "
-            f"trackedFolders (follow `[action] T3 Code:` from `session bind`/`worktree create` or run "
-            f"`worktree sync-t3 --demand <id>`, via `mcp__t3-code__t3_project_list` + "
-            f"`mcp__t3-code__t3_project_update`)."
+            f"the first `aidw.py route`. A code demand (go, fix, pr-review) runs in its own T3 thread: "
+            f"`aidw.py worktree t3-launch` + `mcp__t3-code__t3_thread_launch` (see \"In T3 Code\"), then "
+            f"`worktree adopt` in that thread. Link every .md you create or change by its absolute path."
         )
     if source in ("compact", "resume", "") and entry:
         codex = entry.get("provider") == "codex"

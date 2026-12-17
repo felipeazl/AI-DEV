@@ -136,6 +136,8 @@ every review.
    notes (a part becomes an integration, component or environment note); one unchecked for more than 6 months that
    this demand checked, update its `atualizado`. The others, only list in the report.
 4. Run `python "<ROOT>/aidw.py" context check <name>`. On error, fix and run again. Do not commit a broken context.
+   The context never receives code: a `.git`, a nested repository (gitlink) or a junction/symlink under its demand
+   folder is an error — remove only that link or move the code out, as the message says, never through the link.
 5. Regenerate and reinstall:
    - `python "<ROOT>/aidw.py" apply`;
    - `python "<ROOT>/aidw.py" status --json`: with `claude.installed`, run `install`; with `codex.installed`, run

@@ -10,10 +10,10 @@ After a conversation compaction, reread `<TMP>/agents-skills/aidw/SKILL.md` and 
 
 1. Run `python "<ROOT>/aidw.py" project detect --json` (current folder) and `python "<ROOT>/aidw.py" demand list --active --json`.
 2. **Which demand:** the one in the request, if it names one (e.g. `1234` → `us-1234`, `bug-5678`); otherwise the folder's (`demand`, when the chat is in a worktree); otherwise the only active one in this repository. More than one candidate, or none and no request: ask the user, with the options. **Demand without a card** (a free-form improvement, a text request): the id is `<type>-<slug>`, the conventional commits type (`feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `chore`) and a short slug of the request, e.g. `feat-panel-v5`, `fix-terminal-registry`; if it already exists, `-2`.
-3. **Resume:** if the demand already has `demand.json`, **do not start over** — read its folder (plan, triages, reviews, `state.md`) and continue from the recorded step (`step`). Exception: a demand that only had a survey (`survey-<id>.md` and no plan), called to implement: close the survey with `python "<ROOT>/aidw.py" demand set <id> --step DONE` and start its workflow at `EXPLORE` (`--status active`), reusing the survey (section *Survey*). In T3 Code, make sure the demand's active worktrees are attached to the T3 project's `trackedFolders` (run `worktree sync-t3 --demand <id>`).
+3. **Resume:** if the demand already has `demand.json`, **do not start over** — read its folder (plan, triages, reviews, `state.md`) and continue from the recorded step (`step`). Exception: a demand that only had a survey (`survey-<id>.md` and no plan), called to implement: close the survey with `python "<ROOT>/aidw.py" demand set <id> --step DONE` and start its workflow at `EXPLORE` (`--status active`), reusing the survey (section *Survey*). In T3 Code, a demand that already has its own T3 thread (`t3_thread.link` in `demand show <id>`) continues there: give the user that link unless this is that thread.
 4. **New:** `python "<ROOT>/aidw.py" demand set <id> --status active --step UNDERSTAND --title "<title>"` and follow the flow. A request to review someone else's PR (`pr <n>`, a PR link, "review the PR"): workflow `pr-review` (section *PR review*), with no plan or implementation. A survey or estimate request (`survey <id>`, "estimate", "how many points"): workflow `survey` (section *Survey*).
 5. **At each step** (each action of *NEXT ACTION*): `python "<ROOT>/aidw.py" demand set <id> --step <ACTION>`; at the end, `--status done`. A read-only request (explain, analyze) does not open a demand.
-6. **Code:** the demand's worktree (section *Workspace*). Codex has no `EnterWorktree`: every task takes the worktree's absolute path. `worktree create` writes to the repository's `.git`, which the Codex sandbox leaves read-only: ask for approval (escalation) for that command and for any write outside the session folder (in Codex, AiDW installs no profile or rules). In T3 Code, `worktree create` and `worktree sync-t3 --demand <id>` attach the demand's worktrees to the T3 project's `trackedFolders` (if `needs_mcp: true`, update via `t3_project_list` + `t3_project_update` preserving existing entries), so no reopen is needed. Outside T3 Code, after creating the worktree, ask the user to reopen with `python "<ROOT>/aidw.py" open --provider codex --demand <id>`.
+6. **Code:** the demand's worktree (section *Workspace*). Codex has no `EnterWorktree`: every task takes the worktree's absolute path. `worktree create` writes to the repository's `.git`, which the Codex sandbox leaves read-only: ask for approval (escalation) for that command and for any write outside the session folder (in Codex, AiDW installs no profile or rules). In T3 Code (host `t3-code`), a code demand (go, fix, pr-review) runs in its own T3 thread, on worktrees T3 creates (the only ones its diff panel shows). Instead of `worktree create`, run `python "<ROOT>/aidw.py" worktree t3-launch --demand <id> --mode <go|fix|pr-review> --repo <main checkout>` (one `--repo` per repository; `--slug`, `--base`, `--base-for <repo folder>=<base>` and `--pr <n>` as in `worktree create`) and act on its answer: `already_here` — this thread is the demand's: `python "<ROOT>/aidw.py" worktree adopt --demand <id>` (again whenever T3 adds a repository) and continue here; `existing_thread` — the demand already has its thread: give the user that link and stop here; `t3_migrate` — the demand has AiDW worktrees from before: offer `python "<ROOT>/aidw.py" worktree t3-migrate --demand <id>` (it backs up the uncommitted changes and frees the branch) and launch its JSON instead; otherwise follow any `[action] T3 Code:` it prints for the context project, call `t3_thread_launch` (Claude: `mcp__t3-code__t3_thread_launch`) with its `launch` JSON (the context project's id in `projectId`), give the user the returned `link` and stop working on the demand in this chat. A repository needed later: ask the user to add it in the thread's T3 panel ("Other repositories…") and rerun `adopt`; if that is impossible, `worktree create` (say it will not show in the panel). Always link every `.md` you create or change by its absolute path: it opens in T3 (the demand folder is a tracked folder of the context project). Outside T3 Code, after creating the worktree, ask the user to reopen with `python "<ROOT>/aidw.py" open --provider codex --demand <id>`.
 
 <!-- Generated by aidw.py install — mode go; do not edit. Sources: orchestrator/ORCHESTRATOR.md, orchestrator/policies/ and the active context; run `python aidw.py install` after changing them. -->
 
@@ -163,12 +163,26 @@ demand live in `<worktree root>/<type-id>/<repo>`. In the Claude desktop app, mo
 `mcp__ccd_directory__change_directory` (to the worktree with one repository, to the demand folder with more, to the
 demand's state folder `<State dir>/<type-id>` with none), then add each Runtime *Session folder* with
 `mcp__ccd_directory__request_directory`, once per session. In the Claude terminal, `EnterWorktree` with name
-`<type-id>`. In T3 Code, creating or resuming a demand attaches its active worktrees to the T3 project's
-`trackedFolders` via `worktree create` / `worktree sync-t3 --demand <type-id>` (or
-`mcp__t3-code__t3_project_list` + `mcp__t3-code__t3_project_update` / `t3_project_update` when
-`[action] T3 Code:` or `needs_mcp: true` is returned) so live diffs of every repository appear in the app. In
-Codex, every command and task
-uses the worktree's absolute path. A hook blocks AiDW agents' Edit/Write in
+`<type-id>`. In Codex, every command and task uses the worktree's absolute path.
+
+**In T3 Code** (`aidw.py host` says `t3-code`) a code demand (go, fix, pr-review) runs in its own T3 thread, on
+worktrees T3 creates: they are the only ones its diff panel shows. Instead of `worktree create`, run `worktree t3-launch
+--demand <type-id> --mode <go|fix|pr-review> --repo <main checkout>` (one `--repo` per repository; `--slug`, `--base`,
+`--base-for <repo>=<base>`, `--pr <n>`) and act on its answer:
+- `already_here` — this thread is the demand's: `worktree adopt --demand <type-id>` (registers T3's worktrees,
+  junctions and demand.json; `--pr <n>` in pr-review) and continue here.
+- `existing_thread` — the demand already has its thread: give the user the link and stop here.
+- `t3_migrate` — the demand has AiDW worktrees from before: offer `worktree t3-migrate --demand <type-id>` (it backs
+  up the uncommitted changes and untracked files in `state/migrations/`, frees the branch and returns the launch);
+  `adopt` in the new thread restores them and only then removes the old worktree.
+- otherwise follow any `[action] T3 Code:` it prints for the context project, call `mcp__t3-code__t3_thread_launch`
+  with its `launch` JSON, give the user the returned `link` and stop working on the demand in this chat.
+A repository needed later: ask the user to add it in the thread's panel ("Other repositories…") and rerun `adopt`;
+when that is impossible, `worktree create` (it will not show in the panel: say so). Link every `.md` you create or
+change by its absolute path: it opens in T3, because the context's demand folder is a tracked folder of the context
+project (`aidw.py t3 project`). Review branches (`review/pr-<n>`) are read-only: commit and push are blocked.
+
+A hook blocks AiDW agents' Edit/Write in
 the main working copy; shell commands are not checked, so tasks point only to the worktree.
 
 **Testing** — the script's *Approvals* go to the user in one batch while the code is being written; test adjustments

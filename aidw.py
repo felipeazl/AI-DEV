@@ -14,6 +14,8 @@ Usage:
     python aidw.py guard snapshot|check --worktree <wt> --demand <d>   # read-only worktree guard
     python aidw.py worktree create --repo <dir> --demand <id> [--slug s] [--base b] [--pr n]
     python aidw.py worktree list | inspect | remove | cleanup
+    python aidw.py worktree t3-launch --demand <id> --repo <dir>... | adopt --demand <id>   # T3 Code
+    python aidw.py t3 project                                 # the context's T3 Code project
     python aidw.py project detect [--path <dir>] [--json]
     python aidw.py context list | check [<name>] [--upstream] | use <name> | create <name> --description d
     python aidw.py demand set <id> [--step S] [--status active|paused|done] [--note n]   # and show/list
@@ -2994,6 +2996,28 @@ def record_hint(codex: bool, global_mode: bool = False) -> str:
             f"--demand <demand dir> --state <state> {usage}")
 
 
+def t3_demand_steps(aidw: str) -> str:
+    """T3 Code: a code demand runs in its own thread, on the worktrees T3 creates (the only ones its diff panel
+    shows). Shared by the delegation section and the `go` mode."""
+    return (
+        "In T3 Code (host `t3-code`), a code demand (go, fix, pr-review) runs in its own T3 thread, on worktrees T3 "
+        "creates (the only ones its diff panel shows). Instead of `worktree create`, run "
+        f"`{aidw} worktree t3-launch --demand <id> --mode <go|fix|pr-review> --repo <main checkout>` (one `--repo` "
+        "per repository; `--slug`, `--base`, `--base-for <repo folder>=<base>` and `--pr <n>` as in "
+        "`worktree create`) and act on its answer: `already_here` — this thread is the demand's: "
+        f"`{aidw} worktree adopt --demand <id>` (again whenever T3 adds a repository) and continue here; "
+        "`existing_thread` — the demand already has its thread: give the user that link and stop here; "
+        "`t3_migrate` — the demand has AiDW worktrees from before: offer "
+        f"`{aidw} worktree t3-migrate --demand <id>` (it backs up the uncommitted changes and frees the branch) and "
+        "launch its JSON instead; otherwise follow any `[action] T3 Code:` it prints for the context project, call "
+        "`t3_thread_launch` (Claude: `mcp__t3-code__t3_thread_launch`) with its `launch` JSON (the context "
+        "project's id in `projectId`), give the user the returned `link` and stop working on the demand in this "
+        "chat. A repository needed later: ask the user to add it in the thread's T3 panel (\"Other "
+        "repositories…\") and rerun `adopt`; if that is impossible, `worktree create` (say it will not show in the "
+        "panel). Always link every `.md` you create or change by its absolute path: it opens in T3 (the demand "
+        "folder is a tracked folder of the context project).")
+
+
 def cross_provider_delegation_section(global_mode: bool = False) -> str:
     """Shared cross-provider delegation instructions (T3 Code `delegate_task` + outside-T3 `aidw.py delegate`)."""
     cmd = aidw_command(global_mode)
@@ -3023,14 +3047,7 @@ def cross_provider_delegation_section(global_mode: bool = False) -> str:
         "(never estimate tokens).",
         "4. On failure (missing JSON, provider error, quota), retry once with a named reason on the next available "
         "provider of the profile.", "",
-        "**Worktrees in T3 Code's Files/Diff sidebar:** `worktree create`, `worktree remove`, and "
-        "`worktree sync-t3 --demand <id>` sync the demand's worktrees into the T3 project's `trackedFolders` "
-        "automatically when the ACP bridge is active. When creating or resuming a demand with worktrees (including "
-        f"multi-repo demands), run `{cmd} worktree sync-t3 --demand <id> --json` (or follow any `[action] T3 Code:` "
-        "output); if `\"needs_mcp\": true`, call `t3_project_list` + `t3_project_update` "
-        "(Claude: `mcp__t3-code__t3_project_list` / `mcp__t3-code__t3_project_update`; ACP: via `tool_call`), "
-        "adding the returned `add` items (`{path, name}`) or removing `remove` paths while preserving existing "
-        "`trackedFolders` entries (keeping only `path` and `name`). Detach on `worktree remove` via `--remove`.", "",
+        "**Demand threads in T3 Code:** " + t3_demand_steps(cmd), "",
         "### Cross-provider outside T3", "",
         "When `route` picks another provider and `method` is `executor` (outside T3 Code), run the background executor:",
         "", "```",
@@ -3949,17 +3966,11 @@ def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = 
         "`EnterWorktree`: every task takes the worktree's absolute path. `worktree create` writes to the "
         "repository's `.git`, which the Codex sandbox leaves read-only: ask for approval (escalation) for "
         "that command and for any write outside the session folder (in Codex, AiDW installs no profile or "
-        "rules). In T3 Code, `worktree create` and `worktree sync-t3 --demand <id>` attach the demand's worktrees "
-        "to the T3 project's `trackedFolders` (if `needs_mcp: true`, update via `t3_project_list` + "
-        "`t3_project_update` preserving existing entries), so no reopen is needed. Outside T3 Code, after "
+        "rules). " + t3_demand_steps(aidw) + " Outside T3 Code, after "
         f"creating the worktree, ask the user to reopen with `{aidw} open --provider codex --demand <id>`." if codex else
         "6. **Code:** the demand's worktree (section *Workspace*); all of them live in the demand folder "
-        "(`<worktree root>/<id>/<repository>`). In T3 Code, stay in the T3 project: `session bind --demand <id>` "
-        "(on resume) and `worktree create` attach all active worktrees of the demand to the project's "
-        "`trackedFolders` so every repository's live diff appears in the sidebar; if a command prints "
-        "`[action] T3 Code:` (no ACP bridge in shell), immediately call `mcp__t3-code__t3_project_list` + "
-        "`mcp__t3-code__t3_project_update` (keeping only `path` and `name` and preserving existing entries). "
-        "Otherwise, if the session opened in that folder or in one of its "
+        "(`<worktree root>/<id>/<repository>`). " + t3_demand_steps(aidw) + " "
+        "Outside T3 Code, if the session opened in that folder or in one of its "
         "worktrees (`demand` in `project detect`, e.g. `aidw open --demand`), stay where you are; "
         "in the desktop app, `mcp__ccd_directory__change_directory` to the worktree (one repository) or the "
         "demand folder (more than one); with no worktree (read-only, or repositories used in place, as in an "
@@ -3999,10 +4010,8 @@ def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = 
         "had a survey (`survey-<id>.md` and no plan), called to implement: close the survey with "
         f"`{aidw} demand set <id> --step DONE` and start its workflow at `EXPLORE` (`--status active`), "
         "reusing the survey (section *Survey*)."
-        + (" In T3 Code, make sure the demand's active worktrees are attached to the T3 project's `trackedFolders` "
-           "(run `worktree sync-t3 --demand <id>`)." if codex else
-           " In T3 Code, make sure the demand's active worktrees are attached to the T3 project's `trackedFolders` "
-           "(follow `[action] T3 Code:` from `session bind --demand <id>`, or run `worktree sync-t3 --demand <id>`)."),
+        + " In T3 Code, a demand that already has its own T3 thread (`t3_thread.link` in `demand show <id>`) "
+          "continues there: give the user that link unless this is that thread.",
         f"4. **New:** `{aidw} demand set <id> --status active --step UNDERSTAND --title \"<title>\"` and follow "
         "the flow. A request to review someone else's PR (`pr <n>`, a PR link, \"review the PR\"): workflow "
         "`pr-review` (section *PR review*), with no plan or implementation. A survey or estimate request "
@@ -4037,8 +4046,8 @@ def list_skill(plugin: str, provider: str = "claude", language: str = DEFAULT_LA
         f"1. **List.** Empty request: `{aidw} demand list --active` (already grouped: your turn, waiting outside "
         f"AiDW, paused, idle). `all`: `{aidw} demand list` (every demand, flat). A number of days "
         f"(`30`): `{aidw} demand list --active --stale-days 30`. Show the output as a short table per group, the "
-        "headings in the user's language, keeping each id, step, idle days, title (shortened if long), PRs and "
-        f"note; no extra commentary. Nothing open: say so in one line.",
+        "headings in the user's language, keeping each id, step, idle days, title (shortened if long), PRs, "
+        f"note and T3 thread link (`continue in <link>`, as a clickable link); no extra commentary. Nothing open: say so in one line.",
         f"2. **Next step per group**, one line under the table: *your turn* and *idle* resume with `{go} <id>`; "
         "*waiting outside AiDW* (code review, QA, UX) waits for the team, and the user moves it when it comes back; "
         f"*paused* resumes with `{go} <id>`.",
@@ -4088,12 +4097,9 @@ def diff_mode(plugin: str, language: str = DEFAULT_LANGUAGE) -> str:
         "For `exit`, stop there. Then `EnterWorktree` with "
         "`name: \"<demand>/<folder>\"` (e.g. `us-123/App.Front`); the AiDW hook returns the "
         "path. Do not use `path`: Claude only accepts a worktree of the repository where the chat opened.",
-        "   - **In T3 Code:** there is no `change_directory`; run "
-        f"`{aidw} worktree sync-t3 --demand <id> --json` (or `--remove` on `exit`). If it returns "
-        "`\"needs_mcp\": true`, update `trackedFolders` via `t3_project_list` + `t3_project_update` "
-        "(Claude: `mcp__t3-code__t3_project_list` / `mcp__t3-code__t3_project_update`; ACP: via `tool_call`), "
-        "keeping only `path` and `name` and preserving existing entries. All active repositories of the demand "
-        "then show live diffs side by side in T3 Code's Files/Diff sidebar.",
+        "   - **In T3 Code:** there is no `change_directory` and no need: the demand's own thread already shows "
+        "every repository of its task folder in the diff panel. From another thread, give the user the demand's "
+        "T3 link (`continue in <link>` from `session bind --demand <id>`).",
         f"6. Answer in {language_label(language)}, in up to 3 lines: where the chat is now (repository and branch, or the demand folder), "
         "`git -C <path> diff --stat <base>...HEAD` summarized and the next one in the cycle (`/" + plugin + " diff`). "
         "The diff panel shows that repository; in the demand folder it is empty. Orchestrator mode continues: the "
@@ -4810,131 +4816,269 @@ def t3_find_project(projects: list[dict], target_roots: list[Path]) -> dict | No
     return None
 
 
-def t3_worktree_label(entry: dict) -> str:
-    """Sidebar display name for a worktree tracked folder in T3 Code (`<demand>/<repo-folder>`)."""
-    return f"{entry['demand']}/{wt_folder(entry)}"
+# ---------------------------------------------------------------------------
+# T3 Code: the context project and one thread per demand (aidw.py t3 project / worktree t3-launch / adopt)
+# ---------------------------------------------------------------------------
+# T3's diff panel shows the repositories of the thread's task folder: the worktrees T3 itself creates when a thread is
+# launched with `workspaceStrategy: worktree`. AiDW keeps one T3 project per context (a plain folder as root, the
+# context's repositories and its demand folder as trackedFolders) and launches each code demand in its own thread;
+# `worktree adopt` then registers the worktrees T3 created. The context repository root is never a trackedFolder:
+# clicking it would make T3 create a worktree of the context on the demand branch.
+
+T3_PROJECT_TOOLS = ("`t3_project_list` + `t3_project_create` / `t3_project_update` (Claude: "
+                    "`mcp__t3-code__t3_project_list` / `mcp__t3-code__t3_project_create` / "
+                    "`mcp__t3-code__t3_project_update`; ACP: via `tool_call`)")
+T3_LAUNCH_TOOL = "`t3_thread_launch` (Claude: `mcp__t3-code__t3_thread_launch`; ACP: via `tool_call`)"
+T3_PROJECTS_FILE = ROOT / "state" / "t3-projects.json"
+T3_REVIEW_PREFIX = "review/"
 
 
-def t3_sync_tracked_folders(cfg: dict, *, add: list[dict] | None = None, remove: list[str] | None = None,
-                            force: bool = False) -> dict:
-    """Adds/removes worktree paths in the active T3 project's trackedFolders while preserving existing entries."""
-    in_t3 = detect_host(cfg)[0] == "t3-code"
-    if not force and not in_t3:
-        return {"ok": True, "synced": False, "skipped": "outside T3 Code"}
-    norm_add: list[dict[str, str]] = []
-    seen_add: set[str] = set()
-    for item in add or []:
-        p = str(item.get("path") or "").strip()
-        name = str(item.get("name") or "").strip()
-        if not p or not name:
+def t3_userdata() -> Path:
+    return Path(os.environ.get("AIDW_T3_USERDATA") or Path.home() / ".t3" / "userdata")
+
+
+def t3_worktrees_dir() -> Path | None:
+    """T3's "Worktree location" (settings.json `worktreesDirectory`): its task folders live in `<dir>/workspace`."""
+    try:
+        data = json.loads((t3_userdata() / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    value = data.get("worktreesDirectory") if isinstance(data, dict) else None
+    return Path(os.path.expanduser(value)) if isinstance(value, str) and value.strip() else None
+
+
+def t3_thread_link(thread: str) -> str:
+    """`t3-thread://v2/<environmentId>/<threadId>`; empty when the environment id is unknown."""
+    try:
+        env_id = (t3_userdata() / "environment-id").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return f"t3-thread://v2/{env_id}/{thread}" if env_id and thread else ""
+
+
+def t3_saved_projects() -> dict:
+    try:
+        data = json.loads(T3_PROJECTS_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def t3_save_project(ctx_name: str, project_id: str, workspace_root: str) -> None:
+    data = t3_saved_projects()
+    data[ctx_name] = {"id": project_id, "workspaceRoot": workspace_root}
+    write_json_atomic(T3_PROJECTS_FILE, data)
+
+
+def t3_folder(path: Path | str, name: str) -> dict:
+    return {"path": os.path.normpath(str(path)), "name": name}
+
+
+def t3_context_folders(ctx: dict, extra: list[Path] | None = None) -> tuple[list[dict], list[str]]:
+    """trackedFolders the context project needs: every repository the context declares (plus `extra`) and the
+    demand folder (`demandas`), never the context repository root."""
+    warnings: list[str] = []
+    repos: list[Path] = []
+    for sysdef in ctx.get("systems", {}).values():
+        repos += [Path(r) for r in sysdef.get("repos", [])]
+    repos += list(extra or [])
+    folders: list[dict] = []
+    seen: set[str] = set()
+    names: set[str] = set()
+    for repo in repos:
+        key = norm_path(repo)
+        if key in seen:
             continue
-        k = norm_path(p)
-        if k not in seen_add:
-            seen_add.add(k)
-            norm_add.append({"path": os.path.normpath(p), "name": name})
-    remove_keys = {norm_path(p) for p in (remove or []) if p}
-    if not norm_add and not remove_keys:
-        return {"ok": True, "synced": False, "changed": False}
-    listed, err = t3_mcp_call("t3_project_list", {})
-    if listed is None:
-        if err == "no_acp_bridge" and (in_t3 or force):
-            return {"ok": True, "synced": False, "needs_mcp": True, "add": norm_add,
-                    "remove": [os.path.normpath(p) for p in (remove or []) if p]}
-        return {"ok": False, "synced": False, "error": err or "t3_project_list failed"}
-    proj = t3_find_project(listed.get("projects") or [], [Path.cwd(), ROOT])
-    if proj is None:
-        return {"ok": True, "synced": False, "skipped": "no matching T3 project for current workspace"}
+        seen.add(key)
+        if not repo.is_dir():
+            warnings.append(f"repository {repo.as_posix()} does not exist; not tracked")
+            continue
+        name = repo.name if repo.name.lower() not in names else f"{repo.name} ({repo.parent.name})"
+        names.add(name.lower())
+        folders.append(t3_folder(repo, name))
+    demands = state_dir(ctx)
+    if norm_path(demands) == norm_path(ctx["dir"]):
+        warnings.append("the context's state_dir is the context root itself: the demand folder is not tracked "
+                        "(the context root is never a T3 trackedFolder)")
+    else:
+        demands.mkdir(parents=True, exist_ok=True)
+        folders.append(t3_folder(demands, "demandas"))
+    return folders, warnings
 
-    updated: list[dict[str, str]] = []
-    kept_keys: set[str] = set()
-    removed_names: list[str] = []
-    for f in proj.get("trackedFolders") or []:
+
+def t3_merge_folders(current: list, wanted: list[dict], drop: list[Path]) -> tuple[list[dict], list[str], list[str]]:
+    """Keeps what the user added (only path and name), adds what is missing and drops `drop` (the context root)."""
+    drop_keys = {norm_path(p) for p in drop}
+    out: list[dict] = []
+    keys: set[str] = set()
+    removed: list[str] = []
+    for f in current or []:
         if not isinstance(f, dict) or not f.get("path") or not f.get("name"):
             continue
-        fk = norm_path(f["path"])
-        if fk in remove_keys:
-            removed_names.append(str(f["name"]))
+        k = norm_path(f["path"])
+        if k in drop_keys:
+            removed.append(str(f["path"]))
             continue
-        if fk not in kept_keys:
-            kept_keys.add(fk)
-            updated.append({"path": str(f["path"]), "name": str(f["name"])})
-    added_names: list[str] = []
-    for item in norm_add:
-        ik = norm_path(item["path"])
-        if ik not in kept_keys:
-            kept_keys.add(ik)
-            updated.append(item)
-            added_names.append(item["name"])
-    if not added_names and not removed_names:
-        return {"ok": True, "synced": True, "changed": False, "project": proj.get("title"),
-                "project_id": proj["id"], "added": [], "removed": [], "tracked_folders": updated}
-    res, err = t3_mcp_call("t3_project_update", {"projectId": proj["id"], "trackedFolders": updated})
+        if k not in keys:
+            keys.add(k)
+            out.append({"path": str(f["path"]), "name": str(f["name"])})
+    added: list[str] = []
+    for f in wanted:
+        if norm_path(f["path"]) not in keys:
+            keys.add(norm_path(f["path"]))
+            out.append(f)
+            added.append(f["name"])
+    return out, added, removed
+
+
+def t3_context_project(cfg: dict, ctx: dict | None = None, extra: list[Path] | None = None) -> dict:
+    """Ensures the active context's T3 project: title `<ctx>`, root `<worktree_root>/.t3-<ctx>` (a plain folder),
+    trackedFolders = the context's repositories + its demand folder. Saves the project id in state/."""
+    ctx = ctx or load_context(cfg, Report(quiet=True))
+    if not ctx:
+        return {"ok": False, "error": "no active context: the T3 project is per context"}
+    root = worktree_root(cfg) / f".t3-{ctx['name']}"
+    root.mkdir(parents=True, exist_ok=True)
+    wanted, warnings = t3_context_folders(ctx, extra)
+    ws = os.path.normpath(str(root))
+    base = {"title": ctx["name"], "workspaceRoot": ws, "warnings": warnings}
+    listed, err = t3_mcp_call("t3_project_list", {})
+    if listed is None:
+        if err in ("no_acp_bridge", "skipped"):
+            saved = t3_saved_projects().get(ctx["name"], {})
+            return {"ok": True, "synced": False, "needs_mcp": True, **base,
+                    "project_id": saved.get("id") if norm_path(saved.get("workspaceRoot") or "") == norm_path(ws)
+                    else None, "tracked_folders": wanted, "never": os.path.normpath(str(ctx["dir"]))}
+        return {"ok": False, "error": err or "t3_project_list failed", **base}
+    proj = t3_find_project(listed.get("projects") or [], [root])
+    if proj is None:
+        res, err = t3_mcp_call("t3_project_create", {"title": ctx["name"], "workspaceRoot": ws,
+                                                     "createWorkspaceRootIfMissing": True, "trackedFolders": wanted})
+        pid = (res or {}).get("projectId") or (res or {}).get("id") or ((res or {}).get("project") or {}).get("id")
+        if res is None or not pid:
+            return {"ok": False, "error": err or "t3_project_create returned no project id", **base}
+        t3_save_project(ctx["name"], pid, ws)
+        return {"ok": True, "synced": True, "created": True, "project_id": pid, **base,
+                "added": [f["name"] for f in wanted], "removed": [], "tracked_folders": wanted}
+    folders, added, removed = t3_merge_folders(proj.get("trackedFolders"), wanted, [ctx["dir"]])
+    t3_save_project(ctx["name"], proj["id"], ws)
+    out = {"ok": True, "synced": True, "created": False, "project_id": proj["id"], **base, "added": added,
+           "removed": removed, "tracked_folders": folders}
+    if added or removed:
+        res, err = t3_mcp_call("t3_project_update", {"projectId": proj["id"], "trackedFolders": folders})
+        if res is None:
+            return {"ok": False, "error": err or "t3_project_update failed", **base, "project_id": proj["id"]}
+    return out
+
+
+def t3_prune_current_project(cfg: dict) -> dict:
+    """One-shot cleanup of the old approach: drops the `<worktree_root>/...` entries AiDW added to the current
+    project's trackedFolders (the project whose root is the current folder or the AiDW root)."""
+    wt_root = worktree_root(cfg)
+    listed, err = t3_mcp_call("t3_project_list", {})
+    if listed is None:
+        if err in ("no_acp_bridge", "skipped"):
+            return {"ok": True, "needs_mcp": True, "remove_under": os.path.normpath(str(wt_root))}
+        return {"ok": False, "error": err or "t3_project_list failed"}
+    proj = t3_find_project(listed.get("projects") or [], [Path.cwd(), ROOT])
+    if proj is None or path_inside(proj.get("workspaceRoot") or "", wt_root):
+        return {"ok": True, "removed": []}
+    stale = [str(f["path"]) for f in proj.get("trackedFolders") or []
+             if isinstance(f, dict) and f.get("path") and path_inside(f["path"], wt_root)]
+    if not stale:
+        return {"ok": True, "removed": [], "project": proj.get("title")}
+    folders, _, removed = t3_merge_folders(proj.get("trackedFolders"), [], [Path(p) for p in stale])
+    res, err = t3_mcp_call("t3_project_update", {"projectId": proj["id"], "trackedFolders": folders})
     if res is None:
-        return {"ok": False, "synced": False, "error": err or "t3_project_update failed",
-                "project": proj.get("title")}
-    return {"ok": True, "synced": True, "changed": True, "project": proj.get("title"),
-            "project_id": proj["id"], "added": added_names, "removed": removed_names,
-            "tracked_folders": updated}
+        return {"ok": False, "error": err or "t3_project_update failed"}
+    return {"ok": True, "removed": removed, "project": proj.get("title")}
 
 
-def format_t3_mcp_action(t3t: dict) -> str:
-    """Formats the exact T3 MCP action instruction when the CLI shell lacks the ACP bridge."""
-    if not isinstance(t3t, dict) or not t3t.get("needs_mcp"):
+def t3_project_action(res: dict) -> str:
+    """The exact MCP instruction when the shell has no ACP bridge."""
+    if not res.get("needs_mcp"):
         return ""
-    tools = ("t3_project_list + t3_project_update (Claude: mcp__t3-code__t3_project_list / "
-             "mcp__t3-code__t3_project_update; ACP: via tool_call)")
-    if t3t.get("add"):
-        return (f"[action] T3 Code: attach these worktrees to the project's trackedFolders now via {tools}, "
-                f"keeping only path and name and preserving existing entries: "
-                f"{json.dumps(t3t['add'], ensure_ascii=False)}")
-    if t3t.get("remove"):
-        return (f"[action] T3 Code: detach these worktree paths from the project's trackedFolders via {tools}, "
-                f"preserving other entries: {json.dumps(t3t['remove'], ensure_ascii=False)}")
-    if t3t.get("remove_under"):
-        return (f"[action] T3 Code: prune stale trackedFolders under {t3t['remove_under']} "
-                f"(keeping {json.dumps(t3t.get('keep', []), ensure_ascii=False)}) via {tools}")
-    return ""
+    payload = {"title": res["title"], "workspaceRoot": res["workspaceRoot"], "createWorkspaceRootIfMissing": True,
+               "trackedFolders": res["tracked_folders"]}
+    return (f"[action] T3 Code: ensure the context project via {T3_PROJECT_TOOLS}. Find the project whose "
+            f"workspaceRoot is {json.dumps(res['workspaceRoot'], ensure_ascii=False)}; if none, call "
+            f"t3_project_create with {json.dumps(payload, ensure_ascii=False)}; if it exists, call t3_project_update "
+            "with its projectId and trackedFolders = its current entries (only path and name) plus the missing ones of "
+            f"{json.dumps(res['tracked_folders'], ensure_ascii=False)}, without the context root "
+            f"{json.dumps(res['never'], ensure_ascii=False)}. Then pass the project id to `worktree t3-launch "
+            "--project-id <id>`.")
 
 
-def worktree_sync_t3(cfg: dict, demand: str = "", remove: bool = False) -> dict:
-    """Syncs active demand worktrees (or removes them / prunes stale ones) in T3 Code's trackedFolders."""
-    reg = load_registry()["worktrees"]
-    if demand:
-        did = demand.strip().lower()
-        hits = [e for e in reg if e["demand"] == did and (remove or (e.get("status") == "active" and Path(e["path"]).is_dir()))]
-        if not hits:
-            return {"ok": False, "error": f"no {'registered' if remove else 'active existing'} worktree found for demand {did!r}"}
-        if remove:
-            return t3_sync_tracked_folders(cfg, remove=[e["path"] for e in hits], force=True)
-        return t3_sync_tracked_folders(
-            cfg, add=[{"path": e["path"], "name": t3_worktree_label(e)} for e in hits], force=True)
-    active = [e for e in reg if e.get("status") == "active" and Path(e["path"]).is_dir()]
-    if remove:
-        wt_root = worktree_root(cfg)
-        active_keys = {norm_path(e["path"]) for e in active}
-        listed, err = t3_mcp_call("t3_project_list", {})
-        if listed is None:
-            if err == "no_acp_bridge":
-                return {"ok": True, "synced": False, "needs_mcp": True, "remove_under": wt_root.as_posix(),
-                        "keep": sorted(active_keys)}
-            return {"ok": False, "synced": False, "error": err or "t3_project_list failed"}
-        proj = t3_find_project(listed.get("projects") or [], [Path.cwd(), ROOT])
-        if proj is None:
-            return {"ok": True, "synced": False, "skipped": "no matching T3 project for current workspace"}
-        stale = [str(f["path"]) for f in (proj.get("trackedFolders") or [])
-                 if isinstance(f, dict) and f.get("path")
-                 and path_inside(f["path"], wt_root) and norm_path(f["path"]) not in active_keys]
-        if not stale:
-            return {"ok": True, "synced": True, "changed": False, "project": proj.get("title"),
-                    "project_id": proj["id"], "added": [], "removed": []}
-        return t3_sync_tracked_folders(cfg, remove=stale, force=True)
-    ctx = load_context(cfg, Report(quiet=True))
-    ctx_name = ctx["name"] if ctx else None
-    scoped = [e for e in active if not ctx_name or e.get("context") == ctx_name]
-    if not scoped:
-        return {"ok": True, "synced": True, "changed": False, "added": [], "removed": []}
-    return t3_sync_tracked_folders(
-        cfg, add=[{"path": e["path"], "name": t3_worktree_label(e)} for e in scoped], force=True)
+def t3_command(cfg: dict, args: argparse.Namespace) -> int:
+    result = t3_context_project(cfg)
+    prune = t3_prune_current_project(cfg) if result.get("ok") else {}
+    if prune:
+        result["current_project_cleanup"] = prune
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result["ok"] else 1
+    if not result["ok"]:
+        print(f"[error] {result['error']}")
+        return 1
+    if result.get("needs_mcp"):
+        print(t3_project_action(result))
+        if prune.get("needs_mcp"):
+            print(f"[action] T3 Code: in the current project, drop the trackedFolders under {prune['remove_under']} "
+                  "(demand worktrees attached by an older AiDW), keeping the others.")
+    else:
+        verb = "created" if result.get("created") else "up to date" if not (result["added"] or result["removed"]) \
+            else "updated"
+        print(f"[ok]    T3 project {result['title']!r} ({result['project_id']}) {verb}: "
+              f"{', '.join(f['name'] for f in result['tracked_folders'])}")
+        if prune.get("removed"):
+            print(f"[ok]    removed {len(prune['removed'])} stale worktree folder(s) from the current project")
+    for w in result.get("warnings", []):
+        print(f"[warn]  {w}")
+    return 0
+
+
+def t3_task_root(start: Path) -> Path | None:
+    """The T3 task folder that contains `start`: `<worktreesDirectory>/workspace/<branch-slug>-<hash>`."""
+    wdir = os.environ.get("AIDW_T3_WORKTREES") or t3_worktrees_dir()
+    bases = [Path(wdir) / "workspace"] if wdir else []
+    for base in bases:
+        if path_inside(start, base) and norm_path(start) != norm_path(base):
+            rel_parts = Path(os.path.relpath(os.path.abspath(start), os.path.abspath(base))).parts
+            return base / rel_parts[0]
+    for d in [start, *start.parents]:  # T3 default location unknown: the folder right under a `workspace`
+        if d.parent.name.lower() == "workspace" and not (d / ".git").exists():
+            return d
+    return None
+
+
+def t3_repo_worktrees(task_root: Path, depth: int = 10) -> list[Path]:
+    """Git worktrees (a `.git` file) inside the task folder; never walks through a link."""
+    found: list[Path] = []
+
+    def walk(d: Path, level: int) -> None:
+        if level > depth or is_link(d):
+            return
+        if (d / ".git").is_file():
+            found.append(d)
+            return
+        try:
+            children = sorted(c for c in d.iterdir() if c.is_dir())
+        except OSError:
+            return
+        for c in children:
+            walk(c, level + 1)
+
+    walk(task_root, 0)
+    return found
+
+
+def t3_here(demand: str, data: dict | None) -> bool:
+    """This thread is the demand's T3 thread, or its cwd is inside one of the demand's task folders."""
+    thread = os.environ.get("T3CODE_THREAD_ID")
+    if thread and (data or {}).get("t3_thread", {}).get("id") == thread:
+        return True
+    return any(e["demand"] == demand and e.get("task_root") and path_inside(os.getcwd(), e["task_root"])
+               for e in load_registry()["worktrees"] if e.get("status") == "active")
 
 
 def worktree_create(cfg: dict, repo: str, demand: str, slug: str = "", base: str = "", pr: str = "") -> dict:
@@ -4960,11 +5104,7 @@ def worktree_create(cfg: dict, repo: str, demand: str, slug: str = "", base: str
                 return {"ok": False, "error": f"demand {demand} already has a {main.name} worktree at {e['path']} "
                                               f"({'PR ' + e['pr'] if e.get('pr') else 'branch ' + e['branch']}); "
                                               "one repository per demand: use another demand for this PR"}
-            t3_res = t3_sync_tracked_folders(cfg, add=[{"path": e["path"], "name": t3_worktree_label(e)}])
-            out = {"ok": True, "created": False, **e}
-            if t3_res.get("synced") or t3_res.get("needs_mcp"):
-                out["t3_tracked"] = t3_res
-            return out
+            return {"ok": True, "created": False, **e}
     folder = main.name
     if any(e["demand"] == demand and Path(e["repo"]).name.lower() == folder.lower()
            and norm_path(e["repo"]) != norm_path(main)
@@ -4978,7 +5118,6 @@ def worktree_create(cfg: dict, repo: str, demand: str, slug: str = "", base: str
     if path.exists() and not was_link:
         return {"ok": False, "error": f"{path.as_posix()} already exists and is not in the AiDW registry; check and "
                                       "remove it by hand"}
-    wt_cfg = ctx.get("worktree", {}) if ctx else {}
     pr_info: dict = {}
     main_dirty = False
     if pr:  # no branch: `pr/<n>` is only the registry label
@@ -4988,19 +5127,9 @@ def worktree_create(cfg: dict, repo: str, demand: str, slug: str = "", base: str
             return {"ok": False, "error": error}
         pr_info, base = fetched, fetched["base"]
     else:
-        number = re.sub(r"^[a-z]+-", "", demand)
-        branch = f"{wt_cfg.get('branch_prefix', 'aidw/')}{number}" + (f"-{slugify(slug)[:40].strip('-')}" if slug else "")
-        if git_proc(main, "check-ref-format", "--branch", branch).returncode != 0:
-            return {"ok": False, "error": f"invalid branch name: {branch}"}
-        if git_out(main, "remote"):
-            if git_proc(main, "fetch", "-q", "origin").returncode != 0:
-                warnings.append("git fetch origin failed; the base may be outdated")
-        base = base or default_base(main)
-        if git_proc(main, "rev-parse", "--verify", "-q", f"{base}^{{commit}}").returncode != 0:
-            return {"ok": False, "error": f"base {base!r} does not exist in {main.as_posix()}"}
-        base, note = fresh_base(main, base)
-        if note:
-            warnings.append(note)
+        branch, base, error = plan_branch_base(ctx, main, demand, slug, base, warnings)
+        if error:
+            return {"ok": False, "error": error}
         main_dirty = bool(git_out(main, "status", "--porcelain"))
         if main_dirty:
             warnings.append("the main working copy has local changes; they do NOT go into the worktree")
@@ -5020,13 +5149,9 @@ def worktree_create(cfg: dict, repo: str, demand: str, slug: str = "", base: str
     if was_link:
         warnings.append(f"{path.as_posix()} was a junction to {main.as_posix()}; it is now the demand's worktree, "
                         "and the build of the demand's other repositories now uses this version")
-    links = []
+    links: list[str] = []
     try:
-        for name in wt_cfg.get("link", DEFAULT_WORKTREE_LINKS):
-            src, dst = main / name, path / name
-            if src.is_dir() and not dst.exists():
-                make_link(dst, src)
-                links.append(name)
+        make_dep_links(ctx, main, path, links)
     except (OSError, subprocess.CalledProcessError) as exc:
         for name in links:
             if is_link(path / name):
@@ -5049,12 +5174,39 @@ def worktree_create(cfg: dict, repo: str, demand: str, slug: str = "", base: str
     save_registry(reg)
     keys = ("repo", "path", "branch", "base", "system") + (("pr", "head", "source") if pr else ())
     demand_file = update_demand_file(ctx, demand, {k: entry[k] for k in keys})
-    t3_res = t3_sync_tracked_folders(cfg, add=[{"path": entry["path"], "name": t3_worktree_label(entry)}])
-    out = {"ok": True, "created": True, "main_dirty": main_dirty, "warnings": warnings,
-           "demand_file": demand_file.as_posix(), **extra, **entry}
-    if t3_res.get("synced") or t3_res.get("needs_mcp"):
-        out["t3_tracked"] = t3_res
-    return out
+    return {"ok": True, "created": True, "main_dirty": main_dirty, "warnings": warnings,
+            "demand_file": demand_file.as_posix(), **extra, **entry}
+
+
+def plan_branch_base(ctx: dict | None, main: Path, demand: str, slug: str, base: str,
+                     warnings: list) -> tuple[str, str, str]:
+    """(branch, base, error) of a demand's worktree: `<branch_prefix><number>[-<slug>]` from the fetched base (default:
+    origin's default branch; a stale local base becomes `origin/<base>`). Used by `create` and by `t3-launch`."""
+    wt_cfg = ctx.get("worktree", {}) if ctx else {}
+    number = re.sub(r"^[a-z]+-", "", demand)
+    branch = f"{wt_cfg.get('branch_prefix', 'aidw/')}{number}" + (f"-{slugify(slug)[:40].strip('-')}" if slug else "")
+    if git_proc(main, "check-ref-format", "--branch", branch).returncode != 0:
+        return branch, base, f"invalid branch name: {branch}"
+    if git_out(main, "remote"):
+        if git_proc(main, "fetch", "-q", "origin").returncode != 0:
+            warnings.append("git fetch origin failed; the base may be outdated")
+    base = base or default_base(main)
+    if git_proc(main, "rev-parse", "--verify", "-q", f"{base}^{{commit}}").returncode != 0:
+        return branch, base, f"base {base!r} does not exist in {main.as_posix()}"
+    base, note = fresh_base(main, base)
+    if note:
+        warnings.append(note)
+    return branch, base, ""
+
+
+def make_dep_links(ctx: dict | None, main: Path, path: Path, made: list) -> None:
+    """Junctions for the untracked build dependencies (`[worktree] link`, default packages/ and node_modules/) that
+    exist in the main working copy; appends each one to `made` as it is created (raises on failure)."""
+    for name in (ctx.get("worktree", {}) if ctx else {}).get("link", DEFAULT_WORKTREE_LINKS):
+        src, dst = main / name, path / name
+        if src.is_dir() and not dst.exists():
+            make_link(dst, src)
+            made.append(name)
 
 
 def link_outside(cfg: dict, ctx: dict | None, system: str | None, main: Path, path: Path, warnings: list) -> list[str]:
@@ -5113,34 +5265,69 @@ def worktree_state(e: dict) -> dict:
             "published": published}
 
 
-def worktree_remove(target: str, repo: str | None = None, cfg: dict | None = None) -> dict:
-    """Removes only a clean, integrated worktree (no local changes; commits published or none ahead)."""
+def review_clean(e: dict) -> bool:
+    """A T3 review worktree (`review/pr-<n>`) holds the PR as pending changes: it counts as clean while its files are
+    exactly the PR's version (nothing changed beyond the PR, nothing untracked)."""
+    path = e["path"]
+    if git_proc(path, "diff", "--quiet", e["head"]).returncode != 0:
+        return False
+    return not (git_out(path, "ls-files", "--others", "--exclude-standard") or "").strip()
+
+
+def prune_empty_dirs(folder: Path) -> None:
+    """Removes the empty folders under (and including) `folder`, bottom-up; never enters or deletes a link."""
+    if not folder.is_dir() or is_link(folder):
+        return
+    for child in list(folder.iterdir()):
+        if child.is_dir() and not is_link(child):
+            prune_empty_dirs(child)
+    try:
+        if not any(folder.iterdir()):
+            folder.rmdir()
+    except OSError:
+        pass
+
+
+def worktree_remove(target: str, repo: str | None = None, cfg: dict | None = None, migrated: bool = False) -> dict:
+    """Removes only a clean, integrated worktree (no local changes; commits published or none ahead). `migrated`
+    (internal, `worktree adopt`): its changes and commits already live, verified, in the demand's T3 worktree."""
     reg = load_registry()
     hits = find_worktree(reg, target, repo)
     if len(hits) != 1:
         return {"ok": False, "error": ("no AiDW worktree with that path or demand" if not hits else
                                        "more than one worktree for that demand; pass --repo")}
     e = hits[0]
+    review = bool(e.get("review"))
     st = worktree_state(e)
     if st.get("exists"):
         if st.get("error"):
             return {"ok": False, "error": f"{st['error']}; nothing was removed (check by hand with git status/log)"}
-        if st["dirty"]:
-            return {"ok": False, "error": f"{e['path']} has uncommitted changes; commit or discard them first"}
-        if st["ahead"] and not st["published"]:
+        if st["dirty"] and not migrated and not (review and review_clean(e)):
+            return {"ok": False, "error": f"{e['path']} has uncommitted changes" + (
+                " beyond the PR" if review else "") + "; commit or discard them first"}
+        if st["ahead"] and not st["published"] and not migrated:
             return {"ok": False, "error": f"branch {e['branch']} has {st['ahead']} unpublished commit(s); "
                                           "push (or discard the branch) before removing"}
         for name in e.get("links", []):  # junctions first: never delete recursively through one
             link = Path(e["path"]) / name
             if is_link(link):
                 remove_link(link)
-        proc = git_proc(e["repo"], "worktree", "remove", e["path"])
+        args = ["worktree", "remove", *(["--force"] if (review or migrated) and st["dirty"] else []), e["path"]]
+        proc = git_proc(e["repo"], *args)
         if proc.returncode != 0:
             return {"ok": False, "error": f"git worktree remove failed: {(proc.stderr or proc.stdout).strip()[-400:]}"}
     else:
         git_proc(e["repo"], "worktree", "prune")
     if e.get("pr"):
         git_proc(e["repo"], "update-ref", "-d", pr_ref(e["pr"]))
+    note = ("PR worktree, no local branch" if e.get("pr") and not review else
+            f"branch {e['branch']} was kept (deleting a branch is a locked action)")
+    if review and e["branch"].startswith(T3_REVIEW_PREFIX):
+        ahead = git_out(e["repo"], "rev-list", "--count", f"{e['base']}..{e['branch']}")
+        if ahead == "0" and git_proc(e["repo"], "branch", "-D", e["branch"]).returncode == 0:
+            note = f"review branch {e['branch']} deleted (no commits of its own)"
+        else:
+            note = f"review branch {e['branch']} was kept (it has commits of its own, or git refused)"
     reg["worktrees"] = [x for x in reg["worktrees"] if x is not e]
     save_registry(reg)
     folder = Path(e["path"]).parent
@@ -5150,13 +5337,15 @@ def worktree_remove(target: str, repo: str | None = None, cfg: dict | None = Non
             for child in children:
                 remove_link(child)  # removes the junction, never deletes through it
             folder.rmdir()
-    t3_res = t3_sync_tracked_folders(cfg, remove=[e["path"]]) if cfg is not None else {}
-    out = {"ok": True, "path": e["path"], "branch": e["branch"],
-           "note": "PR worktree, no local branch" if e.get("pr") else
-           f"branch {e['branch']} was kept (deleting a branch is a locked action)"}
-    if t3_res.get("synced") or t3_res.get("needs_mcp"):
-        out["t3_tracked"] = t3_res
-    return out
+    task = Path(e["task_root"]) if e.get("layout") == "t3" and e.get("task_root") else None
+    if task and task.is_dir() and not any(x.get("task_root") and norm_path(x["task_root"]) == norm_path(task)
+                                          for x in reg["worktrees"]):
+        for rel_link in e.get("outside_links", []):  # the task folder's worktree_link junctions, never through them
+            link = Path(os.path.normpath(Path(e["path"]) / rel_link))
+            if is_link(link) and path_inside(link, task):
+                remove_link(link)
+        prune_empty_dirs(task)  # T3's mirror folders and anchor, only the empty ones
+    return {"ok": True, "path": e["path"], "branch": e["branch"], "note": note}
 
 
 def in_demand_folder(e: dict) -> bool:
@@ -5166,9 +5355,9 @@ def in_demand_folder(e: dict) -> bool:
 
 
 def wt_folder(e: dict) -> str:
-    """The repository's folder in the worktree (e.g. `App.Front`), in both layouts."""
+    """The repository's folder in the worktree (e.g. `App.Front`), in every layout."""
     p = Path(e["path"])
-    return p.name if in_demand_folder(e) else p.parent.name
+    return p.name if e.get("layout") in ("demanda", "t3") else p.parent.name
 
 
 def worktree_cleanup(cfg: dict | None = None) -> dict:
@@ -5179,11 +5368,423 @@ def worktree_cleanup(cfg: dict | None = None) -> dict:
         git_proc(repo, "worktree", "prune")
     reg["worktrees"] = [e for e in reg["worktrees"] if Path(e["path"]).is_dir()]
     save_registry(reg)
-    t3_res = t3_sync_tracked_folders(cfg, remove=[e["path"] for e in gone]) if cfg is not None and gone else {}
-    out = {"ok": True, "removed_from_registry": [e["path"] for e in gone]}
-    if t3_res.get("synced") or t3_res.get("needs_mcp"):
-        out["t3_tracked"] = t3_res
-    return out
+    return {"ok": True, "removed_from_registry": [e["path"] for e in gone]}
+
+
+def worktree_t3_launch(cfg: dict, demand: str, repos: list[str], mode: str = "", slug: str = "", base: str = "",
+                       base_for: list[str] | None = None, pr: str = "", project_id: str = "") -> dict:
+    """T3 Code: the `t3_thread_launch` payload that opens the demand in its own thread, on worktrees T3 creates (they
+    show in its diff panel). Branch and base come from the same rules as `worktree create`; T3 takes one baseRef per
+    launch, so a repository with another base (`--base-for <repo>=<base>`) is re-pointed by `worktree adopt`."""
+    ctx = load_context(cfg, Report(quiet=True))
+    demand = demand.strip().lower()
+    if not DEMAND_RE.match(demand):
+        return {"ok": False, "error": f"invalid demand id {demand!r} (use lowercase letters, numbers and -)"}
+    pr = str(pr or "").strip().lstrip("#")
+    if pr and not pr.isdigit():
+        return {"ok": False, "error": f"invalid PR number {pr!r}"}
+    mode = (mode or ("pr-review" if pr else "go")).strip().lower()
+    if mode not in ("go", "fix", "pr-review"):
+        return {"ok": False, "error": f"--mode {mode!r}: t3-launch is for the code modes (go, fix, pr-review)"}
+    overrides: dict[str, str] = {}
+    for item in base_for or []:
+        name, sep, value = item.partition("=")
+        if not sep or not name.strip() or not value.strip():
+            return {"ok": False, "error": f"invalid --base-for {item!r} (use <repository folder>=<base>)"}
+        overrides[name.strip().lower()] = value.strip()
+    data, warning, kind = load_demand(ctx, demand)
+    if kind == "context":
+        return {"ok": False, "error": warning}
+    data = data or {"id": demand, "context": ctx["name"] if ctx else None, "status": "active", "repos": []}
+    if t3_here(demand, data):
+        return {"ok": True, "demand": demand, "already_here": True}
+    thread = data.get("t3_thread") or {}
+    if thread.get("link") and thread.get("id") != os.environ.get("T3CODE_THREAD_ID"):
+        return {"ok": True, "demand": demand, "already_here": False, "existing_thread": thread["link"]}
+    if mode != "pr-review" and any(e["demand"] == demand and e.get("status") == "active" and e.get("layout") != "t3"
+                                   and not e.get("pr") and Path(e["path"]).is_dir()
+                                   for e in load_registry()["worktrees"]):
+        return {"ok": True, "demand": demand, "already_here": False, "t3_migrate": True}
+    mains: list[Path] = []
+    for r in repos:
+        info = repo_info(r)
+        if info is None:
+            return {"ok": False, "error": f"{r} is not a Git repository"}
+        if norm_path(info["main"]) not in {norm_path(m) for m in mains}:
+            mains.append(Path(info["main"]))
+    if not mains:
+        return {"ok": False, "error": "pass at least one --repo"}
+    warnings: list[str] = []
+    planned: list[dict] = []
+    branch = f"{T3_REVIEW_PREFIX}pr-{pr}" if pr else ""
+    for main in mains:
+        wanted = overrides.get(main.name.lower(), base)
+        if pr:
+            if git_out(main, "remote") and git_proc(main, "fetch", "-q", "origin").returncode != 0:
+                warnings.append(f"{main.name}: git fetch origin failed; the base may be outdated")
+            rbase = wanted or default_base(main)
+            if git_proc(main, "rev-parse", "--verify", "-q", f"{rbase}^{{commit}}").returncode != 0:
+                return {"ok": False, "error": f"base {rbase!r} does not exist in {main.as_posix()}"}
+        else:
+            branch, rbase, error = plan_branch_base(ctx, main, demand, slug, wanted, warnings)
+            if error:
+                return {"ok": False, "error": error}
+        planned.append({"repo": main.as_posix(), "base": rbase})
+    launch_base = planned[0]["base"]
+    for item in planned:
+        item["repoint"] = item["base"] != launch_base
+    out = t3_launch_payload(cfg, ctx, data, mode, branch, launch_base, launch_base.startswith("origin/"), mains, pr,
+                            project_id)
+    if not out["ok"]:
+        return out
+    data["t3_launch"] = {"mode": mode, "branch": branch, "base": launch_base, "repos": planned,
+                         **({"pr": pr} if pr else {}), "at": datetime.now().isoformat(timespec="seconds")}
+    data["updated"] = data["t3_launch"]["at"]
+    write_json_atomic(demand_path(ctx, demand), data)
+    return {**out, "demand": demand, "branch": branch, "base": launch_base, "repos": planned, "warnings": warnings}
+
+
+def t3_launch_payload(cfg: dict, ctx: dict | None, data: dict, mode: str, branch: str, base_ref: str,
+                      from_origin: bool, mains: list[Path], pr: str = "", project_id: str = "") -> dict:
+    """The `t3_thread_launch` JSON: the context project, the demand's title, one worktree per repository on `branch`
+    from `base_ref`, and a first message whose steps bind the session and adopt the worktrees (a slash command inside
+    a launched message arrives as plain text)."""
+    demand = data["id"]
+    project = t3_context_project(cfg, ctx, extra=mains) if ctx else {"ok": True, "needs_mcp": True}
+    if not project.get("ok"):
+        return {"ok": False, "error": f"T3 project: {project.get('error')}"}
+    pid = project_id or project.get("project_id") or ""
+    title = data.get("title") or ""
+    aidw = f'python "{(ROOT / "aidw.py").as_posix()}"'
+    chat = detect_host(cfg)[1]
+    command = f"$aidw {mode} {demand}" if chat == "codex" else f"/{plugin_name(ctx)} {mode} {demand}"
+    steps = ([] if chat == "codex" else [f"run `{aidw} session bind --demand {demand} --mode {mode}`"]) + [
+        f"run `{aidw} worktree adopt --demand {demand}" + (f" --pr {pr}" if pr else "") + "`",
+        f"continue `{command}` from the current step recorded in the demand folder "
+        f"({demand_path(ctx, demand).parent.as_posix()})."]
+    message = "\n".join([
+        f"AiDW demand {demand}" + (f" ({title})" if title else "") + ", continued in this thread on its own T3 "
+        "worktrees. A slash command inside this first message arrives as plain text, so do these steps first:",
+        *(f"{i}) {s}" for i, s in enumerate(steps, 1))])
+    payload = {"projectId": pid or "<projectId of the context project>",
+               "title": f"{demand} · {short(title, 60)}" if title else demand,
+               "workspaceStrategy": {"type": "worktree", "branch": branch, "baseRef": base_ref,
+                                     "startFromOrigin": from_origin,
+                                     "repositories": [{"path": os.path.normpath(str(m))} for m in mains]},
+               "message": message}
+    return {"ok": True, "already_here": t3_here(demand, data), "project": project, "needs_project_id": not pid,
+            "tool": "mcp__t3-code__t3_thread_launch", "launch": payload}
+
+
+MIGRATIONS_DIR = ROOT / "state" / "migrations"  # outside every git repository (state/ is ignored)
+
+
+def changed_files(path: Path | str, links: list[str] | tuple = ()) -> list[str]:
+    """Every changed path of the working tree (tracked and untracked, one per file), sorted; the dependency junctions
+    (`links`) do not count."""
+    out = subprocess.run(["git", "-C", str(path), "status", "--porcelain", "-z", "--untracked-files=all"],
+                         capture_output=True, timeout=600).stdout.decode("utf-8", errors="replace")
+    files: list[str] = []
+    items = out.split("\0")
+    i = 0
+    while i < len(items):
+        item = items[i]
+        i += 1
+        if len(item) < 4:
+            continue
+        name = item[3:]
+        if not any(name.rstrip("/") == l or name.startswith(l + "/") for l in links):
+            files.append(name)
+        if item[0] in "RC":
+            i += 1  # the rename's source comes next
+    return sorted(files)
+
+
+def migration_backup(e: dict, folder: Path) -> tuple[dict | None, str]:
+    """Saves everything of an old worktree that is not in its commits: `git diff HEAD --binary` (staged and unstaged)
+    and a copy of the untracked files, plus branch and HEAD. Verified before anything is touched."""
+    path = Path(e["path"])
+    head = git_out(path, "rev-parse", "HEAD")
+    branch = git_out(path, "rev-parse", "--abbrev-ref", "HEAD") or ""
+    if not head or branch in ("", "HEAD"):
+        return None, f"{path.as_posix()} is not on a branch (HEAD {head or '?'}); not migrated"
+    folder.mkdir(parents=True, exist_ok=True)
+    diff = subprocess.run(["git", "-C", str(path), "diff", "HEAD", "--binary"], capture_output=True, timeout=600)
+    if diff.returncode != 0:
+        return None, f"git diff failed in {path.as_posix()}: {diff.stderr.decode(errors='replace')[-200:]}"
+    (folder / "changes.patch").write_bytes(diff.stdout)
+    links = [Path(n) for n in e.get("links", [])]
+    raw = subprocess.run(["git", "-C", str(path), "ls-files", "--others", "--exclude-standard", "-z"],
+                         capture_output=True, timeout=600).stdout.decode("utf-8", errors="replace")
+    untracked = [u for u in raw.split("\0") if u and not any(Path(u) == l or l in Path(u).parents for l in links)]
+    for rel_file in untracked:
+        src, dst = path / rel_file, folder / "untracked" / rel_file
+        if src.is_file() and not is_link(src):
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+    files = changed_files(path, e.get("links", []))
+    manifest = {"repo": e["repo"], "old_path": e["path"], "folder": wt_folder(e), "branch": branch, "head": head,
+                "links": list(e.get("links", [])),
+                "base": e.get("base"), "backup": folder.as_posix(), "untracked": untracked, "files": files,
+                "patch_bytes": len(diff.stdout), "status": "pending"}
+    copied = all((folder / "untracked" / u).is_file() for u in untracked if (path / u).is_file())
+    if files and not (diff.stdout or untracked):
+        return None, f"backup of {path.as_posix()} came out empty while the worktree has changes; nothing was touched"
+    if not copied:
+        return None, f"could not copy every untracked file of {path.as_posix()}; nothing was touched"
+    write_json_atomic(folder / "manifest.json", manifest)
+    return manifest, ""
+
+
+def worktree_t3_migrate(cfg: dict, demand: str, mode: str = "go", project_id: str = "") -> dict:
+    """T3 Code: moves an in-progress demand (AiDW worktrees) to its own T3 thread without losing anything. Backs up
+    each old worktree (uncommitted changes + untracked files, branch and HEAD) in state/migrations/, verifies it,
+    detaches the old worktree so its branch is free, and returns the `t3_thread_launch` payload on that branch.
+    `worktree adopt` in the new thread restores the changes and only then removes the old worktree. Idempotent."""
+    ctx = load_context(cfg, Report(quiet=True))
+    demand = demand.strip().lower()
+    if not DEMAND_RE.match(demand):
+        return {"ok": False, "error": f"invalid demand id {demand!r} (use lowercase letters, numbers and -)"}
+    mode = (mode or "go").strip().lower()
+    if mode not in ("go", "fix"):
+        return {"ok": False, "error": f"--mode {mode!r}: t3-migrate resumes go or fix"}
+    data, warning, kind = load_demand(ctx, demand)
+    if kind == "context":
+        return {"ok": False, "error": warning}
+    if not data:
+        return {"ok": False, "error": f"demand {demand!r} has no demand.json"}
+    mig = data.get("t3_migration") or {}
+    warnings: list[str] = []
+    if mig.get("status") == "pending":
+        repos = mig["repos"]
+    else:
+        olds = [e for e in load_registry()["worktrees"] if e["demand"] == demand and e.get("status") == "active"
+                and e.get("layout") != "t3" and not e.get("pr") and Path(e["path"]).is_dir()]
+        if not olds:
+            return {"ok": False, "error": f"demand {demand} has no AiDW worktree to migrate (only `layout: t3` or PR "
+                                          "worktrees, or none)"}
+        branches = {git_out(e["path"], "rev-parse", "--abbrev-ref", "HEAD") for e in olds}
+        if len(branches) != 1 or None in branches or "HEAD" in branches:
+            return {"ok": False, "error": f"the worktrees of {demand} are on {sorted(map(str, branches))}: one T3 "
+                                          "launch takes one branch; migrate by hand or align the branches first"}
+        folder = MIGRATIONS_DIR / demand / datetime.now().strftime("%Y%m%d-%H%M%S")
+        repos = []
+        for e in olds:
+            manifest, error = migration_backup(e, folder / wt_folder(e))
+            if manifest is None:
+                return {"ok": False, "error": error, "backup": folder.as_posix(), "migrated_so_far": []}
+            repos.append(manifest)
+        for m in repos:  # only after every backup is verified: free the branch
+            proc = git_proc(m["old_path"], "checkout", "-q", "--detach")
+            if proc.returncode != 0:
+                for done in repos:
+                    git_proc(done["old_path"], "checkout", "-q", done["branch"])
+                return {"ok": False, "error": f"git checkout --detach failed in {m['old_path']}: "
+                                              f"{(proc.stderr or proc.stdout).strip()[-200:]}; every old worktree is "
+                                              "back on its branch", "backup": folder.as_posix()}
+        mig = {"status": "pending", "mode": mode, "branch": repos[0]["branch"], "backup": folder.as_posix(),
+               "repos": repos, "at": datetime.now().isoformat(timespec="seconds")}
+        data["t3_migration"] = mig
+        data["t3_launch"] = {"mode": mode, "branch": mig["branch"], "base": repos[0].get("base") or "",
+                             "repos": [{"repo": m["repo"], "base": m.get("base") or "", "repoint": False}
+                                       for m in repos], "at": mig["at"]}
+        data["updated"] = mig["at"]
+        write_json_atomic(demand_path(ctx, demand), data)
+    mains = [Path(m["repo"]) for m in repos]
+    # T3 with an existing branch as both branch and baseRef: not verified live; adjust the JSON if T3 refuses it
+    out = t3_launch_payload(cfg, ctx, data, mode, mig["branch"], mig["branch"], False, mains, "", project_id)
+    if not out["ok"]:
+        return out
+    return {**out, "demand": demand, "branch": mig["branch"], "backup": mig["backup"],
+            "repos": [{k: m[k] for k in ("repo", "old_path", "head", "files")} for m in repos], "warnings": warnings}
+
+
+def migration_restore(wt: Path, m: dict) -> str:
+    """Applies a migration backup to the new T3 worktree; returns an error, or "" when its changes match the backup."""
+    branch = git_out(wt, "rev-parse", "--abbrev-ref", "HEAD")
+    head = git_out(wt, "rev-parse", "HEAD")
+    if branch != m["branch"] or head != m["head"]:
+        return (f"the T3 worktree is on {branch} {str(head)[:8]}, not on {m['branch']} {m['head'][:8]} as the old "
+                "worktree was")
+    current = changed_files(wt, m.get("links", []))
+    if current == m["files"]:
+        return ""  # already restored (adopt run again)
+    if current:
+        return f"the T3 worktree already has other changes ({', '.join(current[:5])}); nothing was applied"
+    patch = Path(m["backup"]) / "changes.patch"
+    if m.get("patch_bytes"):
+        proc = git_proc(wt, "apply", "--binary", str(patch))
+        if proc.returncode != 0:
+            return f"git apply failed: {(proc.stderr or proc.stdout).strip()[-300:]}"
+    for rel_file in m.get("untracked", []):
+        src, dst = Path(m["backup"]) / "untracked" / rel_file, wt / rel_file
+        if src.is_file():
+            if dst.exists():
+                return f"{dst.as_posix()} already exists in the T3 worktree; the untracked copy was not restored"
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+    after = changed_files(wt, m.get("links", []))
+    if after != m["files"]:
+        return (f"after restoring, the changed files differ from the backup (missing "
+                f"{sorted(set(m['files']) - set(after))[:5]}, extra {sorted(set(after) - set(m['files']))[:5]})")
+    return ""
+
+
+def pr_squash(path: Path, main: Path, pr: str) -> tuple[dict | None, str]:
+    """Brings the PR into the fresh review worktree as pending changes (`merge --squash --no-commit`), so the panel
+    shows exactly its diff. On conflict, the worktree goes back to its base (nothing of the PR stays)."""
+    fetched, error = fetch_pr(main, pr)
+    if fetched is None:
+        return None, error
+    proc = git_proc(path, "merge", "--squash", "--no-commit", pr_ref(pr))
+    if proc.returncode != 0:
+        git_proc(path, "merge", "--abort")
+        git_proc(path, "reset", "-q", "--hard", "HEAD")
+        return None, f"the PR does not apply cleanly on the review branch ({(proc.stderr or proc.stdout).strip()[-200:]})"
+    return fetched, ""
+
+
+def worktree_adopt(cfg: dict, demand: str, pr: str = "", path: str = "") -> dict:
+    """In the demand's T3 thread: registers the worktrees T3 created in its task folder (layout `t3`), with the
+    dependency junctions and demand.json as `worktree create` does; re-points a fresh repository to its own base;
+    with `pr`, brings the PR in as pending changes. Records the T3 thread. Idempotent."""
+    ctx = load_context(cfg, Report(quiet=True))
+    demand = demand.strip().lower()
+    if not DEMAND_RE.match(demand):
+        return {"ok": False, "error": f"invalid demand id {demand!r} (use lowercase letters, numbers and -)"}
+    pr = str(pr or "").strip().lstrip("#")
+    if pr and not pr.isdigit():
+        return {"ok": False, "error": f"invalid PR number {pr!r}"}
+    start = Path(path or os.getcwd()).resolve()
+    task = t3_task_root(start)
+    if task is None:
+        return {"ok": False, "error": f"{start.as_posix()} is not inside a T3 task folder (`<worktree location>/"
+                                      "workspace/<task>`); run adopt in the demand's T3 thread, or pass --path"}
+    data, warning, kind = load_demand(ctx, demand)
+    if kind == "context":
+        return {"ok": False, "error": warning}
+    data = data or {"id": demand, "context": ctx["name"] if ctx else None, "status": "active", "repos": []}
+    launch = data.get("t3_launch") or {}
+    pr = pr or str(launch.get("pr") or "")
+    mig = data.get("t3_migration") if (data.get("t3_migration") or {}).get("status") == "pending" else None
+    warnings: list[str] = []
+    adopted: list[dict] = []
+    fallbacks: list[dict] = []
+    migrated: list[str] = []
+    for wt in t3_repo_worktrees(task):
+        info = repo_info(wt)
+        if not info or not info["is_worktree"]:
+            continue
+        main = Path(info["main"])
+        reg = load_registry()
+        old = next((e for e in reg["worktrees"] if norm_path(e["path"]) == norm_path(wt)), None)
+        if old and old["demand"] != demand:
+            warnings.append(f"{wt.as_posix()} is registered to demand {old['demand']}; skipped")
+            continue
+        planned = next((r for r in launch.get("repos", []) if norm_path(r["repo"]) == norm_path(main)), {})
+        base = planned.get("base") or launch.get("base") or default_base(main)
+        branch = info["branch"]
+        entry_pr: dict = {}
+        m = next((x for x in (mig or {}).get("repos", []) if norm_path(x["repo"]) == norm_path(main)
+                  and x.get("status") == "pending"), None)
+        if m:
+            error = migration_restore(wt, m)
+            if error:
+                return migration_failed(cfg, ctx, demand, m, wt, error, adopted)
+            base = m.get("base") or base
+        clean = not git_out(wt, "status", "--porcelain")
+        if pr:
+            if old and old.get("pr") == pr:
+                entry_pr = {k: old[k] for k in ("pr", "head", "source") if k in old}
+            elif not clean:
+                return {"ok": False, "error": f"{wt.as_posix()} has local changes; the PR goes only into a fresh "
+                                              "review worktree"}
+            else:
+                fetched, error = pr_squash(wt, main, pr)
+                if fetched is None:
+                    fb = worktree_create(cfg, main.as_posix(), demand, pr=pr)
+                    warnings.append(f"{main.name}: {error}; fell back to the AiDW PR worktree "
+                                    f"{fb.get('path', '')} (detached, not in the T3 panel)" if fb.get("ok") else
+                                    f"{main.name}: {error}; the AiDW PR worktree also failed: {fb.get('error')}")
+                    fallbacks.append(fb)
+                    continue
+                entry_pr = {"pr": pr, "head": fetched["head"], "source": fetched["source"]}
+                base = base if git_proc(main, "rev-parse", "--verify", "-q", base).returncode == 0 else fetched["base"]
+        elif planned.get("repoint") and clean and \
+                git_proc(wt, "merge-base", "--is-ancestor", base, "HEAD").returncode != 0:
+            # fresh: HEAD has no commit of its own (another branch or a remote ref already contains it)
+            refs = (git_out(wt, "for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads",
+                            "refs/remotes") or "").split()
+            if not [r for r in refs if r != f"refs/heads/{branch}"]:
+                warnings.append(f"{main.name}: has commits of its own; not re-pointed to {base}")
+            else:
+                proc = git_proc(wt, "checkout", "-q", "-B", branch, base)
+                if proc.returncode != 0:
+                    warnings.append(f"{main.name}: re-point to {base} failed: {(proc.stderr or proc.stdout).strip()[-200:]}")
+        links = list(old.get("links", [])) if old else []
+        try:
+            make_dep_links(ctx, main, wt, links)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            warnings.append(f"{main.name}: failed to create a dependency junction ({exc})")
+        system = system_for(ctx, main.as_posix())
+        outside = link_outside(cfg, ctx, system, main, wt, warnings)
+        entry = {"demand": demand, "repo": main.as_posix(), "path": wt.as_posix(), "branch": branch, "base": base,
+                 "links": links, "outside_links": outside, "status": "active",
+                 "context": ctx["name"] if ctx else None, "system": system, "layout": "t3",
+                 "task_root": task.as_posix(),
+                 "created_at": (old or {}).get("created_at") or datetime.now().isoformat(timespec="seconds"),
+                 **entry_pr, **({"review": True} if entry_pr else {})}
+        reg["worktrees"] = [x for x in reg["worktrees"] if x is not old] + [entry]
+        save_registry(reg)
+        keys = ("repo", "path", "branch", "base", "system") + (("pr", "head", "source") if entry_pr else ())
+        update_demand_file(ctx, demand, {k: entry[k] for k in keys})
+        adopted.append(entry)
+        if m:  # the changes are safe in the T3 worktree: only now the old worktree goes (junctions first)
+            old_e = next((x for x in load_registry()["worktrees"] if norm_path(x["path"]) == norm_path(m["old_path"])),
+                         None)
+            res = worktree_remove(m["old_path"], cfg=cfg, migrated=True) if old_e else {"ok": True}
+            if not res["ok"]:
+                warnings.append(f"{main.name}: restored in the T3 worktree, but the old worktree {m['old_path']} was "
+                                f"not removed: {res['error']} (the backup stays in {m['backup']})")
+            m["status"] = "done"
+            migrated.append(m["old_path"])
+            dm, _, _ = load_demand(ctx, demand)
+            dm["t3_migration"] = mig
+            write_json_atomic(demand_path(ctx, demand), dm)
+    if not adopted and not fallbacks:
+        return {"ok": False, "error": f"no repository worktree in the T3 task folder {task.as_posix()}"}
+    data, _, _ = load_demand(ctx, demand)
+    data = data or {"id": demand, "context": ctx["name"] if ctx else None, "status": "active", "repos": []}
+    if mig:
+        left = [x["old_path"] for x in mig["repos"] if x.get("status") == "pending"]
+        if left:
+            warnings.append(f"migration still pending for {', '.join(left)}: add that repository in the T3 panel "
+                            "(\"Other repositories…\") and run adopt again")
+        else:
+            mig["status"] = "done"
+        data["t3_migration"] = mig
+        write_json_atomic(demand_path(ctx, demand), data)
+    thread = os.environ.get("T3CODE_THREAD_ID") or ""
+    if thread:
+        data["t3_thread"] = {"id": thread, "link": t3_thread_link(thread), "task_root": task.as_posix()}
+        write_json_atomic(demand_path(ctx, demand), data)
+    return {"ok": True, "task_root": task.as_posix(), "worktrees": adopted, "fallbacks": fallbacks,
+            "migrated": migrated, "t3_thread": data.get("t3_thread"), "warnings": warnings}
+
+
+def migration_failed(cfg: dict, ctx: dict | None, demand: str, m: dict, wt: Path, error: str,
+                     adopted: list) -> dict:
+    """A migration step failed: nothing is removed. The old worktree stays usable — back on its branch when the new
+    one never got it — and the backup stays where it is."""
+    restored = ""
+    if git_out(wt, "rev-parse", "--abbrev-ref", "HEAD") != m["branch"]:
+        proc = git_proc(m["old_path"], "checkout", "-q", m["branch"])
+        restored = (f"; the old worktree is back on {m['branch']}" if proc.returncode == 0 else
+                    f"; re-checkout of {m['branch']} in the old worktree failed: "
+                    f"{(proc.stderr or proc.stdout).strip()[-200:]}")
+    return {"ok": False, "error": f"migration of {m['old_path']} stopped: {error}{restored}. Nothing was removed; "
+                                  f"the backup is in {m['backup']}", "old_path": m["old_path"],
+            "backup": m["backup"], "worktrees": adopted}
 
 
 def project_detect(cfg: dict, path: str) -> dict:
@@ -5266,12 +5867,17 @@ def worktree_command(cfg: dict, args: argparse.Namespace) -> int:
         return 0
     if action == "create":
         result = worktree_create(cfg, args.repo, args.demand, args.slug or "", args.base or "", args.pr or "")
+    elif action == "t3-launch":
+        result = worktree_t3_launch(cfg, args.demand, args.repo or [], args.mode or "", args.slug or "",
+                                    args.base or "", args.base_for, args.pr or "", args.project_id or "")
+    elif action == "adopt":
+        result = worktree_adopt(cfg, args.demand, args.pr or "", args.path or "")
+    elif action == "t3-migrate":
+        result = worktree_t3_migrate(cfg, args.demand, args.mode or "go", args.project_id or "")
     elif action == "remove":
         result = worktree_remove(args.target, args.repo, cfg=cfg)
     elif action == "cleanup":
         result = worktree_cleanup(cfg=cfg)
-    elif action == "sync-t3":
-        result = worktree_sync_t3(cfg, demand=args.demand or "", remove=bool(args.remove))
     elif action == "inspect":
         hits = find_worktree(load_registry(), args.target, args.repo)
         result = ({"ok": True, **hits[0], **worktree_state(hits[0])} if len(hits) == 1 else
@@ -5295,42 +5901,56 @@ def worktree_command(cfg: dict, args: argparse.Namespace) -> int:
                 print(f"        {label}: {result[key]}")
         for w in result.get("warnings", []):
             print(f"[warn]  {w}")
-        if t3t := result.get("t3_tracked"):
-            if t3t.get("synced"):
-                print(f"        T3 project {t3t.get('project')!r}: trackedFolders synced")
-            elif t3t.get("needs_mcp"):
-                print(format_t3_mcp_action(t3t)
-                      or "        T3 Code: add worktree to project trackedFolders via `t3_project_update` (`worktree sync-t3`)")
     elif action == "create":
         print(f"[ok]    worktree {'created' if result['created'] else 'already exists'}: {result['path']}")
         print(f"        branch {result['branch']} (base {result['base']}); junctions: "
               f"{', '.join(result['links'] + result.get('outside_links', [])) or 'none'}")
         for w in result.get("warnings", []):
             print(f"[warn]  {w}")
-        if t3t := result.get("t3_tracked"):
-            if t3t.get("synced"):
-                print(f"        T3 project {t3t.get('project')!r}: trackedFolders synced")
-            elif t3t.get("needs_mcp"):
-                print(format_t3_mcp_action(t3t)
-                      or "        T3 Code: add worktree to project trackedFolders via `t3_project_update` (`worktree sync-t3`)")
+    elif action in ("t3-launch", "t3-migrate"):
+        if action == "t3-migrate":
+            print(f"[ok]    backup of the old worktrees in {result['backup']} (kept; never deleted automatically); "
+                  f"they are detached, branch {result['branch']} is free")
+            print("[info]  the launch reuses the existing branch as branch and baseRef: if T3 refuses it, adjust "
+                  "workspaceStrategy and keep the branch")
+        for w in result.get("warnings", []):
+            print(f"[warn]  {w}")
+        if result["already_here"]:
+            print(f"[ok]    already_here: this thread is demand {result['demand']}'s T3 thread: no launch; run "
+                  f"`worktree adopt --demand {result['demand']}` and continue here")
+            return 0
+        if result.get("existing_thread"):
+            print(f"[ok]    existing_thread: demand {result['demand']} continues in {result['existing_thread']}; "
+                  "give the user this link and stop here")
+            return 0
+        if result.get("t3_migrate"):
+            print(f"[info]  t3_migrate: demand {result['demand']} has AiDW worktrees from before; offer "
+                  f"`worktree t3-migrate --demand {result['demand']}` (backup, then a T3 thread on the same branch)")
+            return 0
+        if result["project"].get("needs_mcp"):
+            print(t3_project_action(result["project"]))
+        print(f"[action] T3 Code: call {T3_LAUNCH_TOOL} with this JSON"
+              + (" (put the context project's id in projectId)" if result["needs_project_id"] else "")
+              + f": {json.dumps(result['launch'], ensure_ascii=False)}")
+        print("        Then give the user the returned `link` and stop working on this demand in this chat.")
+        for r in result["repos"]:
+            if r["repoint"]:
+                print(f"[info]  {Path(r['repo']).name} uses base {r['base']}: `worktree adopt` re-points it")
+    elif action == "adopt":
+        for path in result.get("migrated", []):
+            print(f"[ok]    migrated: the changes of {path} are in the T3 worktree; the old worktree was removed")
+        for e in result["worktrees"]:
+            print(f"[ok]    adopted {e['path']} (branch {e['branch']}, base {e['base']}"
+                  + (f", PR {e['pr']} as pending changes" if e.get("pr") else "") + "); junctions: "
+                  f"{', '.join(e['links'] + e.get('outside_links', [])) or 'none'}")
+        if (result.get("t3_thread") or {}).get("link"):
+            print(f"        T3 thread: {result['t3_thread']['link']}")
+        for w in result.get("warnings", []):
+            print(f"[warn]  {w}")
     elif action == "remove":
         print(f"[ok]    removed {result['path']}; {result['note']}")
-        if t3t := result.get("t3_tracked"):
-            if t3t.get("synced"):
-                print(f"        T3 project {t3t.get('project')!r}: detached from trackedFolders")
-            elif msg := format_t3_mcp_action(t3t):
-                print(msg)
     elif action == "cleanup":
         print(f"[ok]    {len(result['removed_from_registry'])} orphan worktree(s) removed from the registry")
-    elif action == "sync-t3":
-        if result.get("needs_mcp"):
-            print(format_t3_mcp_action(result)
-                  or "[info]  no ACP bridge in shell: update T3 `trackedFolders` via `t3_project_list` + `t3_project_update`")
-        elif result.get("skipped"):
-            print(f"[--]    T3 trackedFolders sync skipped: {result['skipped']}")
-        else:
-            print(f"[ok]    T3 project {result.get('project')!r}: added {result.get('added') or 'none'}, "
-                  f"removed {result.get('removed') or 'none'}")
     elif action == "inspect":
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
@@ -5476,7 +6096,8 @@ def demand_list(cfg: dict, active_only: bool = False, stale_days: int = STALE_DA
                 "title": d.get("title", ""), "note": d.get("note", ""),
                 "updated": d.get("updated"), "idle_days": idle,
                 "folder": f.parent.as_posix(), "repos": [r.get("repo") for r in repos],
-                "prs": [f"{Path(r.get('repo') or r.get('path') or '').name}={r['pr']}" for r in repos if r.get("pr")]}
+                "prs": [f"{Path(r.get('repo') or r.get('path') or '').name}={r['pr']}" for r in repos if r.get("pr")],
+                "t3_link": (d.get("t3_thread") or {}).get("link") or ""}
         if d.get("status") not in CLOSED_STATUS:
             item["group"] = ("outside" if d.get("step") in outside else
                              "stale" if idle is not None and idle > stale_days else
@@ -5500,7 +6121,8 @@ def print_demand_groups(demands: list[dict], stale_days: int) -> None:
         for d in rows:
             idle = f"{d['idle_days']}d" if d.get("idle_days") is not None else "—"
             extra = "  ".join(x for x in ("PR " + ", ".join(d["prs"]) if d["prs"] else "",
-                                          f"note: {short(d['note'], 80)}" if d.get("note") else "") if x)
+                                          f"note: {short(d['note'], 80)}" if d.get("note") else "",
+                                          f"continue in {d['t3_link']}" if d.get("t3_link") else "") if x)
             print(f"  {d['id']:<18} {d['step'] or '—':<15} {idle:>4}  {d['title']}" + (f"  [{extra}]" if extra else ""))
         print()
 
@@ -5580,12 +6202,15 @@ def session_command(cfg: dict, args: argparse.Namespace) -> int:
 
         entry = guard_module().update_sessions(change)[session]
         result = {"ok": True, "session": session, **entry}
-        if args.demand and detect_host(cfg)[0] == "t3-code":
-            hits = [e for e in load_registry()["worktrees"]
-                    if e["demand"] == demand and e.get("status") == "active" and Path(e["path"]).is_dir()]
-            if hits:
-                result["t3_tracked"] = t3_sync_tracked_folders(
-                    cfg, add=[{"path": e["path"], "name": t3_worktree_label(e)} for e in hits])
+        if args.demand:  # T3 Code: the demand's own thread (launched by `worktree t3-launch`) and whether this is it
+            data, _, _ = load_demand(ctx, demand)
+            if (data or {}).get("t3_thread"):
+                result["t3_thread"] = data["t3_thread"]
+            if detect_host(cfg)[0] == "t3-code":
+                result["in_workspace"] = t3_here(demand, data)
+                result["t3_migrate"] = not result["in_workspace"] and any(
+                    e["demand"] == demand and e.get("status") == "active" and e.get("layout") != "t3"
+                    and not e.get("pr") and Path(e["path"]).is_dir() for e in load_registry()["worktrees"])
     if args.json or not result["ok"]:
         print(json.dumps(result, ensure_ascii=False))
     elif args.ss_action == "unbind":
@@ -5593,11 +6218,14 @@ def session_command(cfg: dict, args: argparse.Namespace) -> int:
     else:
         print(f"session {session[:8]}: orchestrator mode" + (f", demand {result['demand']} ({result['context']})"
                                                              if result.get("demand") else ", no demand yet"))
-        if t3t := result.get("t3_tracked"):
-            if t3t.get("synced"):
-                print(f"T3 project {t3t.get('project')!r}: trackedFolders synced")
-            elif msg := format_t3_mcp_action(t3t):
-                print(msg)
+        link = (result.get("t3_thread") or {}).get("link")
+        if link and not result.get("in_workspace"):
+            print(f"continue in {link} (the demand's T3 thread)")
+        elif result.get("in_workspace"):
+            print("T3 Code: this thread is the demand's workspace; continue here")
+        if result.get("t3_migrate"):
+            print(f"T3 Code: the demand has AiDW worktrees outside T3; offer `worktree t3-migrate --demand "
+                  f"{result['demand']}` (backup, then a T3 thread on the same branch)")
     return 0 if result["ok"] else 1
 
 
@@ -6262,6 +6890,7 @@ def context_check(cfg: dict, catalog: dict, name: str, fetch: bool = False) -> d
     warnings += [f"knowledge base: {w}" for w in kb["warnings"]]
     priv = privacy_check(ctx)
     errors += priv["errors"]
+    errors += context_code_check(ctx)
     warnings += upstream_check(ctx, fetch=fetch)
     st = context_status(cfg, name)
     if not st.get("git"):
@@ -6273,6 +6902,42 @@ def context_check(cfg: dict, catalog: dict, name: str, fetch: bool = False) -> d
         if other != name and context_status(cfg, other).get("state_dir") == mine:
             errors.append(f"state_dir {mine!r} is the same as context {other!r}'s: each context needs its own folder")
     return {"ok": not errors, "errors": errors, "warnings": warnings, **{k: st.get(k) for k in ("description", "systems")}}
+
+
+def context_code_check(ctx: dict | None) -> list[str]:
+    """The context repository never receives code: under its demand folder (`state_dir`, when inside the context)
+    there is no `.git` (file or folder), no nested repository or gitlink (mode 160000) and no junction/symlink."""
+    if not ctx:
+        return []
+    demands, cdir = state_dir(ctx), ctx["dir"]
+    if not path_inside(demands, cdir) or not demands.is_dir():
+        return []
+    errors: list[str] = []
+
+    def walk(d: Path) -> None:
+        try:
+            children = sorted(d.iterdir())
+        except OSError:
+            return
+        for c in children:
+            if is_link(c):
+                errors.append(f"{c.as_posix()} is a junction/symlink inside the context's demand folder: remove only "
+                              "the link (rmdir on Windows, rm on the link elsewhere; never delete recursively through "
+                              "it) — code lives in the worktrees, never in the context")
+            elif c.name == ".git":
+                errors.append(f"{c.as_posix()} is a Git repository inside the context's demand folder: move that code "
+                              "out (to a worktree) and remove the nested .git — the context never receives code")
+            elif c.is_dir():
+                walk(c)
+
+    walk(demands)
+    if (cdir / ".git").exists():
+        rel_demands = Path(os.path.relpath(demands, cdir)).as_posix()
+        for line in (git_out(cdir, "ls-files", "-s", "--", rel_demands) or "").splitlines():
+            if line.startswith("160000"):
+                errors.append(f"{line.split(chr(9), 1)[-1]} is a gitlink (nested repository) in the context's index: "
+                              f"run `git -C \"{cdir.as_posix()}\" rm --cached <path>` and move the code out")
+    return errors
 
 
 def privacy_check(ctx: dict | None, root: Path | None = None) -> dict:
@@ -8011,6 +8676,8 @@ def doctor(cfg: dict, catalog: dict) -> bool:
                 rep.warn(f"variable {var} not defined (needed by context {ctx['name']})")
         for w in upstream_check(ctx, fetch=True):
             rep.warn(w)
+        for e in context_code_check(ctx):
+            rep.error(e)
         priv = privacy_check(ctx)
         if priv["terms"]:
             if priv["errors"]:
@@ -8522,14 +9189,37 @@ def main() -> int:
         w.add_argument("target", help="worktree path or demand id")
         w.add_argument("--repo", help="repository, when the demand has more than one")
     wt.add_parser("cleanup", help="removes from the registry the worktrees whose folder is gone")
-    w_sync = wt.add_parser("sync-t3", help="syncs active demand worktrees into T3 Code project trackedFolders")
-    w_sync.add_argument("--demand", help="demand id (syncs all active worktrees of that demand)")
-    w_sync.add_argument("--remove", action="store_true",
-                        help="detaches the demand's worktrees (or prunes stale ones under worktree root) from T3")
+    w_launch = wt.add_parser("t3-launch", help="T3 Code: the t3_thread_launch payload that opens the demand in its "
+                             "own thread, on worktrees T3 creates (shown in its diff panel)")
+    w_launch.add_argument("--demand", required=True, help="demand id, e.g. us-1234")
+    w_launch.add_argument("--repo", action="append", help="main checkout of a repository the demand changes "
+                          "(repeat for each)")
+    w_launch.add_argument("--mode", choices=("go", "fix", "pr-review"), help="mode the new thread resumes "
+                          "(default: go; pr-review with --pr)")
+    w_launch.add_argument("--slug", help="short summary for the branch name")
+    w_launch.add_argument("--base", help="base of every repository (default: origin's default branch)")
+    w_launch.add_argument("--base-for", action="append", help="<repository folder>=<base>: another base for one "
+                          "repository (adopt re-points it)")
+    w_launch.add_argument("--pr", help="review someone else's PR <n>: branch review/pr-<n> from the target")
+    w_launch.add_argument("--project-id", help="the context project's T3 id, when the shell has no ACP bridge")
+    w_mig = wt.add_parser("t3-migrate", help="T3 Code: moves an in-progress demand (AiDW worktrees) to its own T3 "
+                          "thread: backup, detach, launch payload; adopt restores the changes")
+    w_mig.add_argument("--demand", required=True, help="demand id")
+    w_mig.add_argument("--mode", choices=("go", "fix"), help="mode the new thread resumes (default: go)")
+    w_mig.add_argument("--project-id", help="the context project's T3 id, when the shell has no ACP bridge")
+    w_adopt = wt.add_parser("adopt", help="T3 Code: registers the worktrees T3 created for the demand's thread")
+    w_adopt.add_argument("--demand", required=True, help="demand id")
+    w_adopt.add_argument("--pr", help="brings PR <n> into the review worktree as pending changes")
+    w_adopt.add_argument("--path", help="a folder inside the T3 task folder (default: the current one)")
     wt.add_parser("hook-create")  # the plugin's WorktreeCreate/WorktreeRemove hooks (internal use)
     wt.add_parser("hook-remove")
     for w in wt.choices.values():
         w.add_argument("--json", action="store_true", help="JSON output")
+    p_t3 = sub.add_parser("t3", help="T3 Code: the active context's project")
+    t3p = p_t3.add_subparsers(dest="t3_action", required=True)
+    t3p.add_parser("project", help="ensures the context's T3 project (its repositories and demand folder as "
+                   "trackedFolders) and drops stale demand worktrees from the current project").add_argument(
+        "--json", action="store_true", help="JSON output")
     p_ctx = sub.add_parser("context", help="work contexts: list, check, use, create")
     cx = p_ctx.add_subparsers(dest="ctx_action", required=True)
     cx.add_parser("list", help="available contexts and which one is active")
@@ -8754,6 +9444,8 @@ def main() -> int:
         return 0 if apply(cfg, catalog, dry=args.dry_run) else 1
     if command == "worktree":
         return worktree_command(cfg, args)
+    if command == "t3":
+        return t3_command(cfg, args)
     if command == "demand":
         return demand_command(cfg, args)
     if command == "session":

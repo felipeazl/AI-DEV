@@ -68,7 +68,11 @@ Sem comando, o `aidw.py` roda o `setup`. Os comandos com `--json` imprimem a sa�
 | `demand show <id>` · `demand list [--active] [--stale-days N]` | Consulta o estado; `--active` agrupa as não concluídas (sua vez, esperando fora do AiDW, pausadas, paradas há mais de N dias, padrão 14) |
 | `session bind [--mode <modo>] [--request <texto>] [--demand <id>]` · `session unbind` | Põe esta sessão do Claude Code no (ou tira do) modo orquestrador e liga a demanda que ela conduz; o roteador do `/aidw` roda com o modo que escolheu (a sessão retoma nesse modo depois de uma compactação); `--session` substitui o `$CLAUDE_CODE_SESSION_ID` |
 | `worktree create --repo <pasta> --demand <id> [--slug s] [--base b] [--pr n]` | Worktree da demanda, branch e junctions (idempotente); `--pr` cria o worktree só leitura da PR de outra pessoa |
-| `worktree list` · `inspect <id ou pasta>` · `remove <id ou pasta>` · `cleanup` · `sync-t3 [--demand <id>] [--remove]` | Situação, remoção segura (`--repo` quando a demanda tem vários), limpeza do registro e sincronização das worktrees nas `trackedFolders` do T3 Code |
+| `worktree list` · `inspect <id ou pasta>` · `remove <id ou pasta>` · `cleanup` | Situação, remoção segura (`--repo` quando a demanda tem vários) e limpeza do registro |
+| `worktree t3-launch --demand <id> --repo <pasta> [--repo …] [--mode go\|fix\|pr-review] [--slug s] [--base b] [--base-for <repo>=<base>] [--pr n] [--project-id id]` | T3 Code: o JSON do `t3_thread_launch` que abre a demanda numa thread própria, em worktrees que o T3 cria (mesmas regras de branch e base do `create`) |
+| `worktree adopt --demand <id> [--pr n] [--path pasta]` | T3 Code, na thread da demanda: registra as worktrees do T3, as junctions e o `demand.json` (idempotente); `--pr` traz a PR como alterações pendentes em `review/pr-<n>` |
+| `worktree t3-migrate --demand <id> [--mode go\|fix]` | T3 Code: leva uma demanda em andamento para uma thread própria — guarda as alterações não commitadas em `state/migrations/` e libera a branch; o `adopt` as restaura |
+| `t3 project` | T3 Code: garante o projeto do contexto (repositórios e pasta de demandas como `trackedFolders`) e tira do projeto atual as worktrees que um AiDW antigo adicionou |
 
 Opções do `demand set`:
 
