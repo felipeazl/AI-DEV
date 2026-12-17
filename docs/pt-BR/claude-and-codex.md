@@ -27,7 +27,6 @@ o AiDW roda inteiro, e é para ele que se escreve toda funcionalidade nova.
 | Mods: faixa e painéis, métricas sozinhas, travas da delegação, filtro de segredos | ✅ `aidw-mods` | — o orquestrador roda o `record` |
 | Levar o chat ao worktree, painel de diff (`/aidw:diff`), pastas da sessão | ✅ | — (`python aidw.py open --provider codex --demand <id>` abre já no worktree) |
 | Navegador | Playwright, Chrome DevTools; Claude in Chrome de reserva | `@Chrome` e `@Browser` (app), Playwright (se estiver no seu Codex) |
-| Modo projeto (chat na raiz do AiDW) | ✅ `CLAUDE.md` | ✅ `AGENTS.md` (gerado pelo `apply`) |
 
 ### Regra para funcionalidade nova
 
@@ -61,8 +60,7 @@ Como no Claude, cada variante é um papel próprio: `~/.codex/agents/aidw-<nome>
 `aidw-<nome>-<effort>.toml` (ou `aidw-<nome>-<modelo>-<effort>.toml`) cada exceção, todos com o modelo (`model`, o
 equivalente do tier no Codex) e o effort (`model_reasoning_effort`) fixados, mais as instruções do agente. O orquestrador
 chama o papel que está na célula da tabela *Agents and effort* e nunca passa `model` nem `reasoning_effort` (outro
-modelo só quando você pede). O orquestrador do modo projeto (`aidw.py chat`) abre com o modelo e o effort configurados
-para ele.
+modelo só quando você pede). O modelo e o effort escolhidos no chat sempre permanecem os do orquestrador.
 
 ### Instalação antiga
 
@@ -82,11 +80,11 @@ O padrão (`[delegation] mode = "native"`). Os agentes são subagentes do própr
 Depois de cada subagente, a métrica vai para o `metrics.md`: no Claude o mod `aidw-mods` grava sozinho (sem ele, o
 orquestrador roda `aidw.py record`); no Codex o orquestrador roda `record --codex-task`.
 
-## Modo headless
+## Modo executor
 
-`[delegation] mode = "headless"`, só no modo projeto: um processo por tarefa pelo `aidw.py delegate`, com
-`claude -p --agents … --agent <nome>` ou `codex exec` com a definição no stdin (lá, os MCPs do papel e as ferramentas
-bloqueadas vão por `-c`). As ações travadas voltam como `denials`. Serve para automação; o plugin exige o native.
+Quando um papel usa outro provedor fora do T3, o AiDW usa o executor desse provedor pelo `aidw.py delegate`. Cada
+adaptador é responsável pelo comando, resultado estruturado e limite de permissões. A rota só fica disponível depois
+de o provedor estar instalado, autenticado e o adaptador passar no teste de contrato local.
 
 ## Navegador
 
@@ -120,9 +118,6 @@ Nada disso é versionado.
 | `~/.claude/settings.json` (merge) | `install` | Regras `deny`/`ask`/`allow`, pastas liberadas e `env`, só os itens do AiDW |
 | `~/.codex/agents/aidw-*.toml`, `~/.agents/skills/aidw-*` | `install --provider codex` | Agentes e skills — e só isso |
 | `state/worktrees.json`, `state/sessions.json` | comandos e hooks | O registro dos worktrees e das sessões no modo orquestrador |
-| `.aidw/agents/<nome>.md`, `.aidw/reference/`, `.aidw/runtime.json` | `apply` | A definição de cada agente, as referências do orquestrador, a configuração resolvida |
-| `CLAUDE.md`, `.claude/agents/`, `.claude/settings.local.json`, `.claude/skills/`, `.mcp.json` | `apply` (Claude) | O modo projeto do Claude |
-| `AGENTS.md`, `.codex/config.toml`, `.codex/agents/`, `.codex/rules/aidw.rules`, `.agents/skills/` | `apply` (Codex) | O modo projeto do Codex (só com `provider = "codex"`, na raiz do AiDW) |
 
 Garantias: tudo é validado antes de gravar; sem mudança, nada é gravado; só arquivos gerados pelo AiDW são removidos; um
 arquivo gerado editado à mão faz o `install` parar (a não ser com `--force`).

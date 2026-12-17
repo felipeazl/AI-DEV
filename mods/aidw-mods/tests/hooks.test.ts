@@ -4,9 +4,9 @@ import type { On } from 'claude-code'
 const STATE = 'C:/AiDW/contexts/x/demandas'
 const SESSION = 's-orquestrador'
 const METRICAS =
-  '| Data | Agente | Nível | Modelo | Effort | Label | State | Turnos | Duração | Tokens entrada | Tokens saída | Custo | Limites |\n' +
-  '|---|---|---|---|---|---|---|---|---|---|---|---|---|\n' +
-  '| 2026-10-08 | codificador | padrao | opus | medium | rota | ok | 5 | 9s | 117,050 | — | — | — |\n'
+  '| Data | Agente | Modelo | Effort | Label | State | Turnos | Duração | Tokens entrada | Tokens saída | Custo | Limites |\n' +
+  '|---|---|---|---|---|---|---|---|---|---|---|---|\n' +
+  '| 2026-10-08 | codificador | opus | medium | rota | ok | 5 | 9s | 117,050 | — | — | — |\n'
 const RUNTIME = {
   state_dir: STATE,
   context: 'x',
@@ -31,14 +31,14 @@ const DEMANDS: Record<string, Record<string, string>> = {
       history: [{ step: 'UNDERSTAND', at: '' }, { step: 'IMPLEMENT', at: '' }, { step: 'REVIEW', at: '' }, { step: 'CODER_FIX', at: '' }],
       repos: [{ repo: 'C:/p/Front', path: 'C:/wt/us-1/Front', branch: 'feature/1-rota', base: 'origin/dev' }],
     }),
-    'metricas.md': METRICAS,
-    'plano-us-1.md': '# Plano de Execução v2\nNível: padrao — um sistema\n\n## Critérios de aceite\n- [ ] CA1: abre a rota\n- [ ] CA2: mostra o erro\n',
-    'plano-testes-us-1.md': '## Matriz de cobertura\n| CA | Cenário | Passos | Esperado | Evidência | Tipo |\n|---|---|---|---|---|---|\n| CA1 | T1 | a | b | c | auto-browser |\n| CA2 | T2 | a | b | c | manual |\n',
+    'metrics.md': METRICAS,
+    'plan-us-1.md': '# Plano de Execução v2\nNível: padrao — um sistema\n\n## Critérios de aceite\n- [ ] CA1: abre a rota\n- [ ] CA2: mostra o erro\n',
+    'test-plan-us-1.md': '## Matriz de cobertura\n| CA | Cenário | Passos | Esperado | Evidência | Tipo |\n|---|---|---|---|---|---|\n| CA1 | T1 | a | b | c | auto-browser |\n| CA2 | T2 | a | b | c | manual |\n',
     'qa-us-1-r1.md': '| CA1 | ✅ atendido | print |\n',
-    'roteiro-testes-us-1.md': '| # | Passo | Esperado | Resultado |\n|---|---|---|---|\n| T1 | abrir a rota | tela abre | ✅ ok |\n| T2 | forçar erro | mensagem | |\n',
+    'test-script-us-1.md': '| # | Passo | Esperado | Resultado |\n|---|---|---|---|\n| T1 | abrir a rota | tela abre | ✅ ok |\n| T2 | forçar erro | mensagem | |\n',
     'review-us-1-r1.md': '### R1-01 — IMPORTANTE — `src/a.ts:10`\n**O quê:** nome ruim\n',
     'review-us-1-r4.md': '### R4-01 — CRITICO — `src/b.ts:3`\n**O quê:** quebra o login\n',
-    'triagem-us-1-r4.md': '| ID | Sev. | Decisão |\n|---|---|---|\n| R4-01 | CRITICO | Corrigir |\n',
+    'triage-us-1-r4.md': '| ID | Sev. | Decisão |\n|---|---|---|\n| R4-01 | CRITICO | Corrigir |\n',
   },
   'pr-7': {
     'demand.json': JSON.stringify({
@@ -60,7 +60,7 @@ const DEMANDS: Record<string, Record<string, string>> = {
       ],
     }),
     'review-pr-8-r1.md': '### R1-01 — IMPORTANTE — `a.cs:1`\n**O quê:** trava a tela\n',
-    'triagem-pr-8-r2.md': [
+    'triage-pr-8-r2.md': [
       '# Triagem — pr-8, rodada 2', '', '## Comentários', '',
       '| C | PR | Sev. | Arquivo:linha | Origem | Recomendação | Situação |', '|---|---|---|---|---|---|---|',
       '| C1 | 8 | IMPORTANTE | `a.cs:1` | R1-01, B1-01 | publicar | publicado (thread 1), resolvido na r2 |',
@@ -76,7 +76,7 @@ const DEMANDS: Record<string, Record<string, string>> = {
   },
   'lv-9': {
     'demand.json': JSON.stringify({ id: 'lv-9', title: 'Algo (levantamento)', step: 'ESTIMATE', repos: [] }),
-    'levantamento-lv-9.md': [
+    'survey-lv-9.md': [
       '# Levantamento', '**Estimativa:** 5 SP · 9–14 h · complexidade Média · confiança média', '',
       '## Pontos do card', '| # | Ponto | No código | Evidência |', '|---|---|---|---|',
       '| P01 | aceitar CPF | ✅ confirmado | `a.cs:1` |', '| P02 | e-mail | ⚠️ diverge | `b.cs:2` |', '',
@@ -205,7 +205,7 @@ const delegation = (over: { subagent_type?: string } = {}) => ({
   tool: 'Agent' as const,
   description: 'Codificar rota',
   subagent_type: over.subagent_type ?? 'aidw:codificador',
-  prompt: `Tarefa: ${STATE}/us-1/tarefa-codificador-rota.md. Pasta da demanda: ${STATE}/us-1.`,
+  prompt: `Tarefa: ${STATE}/us-1/task-codificador-rota.md. Pasta da demanda: ${STATE}/us-1.`,
 })
 
 test('desenvolvimento: a delegação vira métrica, a faixa e o painel mostram a demanda', async ($, on) => {
@@ -446,7 +446,7 @@ test('fim de turno parado: grava o turno do orquestrador e compacta uma vez depo
   })
   await $.session.start(START('pr-7'))
   await $.turn.complete(TURN(290_000))
-  const rec = f.runs.find(a => a.includes('record-orchestrator')) ?? []
+  const rec = f.runs.find(a => a.includes('record') && a.includes('--orchestrator')) ?? []
   for (const [flag, value] of [['--demand', `${STATE}/pr-7`], ['--session', SESSION], ['--model', 'claude-opus-5-5'], ['--cache-read', '290000'], ['--cache-write', '10000'], ['--output', '700'], ['--step', 'FINAL_REVIEW']] as const) {
     expect(rec[rec.indexOf(flag) + 1]).toBe(value)
   }

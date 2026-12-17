@@ -103,11 +103,11 @@ recommendation shown in the Runtime section.** (Default recommendation: Opus, me
 | Your overrides | `[agents.<role>]` in `aidw.config.toml` |
 | A team's overrides of the exceptions | `contexts/<name>/routing.toml` (merged on top of the core file) |
 
-`python aidw.py show` prints the resolved name, model and effort of every agent.
+`python aidw.py status --agents` prints the resolved name, model and effort of every agent.
 
 ### Change model and effort
 
-**For good** — in `aidw.config.toml`, then `python aidw.py install` (and `apply` for project mode) and a new chat:
+**For good** — in `aidw.config.toml`, then `python aidw.py install` and a new chat:
 
 ```toml
 [agents.coder]
@@ -197,7 +197,7 @@ options. `approvals`: locked actions proposed (exact command or text) for the or
 
 ## What an agent receives
 
-`apply`/`install` assemble each agent's definition in layers:
+`install` assembles each agent's definition in layers:
 
 1. `agents/<role>/AGENT.md` from the core: ROLE, INPUT, PROCESS, OUTPUT and RULES.
 2. The core policies (`orchestrator/policies/`) and the context's (`contexts/<name>/policies/`).

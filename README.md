@@ -77,7 +77,7 @@ python aidw.py install                          # makes /aidw:go available in an
 
 | Step | What it does |
 |---|---|
-| `setup` | Makes sure Python is there, runs the **wizard** and writes `aidw.config.toml`. Checks Git, Node, the CLIs and the login (offers to install what is missing), creates missing folders, runs `apply`, offers to register the context's MCPs and ends with `doctor`. |
+| `setup` | Makes sure Python is there, runs the **wizard** and writes `aidw.config.toml`. Checks Git, Node, the CLIs and the login (offers to install what is missing), creates missing folders, installs the plugin, offers to register the context's MCPs and ends with `doctor`. |
 | `install` | Builds the **`aidw`** plugin (agents, skills, commands, hooks) and the **`aidw-mods`** plugin ([mods](docs/mods.md)) and installs both in Claude Code (CLI and desktop app). Adds AiDW's own rules to `~/.claude/settings.json`, only its items. If Codex was installed before, updates it too. |
 | `install --provider codex` | Optional. **Only** the `aidw-*` agents (`~/.codex/agents`) and skills (`~/.agents/skills`). |
 | `doctor` | Checks core, CLIs, login, context, environment variables, MCPs, folders and install. Changes nothing. |
@@ -247,8 +247,8 @@ effort = "high"
 enabled = false                     # turn an agent off
 ```
 
-`python aidw.py configure` reruns the wizard; or edit by hand, run `python aidw.py install` (and `apply` for project
-mode) and open a new chat. Field by field, the language settings and example profiles:
+`python aidw.py configure` reruns the wizard; or edit by hand, run `python aidw.py install` and open a new chat. Field
+by field, the language settings and example profiles:
 [docs/configuration.md](docs/configuration.md).
 
 ## 5. Security
@@ -279,5 +279,5 @@ On Codex, AiDW installs none of this: only Codex's own approvals apply. Details:
 | [docs/mods.md](docs/mods.md) | The Claude Code mods (`aidw-mods`): strip, metrics, delegation locks, secret filter |
 | [docs/panel.md](docs/panel.md) | What each panel shows and where its data comes from |
 | [docs/security.md](docs/security.md) | The protection layers and the core policies |
-| [docs/claude-and-codex.md](docs/claude-and-codex.md) | Claude Code first; what Codex gets, native and headless modes, generated files |
+| [docs/claude-and-codex.md](docs/claude-and-codex.md) | What Claude Code and Codex get, native agents and generated files |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Common symptoms and fixes |

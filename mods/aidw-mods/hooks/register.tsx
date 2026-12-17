@@ -50,7 +50,7 @@ const expanded = atom({ plugin: 'aidw-mods', key: 'expanded' } as const, {})
 const COMPACTED_FROM = 40_000
 const PANE: Record<View, string> = { general: 'aidw-general', metrics: 'aidw-metrics', decide: 'aidw-decide' }
 // Steps at which a test adjustment may be applied (or should already be gone).
-const MARK_STEPS = new Set(['TEST', 'TEST_ADJUST', 'MANUAL_TEST', 'PR', 'ORCHESTRATOR_TEST', 'PREPARE_REVIEW', 'REVIEW', 'DOCS', 'FINAL_REVIEW'])
+const MARK_STEPS = new Set(['TEST', 'TEST_ADJUST', 'MANUAL_TEST', 'PR', 'REVIEW', 'FINAL_REVIEW'])
 const CODE_FILE = /\.(cs|ts|tsx|js|jsx|mjs|vue|py|java|kt|go|rs|cpp|c|h|vb|sql|xaml|cshtml|razor|html|scss|css)$/i
 const USER_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
 
@@ -367,7 +367,6 @@ async function record(
     python, `${root}/aidw.py`, 'record',
     '--agent', p.agent, '--label', p.label, '--demand', p.demand,
     '--tokens', String(tokens), '--tool-uses', String(tools), '--duration-ms', String(Math.round(ms)),
-    ...(p.level ? ['--level', p.level] : []),
     ...(state ? ['--state', state] : []),
     ...costArgs(sum),
   ]
@@ -427,10 +426,10 @@ async function measure($: EngineInterface): Promise<number | null> {
   }
 }
 
-/** Adds the main chat turn to the demand's orchestrator metrics file (`aidw.py record-orchestrator`). */
+/** Adds the main chat turn to the demand's orchestrator metrics file (`aidw.py record --orchestrator`). */
 async function recordTurn($: EngineInterface, s: Snapshot, u: TurnUsage, ms: number): Promise<void> {
   const argv = [
-    python, `${root}/aidw.py`, 'record-orchestrator', '--demand', s.dir, '--session', await $.session.id(),
+    python, `${root}/aidw.py`, 'record', '--orchestrator', '--demand', s.dir, '--session', await $.session.id(),
     '--model', u.model, '--input', String(u.input_tokens), '--cache-write', String(u.cache_creation_input_tokens),
     '--cache-read', String(u.cache_read_input_tokens), '--output', String(u.output_tokens), '--duration-ms', String(Math.round(ms)),
     '--step', s.step,
@@ -606,7 +605,7 @@ export const register: Register = (on, options) => {
     }
     if (!d || !isOn) return next(e)
     const agent = e.subagent_type ?? 'general-purpose'
-    const p: Pending = { agent, level: d.level, label: labelFor(d.task, agent, e.description), demand: d.demand }
+    const p: Pending = { agent, label: labelFor(d.task, agent, e.description), demand: d.demand }
     const key = e.tool_use_id
     const since = await $.clock.now()
     const spec = await specOf($, agent)

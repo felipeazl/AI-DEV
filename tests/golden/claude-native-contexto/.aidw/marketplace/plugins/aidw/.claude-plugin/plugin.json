@@ -1,0 +1,8 @@
+{
+  "name": "aidw",
+  "version": "3.0.0-<hash>",
+  "description": "AiDW — orchestrator and specialized agents",
+  "author": {
+    "name": "AiDW"
+  }
+}

@@ -77,7 +77,7 @@ python aidw.py install                            # o /aidw:go passa a existir e
 
 | Etapa | O que faz |
 |---|---|
-| `setup` | Garante o Python, roda o **wizard** e grava o `aidw.config.toml`. Confere Git, Node, os CLIs e o login (oferece instalar o que falta), cria as pastas que faltam, roda o `apply`, oferece registrar os MCPs do contexto e termina com o `doctor`. |
+| `setup` | Garante o Python, roda o **wizard** e grava o `aidw.config.toml`. Confere Git, Node, os CLIs e o login (oferece instalar o que falta), cria as pastas que faltam, instala o plugin, oferece registrar os MCPs do contexto e termina com o `doctor`. |
 | `install` | Gera o plugin **`aidw`** (agentes, skills, comandos, hooks) e o plugin **`aidw-mods`** ([mods](docs/pt-BR/mods.md)) e instala os dois no Claude Code (CLI e app desktop). Acrescenta ao `~/.claude/settings.json` só as regras do AiDW. Se o Codex já foi instalado, atualiza ele junto. |
 | `install --provider codex` | Opcional. **Só** os agentes `aidw-*` (`~/.codex/agents`) e as skills (`~/.agents/skills`). |
 | `doctor` | Verifica núcleo, CLIs, login, contexto, variáveis de ambiente, MCPs, pastas e instalação. Não altera nada. |
@@ -243,8 +243,8 @@ effort = "high"
 enabled = false                     # desligar um agente
 ```
 
-`python aidw.py configure` refaz pelo wizard; ou edite à mão, rode `python aidw.py install` (e `apply` para o modo
-projeto) e abra um chat novo. Campo a campo, o idioma e perfis de exemplo:
+`python aidw.py configure` refaz pelo wizard; ou edite à mão, rode `python aidw.py install` e abra um chat novo.
+Campo a campo, o idioma e perfis de exemplo:
 [docs/pt-BR/configuration.md](docs/pt-BR/configuration.md).
 
 ## 5. Segurança
@@ -276,5 +276,5 @@ No Codex o AiDW não instala nada disso: valem só as aprovações do próprio C
 | [mods.md](docs/pt-BR/mods.md) | Os mods do Claude Code (`aidw-mods`): faixa, métricas, travas da delegação, filtro de segredos |
 | [panel.md](docs/pt-BR/panel.md) | O que cada painel mostra e de onde vem cada dado |
 | [security.md](docs/pt-BR/security.md) | As camadas de proteção e as políticas do núcleo |
-| [claude-and-codex.md](docs/pt-BR/claude-and-codex.md) | Claude Code primeiro; o que o Codex recebe, modos native e headless, arquivos gerados |
+| [claude-and-codex.md](docs/pt-BR/claude-and-codex.md) | O que Claude Code e Codex recebem, agentes nativos e arquivos gerados |
 | [troubleshooting.md](docs/pt-BR/troubleshooting.md) | Sintomas comuns e como resolver |

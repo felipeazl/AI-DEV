@@ -59,7 +59,7 @@ Every section is optional except the identity. At a glance:
 | [`[knowledge]`](#knowledge-base) | the knowledge base folder |
 | [`[upstream.<name>]`](#upstream) | an outside repository the context summarizes, to detect when it changed |
 
-After editing `context.toml` (or any file of the context), run `python aidw.py apply` and open a new chat.
+After editing `context.toml` (or any file of the context), run `python aidw.py install` and open a new chat.
 
 ### Identity, language and folders
 
@@ -134,8 +134,7 @@ deny = []                                    # always blocked
 
 - Precedence: **deny > ask > allow**.
 - `git_ask` generates the rules for `git <sub>` and `git -C <dir> <sub>`, in Bash and PowerShell.
-- The syntax is Claude Code's and the rules apply on Claude Code. On Codex, only project mode (`apply` with
-  `provider = "codex"`) turns them into `.codex/rules/aidw.rules`; the global Codex install carries no rules.
+- The syntax is Claude Code's and the rules apply on Claude Code. Codex keeps its own permission and sandbox rules.
 
 ### Systems
 
@@ -156,7 +155,7 @@ notes = [
 - `<repo>` is replaced by the demand's worktree.
 - **Ready build and test commands with filtered output** are among the biggest savings: the agent does not hunt for a
   build tool or read a thousand lines of log.
-- `depends_on` must name other keys of `[systems]`; `apply` warns otherwise.
+- `depends_on` must name other keys of `[systems]`; `install` warns otherwise.
 - `worktree_link`: see [neighbor folders](demands-and-worktrees.md#neighbor-folders-worktree_link).
 - `notes` are for what **every** agent needs whenever it touches the system. How the system works, contracts and code
   traps go to the [knowledge base](#knowledge-base), which the agent reads when the system is in the task.
@@ -185,7 +184,7 @@ who = "UX"                        # shown as "with UX" on the status label
 when = "when a demand goes through it and what happens before and after"   # goes to the orchestrator (required)
 ```
 
-- `apply` validates the declaration (a new step name, a valid `before`, `name` and `when` filled in) and puts the step
+- `install` validates the declaration (a new step name, a valid `before`, `name` and `when` filled in) and puts the step
   in the orchestrator's *Workflows* section and in `runtime.json`.
 - As with `CODE_REVIEW` and `QA_TEST`, only you move a demand into or out of it. A change requested there is handled as
   a fix (the short path: no new plan, a review of only the change).
@@ -227,7 +226,7 @@ reference = [
 ```
 
 The roles are `orchestrator`, `explorer`, `planner`, `coder`, `reviewer`, `qa` and `documenter`. A missing `include`
-or `reference` file is an error in `apply`.
+or `reference` file is an error in `install`.
 
 `systems`: `full` is the whole `[systems]` table with build, test and notes; `short` is one line per system (repos,
 depends on, knowledge note); `none` leaves it out. The default is `full` for the explorer, planner and coder and `short`
@@ -264,7 +263,7 @@ covers = ["reference/guide/", "shared/team-guide.md"]
 branch = "main"                       # optional: compared as origin/<branch>; default: the checkout's tracking branch
 ```
 
-`python aidw.py context upstream` fetches each upstream and warns when:
+`python aidw.py context check --upstream` fetches each upstream and warns when:
 
 - the remote has commits after `synced`: the context's copies are behind. Recheck what `covers` lists and update
   `synced`.

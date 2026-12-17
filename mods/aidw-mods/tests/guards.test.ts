@@ -16,7 +16,7 @@ const RUNTIME: Runtime = {
   agents: ['planejador', 'codificador', 'revisor'],
   roles: { planejador: 'planner', codificador: 'coder', revisor: 'reviewer' },
 }
-const PROMPT = 'Tarefa: C:/d/us-1/plano-us-1.md, entrega E1. Pasta da demanda: C:/d/us-1.'
+const PROMPT = 'Tarefa: C:/d/us-1/plan-us-1.md, entrega E1. Pasta da demanda: C:/d/us-1.'
 const base = (over: Partial<DelegationCheck> = {}): DelegationCheck => ({
   subagentType: 'aidw:codificador',
   prompt: PROMPT,

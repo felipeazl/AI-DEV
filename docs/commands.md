@@ -40,21 +40,21 @@ With no command, `aidw.py` runs `setup`. Commands that take `--json` print machi
 
 | Command | What it does |
 |---|---|
-| `setup [--reconfigure] [--skip-tools]` | Prerequisites, wizard (only when there is no config, or with `--reconfigure`), folders, `apply`, MCP registration, `doctor`. `setup.ps1`/`setup.sh` call it |
-| `configure [--defaults [--provider claude\|codex] [--language <tag>]]` | Only the wizard; rewrites `aidw.config.toml`. `--defaults` writes the default config without asking |
-| `apply [--dry-run]` | Generates project mode from the config (idempotent) |
+| `setup [--reconfigure] [--skip-tools]` | Prerequisites, wizard (only when there is no config, or with `--reconfigure`), folders, plugin installation, MCP registration and `doctor`. `setup.ps1`/`setup.sh` call it |
+| `configure [--defaults [--language <tag>]]` | Only the wizard; rewrites `aidw.config.toml`. `--defaults` writes the default config without asking |
 | `install [--provider claude\|codex\|all] [--dry-run] [--force] [--mcp]` | Claude (default): the `aidw` and `aidw-mods` plugins and AiDW's rules in `~/.claude/settings.json`; `--mcp` also registers the catalog MCPs in user scope. Codex: **only** the `aidw-*` agents and skills. Without `--provider`: Claude, plus Codex when it was installed. `--force` overwrites a generated file edited by hand |
 | `uninstall [--provider claude\|codex\|all] [--dry-run]` | Removes only what `install` added (default `all`) |
-| `doctor` | Core, CLIs and login, context, variables, MCPs, folders, install and generated environment; ends with **READY** or **NOT READY** |
-| `status [--json]` | Quick view without calling the CLIs: context, install, active demands with step and worktree, and what needs attention |
-| `show` | Name, display name, role, model, effort and kind of each agent, the state folder and the languages |
+| `apply [--dry-run]` | Validates `aidw.config.toml`, the context and every prompt, and writes only the run-time state under `.aidw/` (`runtime.json`, the agents' definitions for `delegate`); also removes what the old project mode generated at the root. Generates no chat environment: the product is `install`, which runs it too |
+| `doctor` | Core, CLIs and login, context, variables, MCPs, folders, install, the config lines equal to the default and the run-time state; ends with **READY** or **NOT READY** |
+| `status [--json]` | Quick view without calling the CLIs: context, execution profile, install, active demands with step and worktree, and what needs attention |
+| `status --agents` | Name, display name, role, model, effort and kind of each agent, the state folder and the languages |
+| `migrate [--apply]` | One-shot migration of the old (Portuguese, pre-flow-v3) names to the current ones in `aidw.config.toml`, each context (`context.toml`, workflow files) and its demand folders (`demand.json` steps, artifact file names and the references to them in the demand's own artifacts, the old Level column of `metrics.md`), plus the Codex leftovers of old installs. Dry run by default: prints each change; `--apply` writes. A naming conflict blocks every write until it is settled. Before changing `aidw.config.toml`, it creates a unique `before-migrate` backup. Idempotent |
 
 ### Day to day
 
 | Command | What it does |
 |---|---|
 | `open [--provider claude\|codex] [--demand <id> [--repo <repo>] \| --path <dir>] [--no-orchestrate] [--print] [--app]` | Opens the CLI in the demand's worktree (or a folder), already calling the orchestrator. `--print` only shows the command; `--app` (Codex) opens the Codex desktop app |
-| `chat` | Opens the orchestrator in project mode (a chat at the AiDW root) |
 | `project detect [--path <dir>] [--json]` | A folder's repository, context system and demand |
 | `demand set <id> [--step S] [--status active\|paused\|done\|dropped] [--title t] [--note n] [--summary s] [--pr REPO=N] [--task TICKET=ID] [--loop ID\|-] [--extra-step STEP]` | Writes the demand state (see below) |
 | `demand show <id>` · `demand list [--active] [--stale-days N]` | Read the state; `--active` groups the unfinished ones (your turn, waiting outside AiDW, paused, idle for more than N days, default 14) |
@@ -80,9 +80,9 @@ With no command, `aidw.py` runs `setup`. Commands that take `--json` print machi
 | Command | What it does |
 |---|---|
 | `context list` | Lists the contexts |
-| `context check <name>` | Validates a context as if it were active: full build, own Git repository, ignored by AiDW, exclusive state folder, knowledge base, upstream |
-| `context upstream [--no-fetch]` | Fetches the active context's upstreams and warns when the copies (`synced`) or the local checkout fell behind the remote; run at the start of every workflow |
-| `context use [<name>] [--skip-install]` | Activates it (empty name = none), runs `apply` and, if installed, `install` |
+| `context check [<name>] [--no-fetch]` | Validates a context as if it were active (default: the active one): full build, own Git repository, ignored by AiDW, exclusive state folder, knowledge base, upstreams (fetched first, unless `--no-fetch`) |
+| `context check --upstream [--no-fetch]` | Only the active context's upstreams: fetches them and warns when the copies (`synced`) or the local checkout fell behind the remote; silent when up to date; run at the start of every workflow |
+| `context use [<name>] [--skip-install]` | Activates it (empty name = none) and, if installed, refreshes the plugin |
 | `context create <name> [--description d] [--mcp a,b] [--env A,B] [--language <tag>]` | Creates `contexts/<name>/` with the minimal structure and its own Git repository |
 
 ### Knowledge base
@@ -100,7 +100,7 @@ With no command, `aidw.py` runs `setup`. Commands that take `--json` print machi
 | Command | What it does |
 |---|---|
 | `record --agent <name> [--effort e] --label <x> --demand <dir> [--state s] (--tokens N --tool-uses N --duration-ms N \| --codex-task <t>)` | Records a native delegation in `metrics.md` and prints the header and summary |
-| `record-orchestrator --demand <dir> --session <id> …` | Adds a turn of the main chat to `orchestrator-metrics.md` (run by the mod) |
+| `record --orchestrator --demand <dir> --session <id> [--model m] [--step S] …` | Adds a turn of the main chat to `orchestrator-metrics.md` (run by the mod) |
 | `delegate --agent <a> --task <file> --demand <dir> [--effort e] [--model m] [--label x] [--max-turns n] [--timeout s]` | Runs a headless agent for one task (headless mode). `AIDW_DEBUG=1` writes a debug log in the demand |
 
 ## Scripts and tests

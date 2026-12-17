@@ -1,7 +1,8 @@
-"""Reference tests of `aidw.py apply` (F0 of plan v3).
+"""Reference tests of what AiDW generates (F0 of plan v3; plan v4 F2: the installed plugin, not a project mode).
 
-Each scenario copies the AiDW sources into a temporary folder, writes an aidw.config.toml, runs `apply` and compares
-the generated files with tests/golden/<scenario>/. The reference only changes on purpose:
+Each scenario copies the AiDW sources into a temporary folder, writes an aidw.config.toml, runs `install` (the Claude
+plugin, the Codex global install) or, for the headless executor, `apply`, and compares the generated files with
+tests/golden/<scenario>/. The reference only changes on purpose:
 
     python -m unittest discover -s tests -v          # runs
     python tests/test_apply.py --update              # rewrites the references (review the diff in git)
@@ -34,11 +35,16 @@ TESTS = REPO / "tests"
 GOLDEN = TESTS / "golden"
 FIXTURE_CONTEXT = TESTS / "fixtures" / "contexts" / "exemplo"
 SOURCES = ["aidw.py", "aidw_guard.py", "config", "agents", "skills", "orchestrator", "workflows", "mods"]
-# Everything apply generates, relative to the root.
+# Everything apply/install may generate under the root. The old project mode's files stay listed so the reference
+# proves they are no longer written.
 GENERATED = ["CLAUDE.md", "AGENTS.md", ".mcp.json", ".aidw", ".claude", ".codex", ".agents"]
+# What install writes outside the root (the sandbox's homes, next to it), per scenario command.
+OUTSIDE = {"claude": ["claude-home/settings.json"], "codex": ["codex-home/agents", "agents-skills"]}
+# The mods plugin is copied as is from mods/ (its own tests cover it): only its place in the marketplace counts.
+SKIPPED = (".aidw/marketplace/plugins/aidw-mods/",)
 UPDATE = os.environ.get("AIDW_UPDATE_GOLDEN") == "1"
 
-# name: (provider, delegation, context)
+# name: (provider, delegation, context). Native → `install`; headless → `apply` (the executor's inputs).
 SCENARIOS = {
     "claude-native-contexto": ("claude", "native", "exemplo"),
     "claude-headless-sem-contexto": ("claude", "headless", ""),
@@ -70,6 +76,7 @@ def make_sandbox(tmp: Path, provider: str, mode: str, context: str, copy_context
     cfg["context"]["active"] = context
     cfg["worktree"]["root"] = (tmp / "wt").as_posix()  # never the machine's real root
     (root / "aidw.config.toml").write_text(aidw.render_config(cfg), encoding="utf-8", newline="\n")
+    aidw.save_config_state(cfg)  # the active context lives in state/config.json
     return root
 
 
@@ -86,8 +93,9 @@ def normalize(text: str, root: Path) -> str:
     lives, with <TMP>) in every spelling apply uses."""
     for path, mark in ((root.resolve(), "<ROOT>"), (root.resolve().parent, "<TMP>")):
         win = str(path)
+        gitbash = "/" + win[0].lower() + win[2:].replace("\\", "/")  # C:\x → /c/x (install's Git Bash forms)
         for form in (json.dumps(win)[1:-1], win, win.replace("\\", "/"), json.dumps(win.lower())[1:-1],
-                     win.lower(), win.lower().replace("\\", "/")):
+                     win.lower(), win.lower().replace("\\", "/"), gitbash):
             text = text.replace(form, mark)
     return text
 
@@ -96,25 +104,39 @@ def is_link(p: Path) -> bool:
     return p.is_symlink() or (hasattr(os.path, "isjunction") and os.path.isjunction(p))
 
 
-def snapshot(root: Path) -> dict[str, str]:
-    """{relative path: normalized content}. Links become `-> <relative target>`."""
+def snapshot(root: Path, outside: tuple[str, ...] = ()) -> dict[str, str]:
+    """{relative path: normalized content}. Links become `-> <relative target>`. `outside`: paths relative to the
+    folder above the root (the sandbox's homes), keyed `outside/<path>`. The manifest's hashes and the plugin versions
+    (content hashes over paths of this machine) become placeholders."""
     files: dict[str, str] = {}
 
-    def add(p: Path) -> None:
-        key = p.relative_to(root).as_posix()
+    def add(p: Path, key: str) -> None:
         if is_link(p):
             target = Path(os.path.realpath(p)).resolve()
             files[key + ".link"] = "-> " + target.relative_to(root.resolve()).as_posix() + "\n"
         elif p.is_dir():
             for child in sorted(p.iterdir()):
-                add(child)
-        else:
+                add(child, f"{key}/{child.name}")
+        elif not key.startswith(SKIPPED):
             files[key] = normalize(p.read_text(encoding="utf-8"), root)
 
     for name in GENERATED:
         if (root / name).exists() or is_link(root / name):
-            add(root / name)
-    return files
+            add(root / name, name)
+    for name in outside:
+        if (root.parent / name).exists():
+            add(root.parent / name, f"outside/{name}")
+    manifest = ".aidw/install-manifest.json"
+    if manifest in files:
+        data = json.loads(files[manifest])
+        data["files"] = {k: "<sha>" for k in data.get("files", {}) if not k.startswith("plugins/aidw-mods/")}
+        if "mods_version" in data:
+            data["mods_version"] = "<version>"
+        if "codex" in data:
+            data["codex"]["files"] = {k: "<sha>" for k in data["codex"].get("files", {})}
+        files[manifest] = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    version = re.compile(r"\b(\d+\.\d+\.\d+)-[0-9a-f]{10}\b")
+    return {k: version.sub(r"\1-<hash>", v) for k, v in files.items()}
 
 
 def read_golden(name: str) -> dict[str, str]:
@@ -162,17 +184,25 @@ class ApplyGoldenTest(unittest.TestCase):
             self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
             self.assertEqual(snapshot(root), {}, "dry-run must not write anything")
 
-            first = run_aidw(root, "apply")
+            if mode == "headless":  # the plugin is native-only: apply writes the headless executor's inputs
+                command, outside = ("apply",), ()
+            elif provider == "codex":
+                command, outside = ("install", "--provider", "codex"), tuple(OUTSIDE["codex"])
+            else:
+                command, outside = ("install", "--skip-cli"), tuple(OUTSIDE["claude"])
+            first = run_aidw(root, *command)
             self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
-            actual = snapshot(root)
+            actual = snapshot(root, outside)
             state = "contexts/exemplo/demandas" if context else "state"
-            self.assertTrue((root / state).is_dir(), f"apply should create {state}/")
+            self.assertTrue((root / state).is_dir(), f"{command[0]} should create {state}/")
+            for old in ("CLAUDE.md", "AGENTS.md", ".mcp.json", ".claude", ".codex", ".agents"):
+                self.assertFalse((root / old).exists(), f"no project mode: {old} is not generated")
 
-            second = run_aidw(root, "apply")
+            second = run_aidw(root, *command)
             self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
-            self.assertEqual(snapshot(root), actual, "apply is not idempotent")
+            self.assertEqual(snapshot(root, outside), actual, f"{command[0]} is not idempotent")
             for word in ("created", "updated", "removed", "linked"):
-                self.assertNotIn(f"[ok]    {word}", second.stdout, "the 2nd apply should change nothing")
+                self.assertNotIn(f"[ok]    {word}", second.stdout, f"the 2nd {command[0]} should change nothing")
 
         if UPDATE:
             write_golden(name, actual)
@@ -180,7 +210,7 @@ class ApplyGoldenTest(unittest.TestCase):
         expected = read_golden(name)
         self.assertTrue(expected, f"no reference for {name}: run `python tests/test_apply.py --update`")
         if expected != actual:
-            self.fail(f"apply output changed in {name}:\n{diff_report(expected, actual)}\n\n"
+            self.fail(f"generated output changed in {name}:\n{diff_report(expected, actual)}\n\n"
                       "If the change is intentional: python tests/test_apply.py --update")
 
     def test_claude_native_context(self) -> None:
@@ -292,21 +322,6 @@ class OrchestratorReferenceTest(unittest.TestCase):
         self.assertEqual(aidw.systems_mode({"agents": {"qa": {"systems": "full"}}}, "qa"), "full")
         self.assertEqual(aidw.systems_mode({"agents": {"coder": {"systems": "none"}}}, "coder"), "none")
 
-    def test_config_with_removed_agents(self) -> None:
-        """A config from before flow v3 with [agents.api-db] and [agents.bug-hunter]: a warning, not an error, and
-        they are not generated."""
-        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
-            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
-            cfg_file = root / "aidw.config.toml"
-            cfg_file.write_text(cfg_file.read_text(encoding="utf-8") + '\n[agents.api-db]\nenabled = true\n'
-                                '\n[agents.bug-hunter]\nenabled = true\n', encoding="utf-8")
-            aidw = load_aidw(root)
-            rep = aidw.Report(quiet=True)
-            b = aidw.build(aidw.load_config(), aidw.load_catalog(), rep)
-            self.assertEqual(rep.errors, [])
-            self.assertNotIn("api-db", b["resolved"])
-            self.assertTrue(any("[agents.api-db]" in w for w in rep.warnings), rep.warnings)
-
     def test_settings_lose_only_what_aidw_wrote(self) -> None:
         """The orchestrator's model is the chat's: apply removes `model`/`effortLevel` only when they are the value it
         wrote itself before; the user's choice and the other keys stay."""
@@ -331,41 +346,26 @@ class OrchestratorReferenceTest(unittest.TestCase):
             aidw.sync_claude_settings(managed, {**managed}, False, aidw.Report(quiet=True))
             self.assertEqual(json.loads(aidw.CLAUDE_SETTINGS.read_text(encoding="utf-8"))["model"], "opus")
 
-    def test_old_config_gets_the_new_agents(self) -> None:
-        """A config with [agents.*] from before the planner and the explorer: both come with the default and the
-        orchestrator delegates the exploration to the explorer."""
-        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
-            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
-            cfg_file = root / "aidw.config.toml"
-            text = cfg_file.read_text(encoding="utf-8")
-            text = re.sub(r"\[agents\.(planner|explorer)\]\n(?:(?!\n\[).)*\n", "", text, flags=re.S)
-            self.assertNotIn("[agents.planner]", text)
-            cfg_file.write_text(text, encoding="utf-8")
-            aidw = load_aidw(root)
-            rep = aidw.Report(quiet=True)
-            b = aidw.build(aidw.load_config(), aidw.load_catalog(), rep)
-            self.assertEqual(rep.errors, [])
-            self.assertEqual(b["resolved"]["explorer"]["model"]["key"], "haiku")
-            self.assertEqual(b["resolved"]["planner"]["model"]["key"], "sonnet")
-            self.assertEqual(b["resolved"]["planner"]["effort"], "high")
-            self.assertIn("the `explorer` agent", b["orchestrator_md"])
-            self.assertIn("`coder-medium`", b["orchestrator_md"], "the small-fix exception")
-            cat = aidw.load_catalog()
-            self.assertEqual(aidw.equivalent_model(cat, "opus", "codex"), aidw.tier_model(cat, "codex", "top"))
-            self.assertEqual(aidw.equivalent_model(cat, "haiku", "codex"), aidw.tier_model(cat, "codex", "fast"))
-            self.assertEqual(aidw.equivalent_model(cat, "sonnet", "claude"), "sonnet")
 
-    def test_old_names_still_read(self) -> None:
-        """PR 2 (English identifiers): a config and a context written with the old Portuguese names keep working —
-        old core skill names in [agents.*], old workflow names in [workflows.by_type] and a context workflow file
-        with an old name replacing the new core one."""
+class MigrateTest(unittest.TestCase):
+    """`aidw.py migrate`: the one-shot migration of the old names (config, context, demand folders and the Codex
+    leftovers). A dry run changes nothing, --apply writes, a second run has nothing to do; afterwards everything is
+    read by its current name only."""
+
+    def test_migrate(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
-            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            wt = WorktreeTest()
+            # an old config: old core skill name, roles removed in flow v3, no planner and no explorer
             cfg_file = root / "aidw.config.toml"
             text = cfg_file.read_text(encoding="utf-8")
-            self.assertIn('skills = ["to-spec", "verify-premise"]', text)
-            cfg_file.write_text(text.replace('skills = ["to-spec", "verify-premise"]',
-                                             'skills = ["to-spec", "verificar-premissa"]', 1), encoding="utf-8")
+            self.assertNotIn("[agents.planner]", text)
+            text += ('\n[agents.orchestrator]\nenabled = true\nskills = [\n  "to-spec",\n  "verificar-premissa",\n'
+                     '  "preparar-worktree",\n]\n')
+            cfg_file.write_text(text + '\n[agents.api-db]\nenabled = true\n\n[agents.bug-hunter]\nenabled = true\n',
+                                encoding="utf-8")
+            # an old context: old workflow names, and a workflow file with an old name
             ctx_dir = root / "contexts" / "exemplo"
             toml = ctx_dir / "context.toml"
             toml.write_text(toml.read_text(encoding="utf-8") + '\n[workflows]\nby_type = { "Bug" = "desenvolvimento", '
@@ -374,22 +374,140 @@ class OrchestratorReferenceTest(unittest.TestCase):
             (ctx_dir / "workflows" / "levantamento.yaml").write_text(
                 "name: levantamento\ndescription: Old-name survey of the context.\nsteps:\n"
                 "  - id: explore\n    agent: explorer\n", encoding="utf-8")
+            # an old demand: Portuguese file names, old steps, the Level column, SEM_ETAPA, prints-ux
+            demand = ctx_dir / "demandas" / "us-9"
+            demand.mkdir(parents=True)
+            (demand / "exploracao-rota.md").write_text(
+                "# Exploração\n\n## Q1 onde\n- fato\n\n## Base de conhecimento\n- novo → [[sistema-a]]: rota X — `a.cs:1`\n",
+                encoding="utf-8")
+            (demand / "plano-us-9.md").write_text(
+                "# Plano v1\n\n## Decisões tomadas\n| 1 | Tema | Decisão | usuário, 2026-10-23 |\n\n## Objetivo\nx\n",
+                encoding="utf-8")
+            (demand / "plano-us-9-v1.md").write_text("## Decisões tomadas\nvelha\n", encoding="utf-8")
+            (demand / "plano-testes-us-9.md").write_text("# Plano de testes\n", encoding="utf-8")
+            (demand / "triagem-plano-us-9-r1.md").write_text("| ID | Decisão |\n", encoding="utf-8")
+            (demand / "aprendizados-us-9.md").write_text("- decisão do Tech Lead → [[sistema-a]]\n", encoding="utf-8")
+            (demand / "resumo-us-9.md").write_text("# Resumo\n\n## Conhecimento\n- `sistemas/sistema-a.md` — núcleo\n",
+                                                   encoding="utf-8")
+            (demand / "metricas.md").write_text(
+                "# Métricas\n\n| Data | Agente | Nível | Modelo | Effort | Label | State | Turnos | Duração | Tokens entrada "
+                "| Tokens saída | Custo | Limites |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+                "| 2026-09-28 | revisor | padrao | sonnet | high | plano-r1 | ok | 17 | 278s | 103,974 | — | — | — |\n"
+                "\n## Base de conhecimento\n- nunca colhido\n", encoding="utf-8")
+            (demand / "metricas-orquestrador.md").write_text("| SEM_ETAPA | 1 | 2s | 3 | 4 | 5 | 6 | — |\n",
+                                                             encoding="utf-8")
+            (demand / "prints-ux").mkdir()
+            (demand / "tarefa-a.md").write_text("old\n", encoding="utf-8")
+            (demand / "task-a.md").write_text("new\n", encoding="utf-8")  # both: a conflict, nothing is lost
+            (demand / "tarefa-coder-e1.md").write_text(
+                "Task: `plano-us-9.md`, delivery E1 (see exploracao-rota.md, prints-ux/a.png); not plano-us-9-v2.md; "
+                "tarefa-a.md\n", encoding="utf-8")
+            (demand / "demand.json").write_text(json.dumps(
+                {"id": "us-9", "context": "exemplo", "status": "active", "step": "TICKETS", "mode": "auto",
+                 "history": [{"step": "SPEC", "at": "a"}, {"step": "TICKETS", "at": "b"}], "repos": []}),
+                encoding="utf-8")
+            # leftovers of an old Codex install: the profile (old mark) and the AiDW group in hooks.json
+            home = tmp / "codex-home"
+            home.mkdir()
+            user_hook = {"hooks": [{"type": "command", "command": "echo my-hook"}]}
+            guard = {"matcher": "apply_patch|Bash|mcp__.*",
+                     "hooks": [{"type": "command", "command": f'python "{root.as_posix()}/aidw_guard.py"'}]}
+            (home / "hooks.json").write_text(json.dumps({"hooks": {"Stop": [user_hook], "PreToolUse": [guard]}}),
+                                             encoding="utf-8")
+            (home / "aidw.config.toml").write_text("# Gerado por aidw.py install — perfil antigo\n", encoding="utf-8")
+
+            def tree() -> dict[str, bytes]:
+                return {p.as_posix(): p.read_bytes() for base in (ctx_dir, home) for p in sorted(base.rglob("*"))
+                        if p.is_file()} | {"cfg": cfg_file.read_bytes()}
+
+            before = tree()
+            dry = run_aidw(root, "migrate")
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            for line in ("skill verificar-premissa → verify-premise", "skill preparar-worktree → prepare-worktree", "[agents.api-db] removed",
+                         "[agents.bug-hunter] removed", "[agents.planner] added", "[agents.explorer] added",
+                         "workflow desenvolvimento → development", "workflow levantamento → survey",
+                         "levantamento.yaml → survey.yaml", "resumo-us-9.md → summary-us-9.md",
+                         "plano-us-9-v1.md → plan-us-9-v1.md", "plano-testes-us-9.md → test-plan-us-9.md",
+                         "triagem-plano-us-9-r1.md → triage-plan-us-9-r1.md", "metricas.md → metrics.md",
+                         "metricas-orquestrador.md → orchestrator-metrics.md", "prints-ux → ux-screenshots",
+                         "step TICKETS → PLAN_APPROVAL", "history step SPEC → PLAN", "session mode removed",
+                         "Level column removed", "SEM_ETAPA → NO_STEP", "old AiDW profile removed",
+                         "old AiDW hooks removed", "task-a.md already exists", "run `python aidw.py migrate --apply`",
+                         "tarefa-coder-e1.md: 3 reference(s) to renamed files updated"):
+                self.assertIn(line, dry.stdout)
+            self.assertEqual(tree(), before, "a dry run writes nothing")
+            self.assertFalse((demand / "ux-screenshots").exists())
+
+            code, done = wt.aidw_json(root, "migrate", "--apply", "--json")
+            self.assertEqual((code, done["apply"], done["ok"]), (1, True, False), done)
+            self.assertIn("conflicts", done["error"])
+            self.assertEqual(tree(), before, "a conflict blocks every write, including the config")
+            self.assertFalse((root / "aidw.config.toml.before-migrate.bak").exists())
+
+            (demand / "tarefa-a.md").unlink()
+            old_config = cfg_file.read_text(encoding="utf-8")
+            code, done = wt.aidw_json(root, "migrate", "--apply", "--json")
+            self.assertEqual((code, done["apply"], done["ok"]), (0, True, True), done)
+            backup = root / "aidw.config.toml.before-migrate.bak"
+            self.assertEqual(backup.read_text(encoding="utf-8"), old_config,
+                             "the config before removed role blocks remains recoverable")
             aidw = load_aidw(root)
             cfg = aidw.load_config()
-            self.assertIn("verify-premise", cfg["agents"]["planner"]["skills"])
+            self.assertNotIn("api-db", cfg["agents"])
+            self.assertEqual(cfg["agents"]["orchestrator"]["skills"], ["to-spec", "verify-premise", "prepare-worktree"])
+            self.assertIn("verify-premise", cfg["agents"]["planner"]["skills"], "the planner comes with the default")
             rep = aidw.Report(quiet=True)
             b = aidw.build(cfg, aidw.load_catalog(), rep)
             self.assertEqual(rep.errors, [])
+            self.assertEqual(b["resolved"]["explorer"]["model"]["key"], "haiku")
+            self.assertEqual(b["resolved"]["planner"]["model"]["key"], "sonnet")
+            self.assertEqual(b["resolved"]["planner"]["effort"], "high")
             orq = b["orchestrator_md"]
+            self.assertIn("the `explorer` agent", orq)
+            self.assertIn("`coder-medium`", orq, "the small-fix exception")
             self.assertIn("- Bug → `development`", orq)
             self.assertIn("- Estimate → `survey`", orq)
-            self.assertIn("Old-name survey of the context.", orq, "the context's old-name file replaces the core one")
-            self.assertEqual(aidw.modern_name("workflow", "desenvolvimento"), "development")
-            self.assertEqual(aidw.legacy_names("file", "metrics.md"), ("metrics.md", "metricas.md"))
-            self.assertEqual(aidw.artifact_kind("roteiro-testes-us-1.md"), "test-script-")
-            self.assertEqual(aidw.artifact_kind("plano-testes-us-1.md"), "test-plan-")
+            self.assertIn("Old-name survey of the context.", orq, "the renamed context file replaces the core one")
+            self.assertFalse((ctx_dir / "workflows" / "levantamento.yaml").exists())
+            state = json.loads((demand / "demand.json").read_text(encoding="utf-8"))
+            self.assertEqual((state["step"], [h["step"] for h in state["history"]], "mode" in state),
+                             ("PLAN_APPROVAL", ["PLAN", "PLAN_APPROVAL"], False))
+            metrics = (demand / "metrics.md").read_text(encoding="utf-8")
+            self.assertIn("| Data | Agente | Modelo | Effort |", metrics)
+            self.assertIn("| 2026-09-28 | revisor | sonnet | high | plano-r1 | ok | 17 | 278s | 103,974 |", metrics)
+            self.assertIn("|---|---|---|---|---|---|---|---|---|---|---|---|\n", metrics)
+            self.assertIn("| NO_STEP | 1 |", (demand / "orchestrator-metrics.md").read_text(encoding="utf-8"))
+            self.assertTrue((demand / "ux-screenshots").is_dir())
+            self.assertEqual((demand / "task-coder-e1.md").read_text(encoding="utf-8"),
+                             "Task: `plan-us-9.md`, delivery E1 (see exploration-rota.md, ux-screenshots/a.png); not "
+                             "plano-us-9-v2.md; tarefa-a.md\n", "only the exact names of what was renamed change")
+            self.assertFalse((demand / "tarefa-a.md").exists(), "the settled old name is gone")
+            self.assertEqual((demand / "task-a.md").read_text(), "new\n")
+            self.assertFalse((home / "aidw.config.toml").exists(), "the old AiDW profile goes (old Portuguese mark)")
+            self.assertEqual(json.loads((home / "hooks.json").read_text(encoding="utf-8")),
+                             {"hooks": {"Stop": [user_hook]}}, "only the AiDW group goes; the user's hook stays")
+
+            code, again = wt.aidw_json(root, "migrate", "--json")
+            self.assertEqual(again["changes"], [], "idempotent after every conflict is settled")
+            self.assertIn("nothing to migrate", run_aidw(root, "migrate").stdout)
+
+            # after the migration, the demand is read by the current names
+            out = run_aidw(root, "kb", "collect", "us-9")
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            text = (demand / "collect-us-9.md").read_text(encoding="utf-8")
+            for expected in ("## exploration-rota.md", "rota X", "usuário, 2026-10-23", "decisão do Tech Lead",
+                             "(notes cited by the summary)", "núcleo"):
+                self.assertIn(expected, text)
+            for absent in ("## Q1", "velha", "nunca colhido"):
+                self.assertNotIn(absent, text)
+            self.assertEqual(aidw.artifact_kind("test-plan-us-1.md"), "test-plan-")
             self.assertEqual(aidw.artifact_kind("plan-us-1.md"), "plan-")
+            self.assertIsNone(aidw.artifact_kind("plano-us-1.md"), "old names are not read any more")
             self.assertTrue(aidw.is_generated("<!-- Gerado por aidw.py apply -->"), "the old mark is still cleaned up")
+            cat = aidw.load_catalog()
+            self.assertEqual(aidw.equivalent_model(cat, "opus", "codex"), aidw.tier_model(cat, "codex", "top"))
+            self.assertEqual(aidw.equivalent_model(cat, "haiku", "codex"), aidw.tier_model(cat, "codex", "fast"))
+            self.assertEqual(aidw.equivalent_model(cat, "sonnet", "claude"), "sonnet")
 
 
 class LanguageTest(unittest.TestCase):
@@ -430,7 +548,7 @@ class LanguageTest(unittest.TestCase):
                 self.assertIn("Portuguese (Brazil)", plug["files"][f"plugins/aidw/skills/{skill}/SKILL.md"].decode("utf-8"))
             go = plug["files"]["plugins/aidw/skills/go/SKILL.md"].decode("utf-8")
             self.assertIn("talk to the user in Portuguese (Brazil)", go)
-            show = run_aidw(root, "show")
+            show = run_aidw(root, "status", "--agents")
             self.assertIn("Language: UI Portuguese (Brazil) (`pt-BR`); demand artifacts Portuguese (Brazil) (`pt-BR`) "
                           "(inherited from the UI)", show.stdout)
 
@@ -449,8 +567,8 @@ class LanguageTest(unittest.TestCase):
             toml = codex / "contexts" / "exemplo" / "context.toml"
             toml.write_text(toml.read_text(encoding="utf-8").replace(
                 'description = "', 'language = "es"\ndescription = "', 1), encoding="utf-8")
-            self.assertEqual(run_aidw(codex, "apply").returncode, 0)
-            role = next((codex / ".codex" / "agents").glob("*.toml")).read_text(encoding="utf-8")
+            self.assertEqual(run_aidw(codex, "install", "--provider", "codex").returncode, 0)
+            role = next((codex.parent / "codex-home" / "agents").glob("aidw-*.toml")).read_text(encoding="utf-8")
             self.assertIn("write your reports in Spanish", role, "Codex agent definitions too")
 
             # context create: the AiDW language by default, or --language; an invalid tag is refused
@@ -1252,6 +1370,7 @@ class SessionModeTest(unittest.TestCase):
             market = json.loads(files[".claude-plugin/marketplace.json"])
             self.assertEqual([p["name"] for p in market["plugins"]], ["aidw-mods", "aidw"])
             orq = files["plugins/aidw/skills/go/SKILL.md"].decode("utf-8")
+            self.assertIn("| `plan_ready` | `PLAN_APPROVAL` |", orq, "the go skill carries the routing rules")
             for step in ("project detect --json", "demand list --active --json", "do not start over",
                          "demand set <id> --step <ACTION>", "EnterWorktree"):
                 self.assertIn(step, orq)
@@ -1324,7 +1443,8 @@ class ContextTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
             root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             ctx_dir = root / "contexts" / "exemplo"
-            (ctx_dir / "routing.toml").write_text('[rules]\nreview_approved = "TEST"\n\n[[effort.variants.reviewer]]\neffort = "low"\n'
+            (ctx_dir / "routing.toml").write_text('[rules]\nreview_approved = "TEST"   # the team tests first\n'
+                                                  'tests_passed = "PR"\n\n[[effort.variants.reviewer]]\neffort = "low"\n'
                                                   'when = "only the context\'s"\n', encoding="utf-8")
             (ctx_dir / "workflows").mkdir()
             (ctx_dir / "workflows" / "bugfix.yaml").write_text(
@@ -1343,6 +1463,15 @@ class ContextTest(unittest.TestCase):
                              "the context's list replaces the core's")
             self.assertIn("coder-medium", b["resolved"]["coder"]["variants"], "the rest comes from the core")
             orq = b["orchestrator_md"]
+            # the merged rules reach the prompt, one line each, with the comment of whoever defined the rule
+            self.assertIn("a key of the *Routing rules* table below", orq)
+            self.assertNotIn("orchestrator/config/routing.toml", orq)
+            self.assertIn("(the core rules with the active context's on top)", orq)
+            self.assertIn("| `review_approved` | `TEST` | the team tests first |", orq)
+            self.assertIn("| `tests_passed` | `PR` |  |", orq, "redefined without a comment: the core's does not stay")
+            self.assertIn("| `plan_ready` | `PLAN_APPROVAL` | the orchestrator reads the plan and the user approves; "
+                          "adjustment → PLAN_FIX |", orq)
+            self.assertNotIn("{{routing_rules}}", orq)
             self.assertIn("## Workflows", orq)
             self.assertIn("The context's bug.", orq)
             self.assertIn("contexts/exemplo/workflows/bugfix.yaml", orq)
@@ -1433,7 +1562,7 @@ class ContextTest(unittest.TestCase):
             root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             wt = WorktreeTest()
             demand = Path(tmp) / "us-9"
-            turn = ["record-orchestrator", "--demand", str(demand), "--session", "79aafeb8-0000",
+            turn = ["record", "--orchestrator", "--demand", str(demand), "--session", "79aafeb8-0000",
                     "--input", "10", "--cache-write", "300000", "--cache-read", "0", "--output", "800",
                     "--duration-ms", "30000"]
             code, r = wt.aidw_json(root, *turn, "--model", "claude-opus-5-5")
@@ -1448,13 +1577,8 @@ class ContextTest(unittest.TestCase):
             rows = [line for line in text.splitlines() if line.startswith("| 79aafeb8 |")]
             self.assertEqual(len(rows), 2, text)
             self.assertIn("| claude-opus-5-5 | 2 | 60s | 20 | 600,000 | 0 | 1,600 |", rows[0])
-
-            old = Path(tmp) / "us-8"  # a demand from before the rename keeps its old-named file
-            old.mkdir()
-            (old / "metricas-orquestrador.md").write_text(text, encoding="utf-8")
-            code, r = wt.aidw_json(root, *turn[:2], str(old), *turn[3:], "--model", "claude-opus-5-5")
-            self.assertEqual((code, r["turns"]), (0, 3), r)
-            self.assertFalse((old / "orchestrator-metrics.md").exists())
+            code, r = wt.aidw_json(root, "record", "--orchestrator", "--demand", str(demand))
+            self.assertEqual((code, r["ok"]), (1, False), "--orchestrator needs --session")
 
     def test_record_does_not_repeat_what_the_mod_recorded(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
@@ -1475,19 +1599,10 @@ class ContextTest(unittest.TestCase):
             rows = [x for x in f.read_text(encoding="utf-8").splitlines() if x.startswith("| 2")]
             self.assertEqual([x.split(" | ")[4] for x in rows], ["lev", "other"], "no repeated or glued row")
             self.assertNotIn("| Level |", f.read_text(encoding="utf-8"), "a new metrics.md has no Level column")
-            # an old metrics.md (with the Level column) keeps its layout, and the mod's row is still found
-            old = Path(tmp) / "us-10"
-            old.mkdir()
-            (old / "metrics.md").write_text(
-                "| Date | Agent | Level | Model | Effort | Label | State | Turns or tools | Duration | Input tokens "
-                "(with cache) | Output tokens | Cost (USD) | Plan limits |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
-                encoding="utf-8")
-            old_base = ["record", "--agent", "explorer", "--demand", str(old), "--state", "exploration_complete"]
-            wt.aidw_json(root, *old_base, "--label", "lev", "--tokens", "700", "--tool-uses", "3", "--duration-ms", "9000")
-            code, r = wt.aidw_json(root, *old_base, "--label", "lev")
-            self.assertEqual((code, r["tokens_in"], r["turns"]), (0, 700, 3), r)
-            rows = [x for x in (old / "metrics.md").read_text(encoding="utf-8").splitlines() if x.startswith("| 2")]
-            self.assertEqual([x.split(" | ")[2] for x in rows], ["—"], "the old file keeps its Level column")
+            code, r = wt.aidw_json(root, *base, "--level", "padrao", "--label", "x")
+            self.assertEqual(code, 2, "--level is gone (flow v3 has no levels)")
+            code, r = wt.aidw_json(root, "record", "--demand", str(demand), "--label", "x")
+            self.assertEqual((code, r["ok"]), (1, False), "without --orchestrator, --agent is required")
 
     def test_context_cycle(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
@@ -1512,16 +1627,16 @@ class ContextTest(unittest.TestCase):
             before = (root / "aidw.config.toml").read_text(encoding="utf-8")
             code, used = wt.aidw_json(root, "context", "use", "novo", "--skip-cli", "--json")
             self.assertEqual(code, 0, used)
-            after = (root / "aidw.config.toml").read_text(encoding="utf-8")
-            self.assertIn('active = "novo"', after)
-            self.assertEqual(before.replace('active = "exemplo"', 'active = "novo"'), after,
-                             "only the active line changes; comments and the rest stay")
+            state = root / "state" / "config.json"
+            self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["context"]["active"], "novo")
+            self.assertEqual((root / "aidw.config.toml").read_text(encoding="utf-8"), before,
+                             "the active context lives in state/config.json: the config is not touched")
             code, lst = wt.aidw_json(root, "context", "list", "--json")
             self.assertEqual(lst["active"], "novo")
             wt.aidw_json(root, "demand", "set", "us-3", "--status", "active", "--json")
             code, none = wt.aidw_json(root, "context", "use", "", "--skip-cli", "--json")
             self.assertEqual(code, 0, none)
-            self.assertIn('active = ""', (root / "aidw.config.toml").read_text(encoding="utf-8"))
+            self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["context"]["active"], "")
             self.assertTrue(any("us-3" in w for w in none["warnings"]), "warns about the active demand that is paused")
             code, back = wt.aidw_json(root, "context", "use", "novo", "--skip-cli", "--json")
             self.assertEqual(code, 0, back)
@@ -1597,33 +1712,6 @@ class KnowledgeTest(unittest.TestCase):
             self.assertNotIn("summary-us-1.md", text, "the next heading ends the group")
             self.assertNotIn("refine-ref-sprint-48.md", text, "the index has no answered group")
 
-    def test_collect_reads_old_artifact_names(self) -> None:
-        """A demand from before the rename (Portuguese file names and headings) is still collected."""
-        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
-            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
-            demand = root / "contexts" / "exemplo" / "demandas" / "us-9"
-            demand.mkdir(parents=True)
-            (demand / "exploracao-rota.md").write_text(
-                "# Exploração\n\n## Q1 onde\n- fato\n\n## Base de conhecimento\n- novo → [[sistema-a]]: rota X — `a.cs:1`\n",
-                encoding="utf-8")
-            (demand / "plano-us-9.md").write_text(
-                "# Plano v1\n\n## Decisões tomadas\n| 1 | Tema | Decisão | usuário, 2026-10-23 |\n\n## Objetivo\nx\n",
-                encoding="utf-8")
-            (demand / "plano-us-9-v1.md").write_text("## Decisões tomadas\nvelha\n", encoding="utf-8")
-            (demand / "aprendizados-us-9.md").write_text("- decisão do Tech Lead → [[sistema-a]]\n", encoding="utf-8")
-            (demand / "resumo-us-9.md").write_text("# Resumo\n\n## Conhecimento\n- `sistemas/sistema-a.md` — núcleo\n",
-                                                   encoding="utf-8")
-            (demand / "metricas.md").write_text("## Base de conhecimento\n- nunca colhido\n", encoding="utf-8")
-            out = run_aidw(root, "kb", "collect", "us-9")
-            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-            text = (demand / "collect-us-9.md").read_text(encoding="utf-8")
-            for expected in ("## exploracao-rota.md", "rota X", "usuário, 2026-10-23", "decisão do Tech Lead",
-                             "(notes cited by the summary)", "núcleo"):
-                self.assertIn(expected, text)
-            for absent in ("## Q1", "velha", "nunca colhido"):
-                self.assertNotIn(absent, text)
-            self.assertNotIn("## Effort", text, "no survey: no calibration section")
-
     def test_collect_effort_of_a_surveyed_demand(self) -> None:
         """A surveyed demand that reached the PR: the collect measures it from what the flow recorded, without the
         survey's own exploration (also the one of its open questions) and apart from what came after the PR."""
@@ -1698,7 +1786,7 @@ class KnowledgeTest(unittest.TestCase):
             self.assertEqual(chk["errors"], [], "the generated index does not break the check")
 
             self.assertEqual(run_aidw(root, "apply").returncode, 0)
-            gen = (root / ".claude" / "agents" / "coder.md").read_text(encoding="utf-8")
+            gen = (root / ".aidw" / "agents" / "coder.md").read_text(encoding="utf-8")
             self.assertIn(f"- Knowledge: `{(kb / 'sistemas' / 'sistema-a.md').as_posix()}`", gen)
             self.assertIn("kb show <system|note>", gen)
             self.assertIn("a fact, not a rule", gen, "the note describes; the team guide and the policies decide")
@@ -1780,32 +1868,35 @@ class KnowledgeTest(unittest.TestCase):
             code, ctx = wt.aidw_json(root, "context", "check", "exemplo", "--json")
             self.assertTrue(any("upstream guia" in w and "AutoMapper forbidden" in w for w in ctx["warnings"]), ctx)
 
-            # a checkout with a remote: `context upstream` fetches and compares with the remote, not the checkout
+            # a checkout with a remote: `context check --upstream` fetches and compares with the remote, not the checkout
             clone = tmp / "guideline-clone"
             subprocess.run(["git", "clone", "-q", str(guide), str(clone)], check=True, capture_output=True)
             head = subprocess.run(["git", "-C", str(guide), "rev-parse", "HEAD"], capture_output=True,
                                   text=True).stdout.strip()
             toml.write_text(toml.read_text(encoding="utf-8").replace(f'repo = "{guide.as_posix()}"\nsynced = "{first}"',
                             f'repo = "{clone.as_posix()}"\nsynced = "{head}"'), encoding="utf-8")
-            code, up = wt.aidw_json(root, "context", "upstream", "--json")
+            code, up = wt.aidw_json(root, "context", "check", "--upstream", "--json")
             self.assertEqual((code, up["warnings"]), (0, []), "clone up to date")
             subprocess.run(["git", "-C", str(guide), "commit", "-q", "--allow-empty", "-m", "New rule"], check=True)
-            code, up = wt.aidw_json(root, "context", "upstream", "--no-fetch", "--json")
+            code, up = wt.aidw_json(root, "context", "check", "--upstream", "--no-fetch", "--json")
             self.assertEqual(up["warnings"], [], "without fetch the remote ref is the old one")
-            code, up = wt.aidw_json(root, "context", "upstream", "--json")
+            code, up = wt.aidw_json(root, "context", "check", "--upstream", "--json")
             self.assertTrue(any("after" in w and "New rule" in w for w in up["warnings"]), up)
             self.assertTrue(any("behind" in w and "pull" in w for w in up["warnings"]), up)
+            # the full check (default: the active context) fetches the upstreams too; --no-fetch does not
+            subprocess.run(["git", "-C", str(guide), "commit", "-q", "--allow-empty", "-m", "Newer rule"], check=True)
+            code, ctx = wt.aidw_json(root, "context", "check", "--no-fetch", "--json")
+            self.assertFalse(any("Newer rule" in w for w in ctx["warnings"]), ctx)
+            code, ctx = wt.aidw_json(root, "context", "check", "--json")
+            self.assertTrue(any("upstream guia" in w and "Newer rule" in w for w in ctx["warnings"]), ctx)
+            code, out = wt.aidw_json(root, "context", "check", "outro", "--upstream", "--json")
+            self.assertEqual(code, 1, "--upstream is the active context's")
 
             wt.aidw_json(root, "demand", "set", "us-9", "--status", "done", "--json")
             demand_dir = root / "contexts" / "exemplo" / "demandas" / "us-9"
             (demand_dir / "learnings-us-9.md").write_text("- fact\n", encoding="utf-8")
             code, st = wt.aidw_json(root, "status", "--json")
             self.assertTrue(any("us-9" in a and "/aidw:done" in a for a in st["attention"]), st["attention"])
-            (demand_dir / "learnings-us-9.md").unlink()
-            (demand_dir / "aprendizados-us-9.md").write_text("- fato\n", encoding="utf-8")
-            code, st = wt.aidw_json(root, "status", "--json")
-            self.assertTrue(any("us-9" in a and "/aidw:done" in a for a in st["attention"]),
-                            "the old learnings name counts too")
             (kb / "demandas").mkdir(exist_ok=True)
             (kb / "demandas" / "us-9.md").write_text("---\ntipo: demanda\nresumo: x\n---\n", encoding="utf-8")
             code, st = wt.aidw_json(root, "status", "--json")
@@ -1851,8 +1942,8 @@ class PluginMigrationTest(unittest.TestCase):
 
 
 class CodexInstallTest(unittest.TestCase):
-    """install/uninstall --provider codex: only agents and aidw-* skills; cleans the profile, rules and hooks of old
-    installs."""
+    """install/uninstall --provider codex: only agents and aidw-* skills (the leftovers of old installs are
+    `migrate`'s: MigrateTest); the user's hooks.json is not touched."""
 
     def test_install_uninstall_codex(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
@@ -1861,13 +1952,7 @@ class CodexInstallTest(unittest.TestCase):
             home, skills = tmp / "codex-home", tmp / "agents-skills"
             home.mkdir()
             user_hook = {"hooks": [{"type": "command", "command": "echo my-hook"}]}
-            guard = {"matcher": "apply_patch|Bash|mcp__.*",
-                     "hooks": [{"type": "command", "command": f'python "{root.as_posix()}/aidw_guard.py"'}]}
-            # leftovers of an old install: profile, rules and the AiDW group in hooks.json (with the old mark)
-            (home / "hooks.json").write_text(json.dumps({"hooks": {"Stop": [user_hook], "PreToolUse": [guard]}}),
-                                             encoding="utf-8")
-            (home / "aidw.config.toml").write_text("# Gerado por aidw.py install — perfil antigo\n",
-                                                   encoding="utf-8")
+            (home / "hooks.json").write_text(json.dumps({"hooks": {"Stop": [user_hook]}}), encoding="utf-8")
 
             proc = run_aidw(root, "install", "--provider", "codex")
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -1902,11 +1987,11 @@ class CodexInstallTest(unittest.TestCase):
             self.assertIn("allow_implicit_invocation: false", (skills / "aidw-done" / "agents" / "openai.yaml").read_text())
             self.assertFalse((skills / "aidw-to-spec" / "agents" / "openai.yaml").exists())
 
-            # only agents and skills: no rules, no profile, and hooks.json keeps only what is the user's
+            # only agents and skills: no rules, no profile, and the user's hooks.json stays as it was
             self.assertFalse((home / "rules" / "aidw.rules").exists(), "the Codex install writes no rules")
-            self.assertFalse((home / "aidw.config.toml").exists(), "the old AiDW profile goes (old Portuguese mark)")
+            self.assertFalse((home / "aidw.config.toml").exists(), "the Codex install writes no profile")
             self.assertEqual(json.loads((home / "hooks.json").read_text(encoding="utf-8")),
-                             {"hooks": {"Stop": [user_hook]}}, "only the AiDW group goes; the user's hook stays")
+                             {"hooks": {"Stop": [user_hook]}}, "the user's hook stays")
             manifest_path = root / ".aidw" / "install-manifest.json"
             written = json.loads(manifest_path.read_text(encoding="utf-8"))["codex"]["files"]
             self.assertTrue(all(Path(k).is_relative_to(home / "agents") or Path(k).is_relative_to(skills) for k in written),
@@ -1972,6 +2057,117 @@ class SetupDoctorTest(unittest.TestCase):
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
             self.assertIn("NOT READY", proc.stdout)
             self.assertIn("context 'inexistente' not found", proc.stdout)
+
+
+class ConfigTest(unittest.TestCase):
+    """Plan v4, C4: the user config has a few keys and every default lives in code; [agents] merges role by role;
+    the active context lives in state/config.json; [execution] is stored, validated and shown."""
+
+    def test_lean_config_and_state(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            cfg_file, state = root / "aidw.config.toml", root / "state" / "config.json"
+            text = cfg_file.read_text(encoding="utf-8")
+            for section in ("[ui]", "[workspace]", "[execution]", 'profile = "native"', "providers = []",
+                            "[worktree]"):  # the sandbox's worktree root differs from the default
+                self.assertIn(section, text)
+            for absent in ("[context]", "[agents.", "[policies]", "[provider]", "[delegation]", "[mcp]"):
+                self.assertNotIn(absent, text, "defaults stay in code")
+            self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["context"]["active"], "exemplo")
+            aidw = load_aidw(root)
+            default = aidw.load_config()
+
+            # one custom name: every other role keeps its default (the merge used to be all or nothing)
+            cfg_file.write_text(text + '\n[agents.coder]\nname = "Dev"\n\n[agents.explorer]\neffort = "medium"\n',
+                                encoding="utf-8")
+            cfg = aidw.load_config()
+            self.assertEqual(set(cfg["agents"]), set(default["agents"]))
+            self.assertEqual((cfg["agents"]["coder"]["name"], cfg["agents"]["coder"]["effort"]), ("Dev", "high"))
+            self.assertEqual(cfg["agents"]["planner"], default["agents"]["planner"])
+            rep = aidw.Report(quiet=True)
+            b = aidw.build(cfg, aidw.load_catalog(), rep)
+            self.assertEqual(rep.errors, [])
+            self.assertEqual(b["resolved"]["explorer"]["effort"], "medium", "an advanced override is honored")
+            rendered = aidw.render_config(cfg)
+            self.assertIn('[agents.coder]\nname = "Dev"', rendered)
+            self.assertIn('[agents.explorer]\neffort = "medium"', rendered, "a rewrite keeps what differs")
+            self.assertNotIn("[agents.planner]", rendered)
+
+            # an older config: [context] active is read while the state has none, then recorded there
+            state.unlink()
+            old = text + '\n[context]\nactive = "exemplo"\n\n[provider]\nname = "claude"\n\n[agents.planner]\n' \
+                         'model = "sonnet"\neffort = "high"\n'
+            cfg_file.write_text(old, encoding="utf-8")
+            self.assertEqual(aidw.load_config()["context"]["active"], "exemplo")
+            hints = " ".join(aidw.config_hints(aidw.load_catalog()))
+            for expected in ("[context] active moved to state/config.json", "[provider] name",
+                             "[agents.planner] model", "[agents.planner] effort"):
+                self.assertIn(expected, hints)
+            dry = run_aidw(root, "apply", "--dry-run")
+            self.assertIn("config: [context] active moved", dry.stdout)
+            self.assertFalse(state.exists(), "dry-run writes nothing")
+            self.assertEqual(run_aidw(root, "apply").returncode, 0)
+            self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["context"]["active"], "exemplo")
+            self.assertEqual(cfg_file.read_text(encoding="utf-8"), old, "the user's config is not rewritten")
+            wt = WorktreeTest()
+            wt.aidw_json(root, "context", "use", "", "--skip-cli", "--json")
+            self.assertEqual(load_aidw(root).load_config()["context"]["active"], "", "the state wins from then on")
+
+            # [execution]: stored, validated and shown
+            cfg_file.write_text(text.replace('profile = "native"', 'profile = "work"')
+                                .replace("providers = []", 'providers = ["claude", "codex"]'), encoding="utf-8")
+            code, st = wt.aidw_json(root, "status", "--json")
+            self.assertEqual(st["execution"], {"profile": "work", "providers": ["claude", "codex"]})
+            self.assertIn("Execution profile: work · providers: claude, codex", run_aidw(root, "status").stdout)
+            self.assertIn("Execution profile: work", run_aidw(root, "status", "--agents").stdout)
+            for bad, message in (('profile = "fast"', "[execution] profile = 'fast' is unknown"),
+                                 ('providers = ["claude", "nope"]', "unknown provider 'nope'")):
+                key = bad.split(" =")[0]
+                cfg_file.write_text(re.sub(rf"(?m)^{key} = .*$", lambda _: bad, text), encoding="utf-8")
+                proc = run_aidw(root, "apply", "--dry-run")
+                self.assertEqual(proc.returncode, 1, proc.stdout)
+                self.assertIn(message, proc.stdout)
+
+            proc = run_aidw(root, "configure", "--defaults")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn('profile = "native"', cfg_file.read_text(encoding="utf-8"))
+
+    def test_apply_removes_project_mode(self) -> None:
+        """What the old project mode wrote at the root goes; whatever the user wrote there stays."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            mark = "<!-- Generated by aidw.py apply -->\n"
+            (root / "CLAUDE.md").write_text(mark + "orchestrator\n", encoding="utf-8")
+            (root / ".claude" / "agents").mkdir(parents=True)
+            (root / ".claude" / "agents" / "coder.md").write_text("---\n---\n" + mark, encoding="utf-8")
+            (root / ".claude" / "agents" / "mine.md").write_text("my own agent\n", encoding="utf-8")
+            (root / ".codex").mkdir()
+            (root / ".codex" / "config.toml").write_text("# Generated by aidw.py apply\nmodel = \"x\"\n",
+                                                         encoding="utf-8")
+            (root / ".aidw" / "reference").mkdir(parents=True)
+            (root / ".aidw" / "reference" / "testing.md").write_text("ref\n", encoding="utf-8")
+            managed = {"allow": ["Bash(aidw *)"], "ask": [], "deny": [], "additionalDirectories": [],
+                       "enabledMcpjsonServers": ["playwright"], "env": {}}
+            (root / ".aidw" / "runtime.json").write_text(json.dumps({"claude_settings": managed}), encoding="utf-8")
+            (root / ".claude" / "settings.local.json").write_text(json.dumps(
+                {"permissions": {"allow": ["Bash(aidw *)", "Bash(mine *)"]}, "enabledMcpjsonServers": ["playwright"]}),
+                encoding="utf-8")
+            (root / ".mcp.json").write_text(json.dumps({"mcpServers": {"playwright": {}, "mine": {}}}), encoding="utf-8")
+
+            proc = run_aidw(root, "apply")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            for gone in ("CLAUDE.md", ".claude/agents/coder.md", ".codex", ".aidw/reference"):
+                self.assertFalse((root / gone).exists(), f"{gone} should be removed\n{proc.stdout}")
+            self.assertTrue((root / ".claude" / "agents" / "mine.md").is_file(), "the user's own file stays")
+            self.assertEqual(json.loads((root / ".claude" / "settings.local.json").read_text(encoding="utf-8")),
+                             {"permissions": {"allow": ["Bash(mine *)"]}})
+            self.assertEqual(json.loads((root / ".mcp.json").read_text(encoding="utf-8")), {"mcpServers": {"mine": {}}})
+            runtime = json.loads((root / ".aidw" / "runtime.json").read_text(encoding="utf-8"))
+            self.assertNotIn("claude_settings", runtime)
+            self.assertEqual(runtime["context"], "exemplo")
+            again = run_aidw(root, "apply")
+            for word in ("created", "updated", "removed"):
+                self.assertNotIn(f"[ok]    {word}", again.stdout, "the 2nd apply changes nothing")
 
 
 if __name__ == "__main__":

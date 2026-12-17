@@ -90,20 +90,21 @@ describe('English UI strings', () => {
   })
 })
 
-describe('new English artifact names and headings (the old ones are covered by the other test files)', () => {
+describe('English artifact names and headings (the Portuguese headings are covered by the other test files)', () => {
   test('delegation prompt and labels', () => {
-    const d = parseDelegation('Task: `C:/d/us-1/task-coder-route.md`. Demand folder: `C:/d/us-1`.\nLevel: simples')
-    expect(d).toEqual({ demand: 'C:/d/us-1', level: 'simples', task: 'C:/d/us-1/task-coder-route.md' })
+    const d = parseDelegation('Task: `C:/d/us-1/task-coder-route.md`. Demand folder: `C:/d/us-1`.')
+    expect(d).toEqual({ demand: 'C:/d/us-1', task: 'C:/d/us-1/task-coder-route.md' })
     expect(labelFor('task-coder-route.md', 'aidw:coder', '')).toBe('route')
     expect(roundFor('PLAN', ['plan-review-us-1-r2.md'])).toEqual({ round: 2, kind: 'plan' })
   })
 
-  test('file families: English names are read, and preferred when both exist', () => {
-    const files = ['summary-us-1.md', 'resumo-us-1.md', 'plan-us-1.md', 'test-plan-us-1.md', 'test-script-us-1.md', 'metrics.md',
+  test('file families: only the current names are read (old ones are renamed by aidw.py migrate)', () => {
+    const old = 'resumo-us-1.md' // an old name: not read any more
+    const files = ['summary-us-1.md', old, 'plan-us-1.md', 'test-plan-us-1.md', 'test-script-us-1.md', 'metrics.md',
       'orchestrator-metrics.md', 'triage-us-1-r1.md', 'triage-plan-us-1-r1.md', 'plan-review-us-1-r1.md', 'coverage-us-1.md', 'security-us-1-r1.md']
     const w = wanted(files)
-    for (const f of files.filter(x => x !== 'resumo-us-1.md')) expect(w).toContain(f)
-    expect(w).not.toContain('resumo-us-1.md')
+    for (const f of files.filter(x => x !== old)) expect(w).toContain(f)
+    expect(w).not.toContain(old)
     expect(kindOf({}, ['survey-x.md'])).toBe('survey')
     expect(kindOf({ title: 'Something (survey)' }, [])).toBe('survey')
     expect(kindOf({}, ['plan-us-1.md', 'survey-x.md'])).toBe('development')
@@ -117,7 +118,7 @@ describe('new English artifact names and headings (the old ones are covered by t
       'review-us-1-r1.md': '### R1-01 — IMPORTANT — quality — `a.ts:1`\n**What:** bad name\n',
       'review-us-1-r2.md': '### R1-01 — status: fixed\n',
       'triage-us-1-r1.md': '| ID | Decision | Reason |\n|---|---|---|\n| R1-01 | keep | clearer |\n',
-      'metrics.md': '| 2026-10-08 | coder | padrao | opus | medium | route | ok | 5 | 9s | 1,000 | — | — | — |\n',
+      'metrics.md': '| 2026-10-08 | coder | opus | medium | route | ok | 5 | 9s | 1,000 | — | — | — |\n',
     }
     const s = buildSnapshot({ dir: 'C:/x/us-1', demand: { id: 'us-1', step: 'REVIEW' }, files: Object.keys(texts), texts })
     expect(s.criteria.map(c => c.id)).toEqual(['CA1', 'CA2'])

@@ -101,12 +101,12 @@ o `state` lido do JSON final do agente.
 - **Custo:** o mod soma o uso de todas as respostas do subagente (entrada, cache escrito, cache lido, saída) e o `record`
   grava o equivalente em preço de API na coluna *Cost (USD)*.
 - **O orquestrador:** no fim de cada turno do chat principal, o mod soma o uso do turno no `orchestrator-metrics.md` da
-  demanda pelo `aidw.py record-orchestrator`: uma linha por sessão e modelo, com o custo equivalente, e uma seção por
+  demanda pelo `aidw.py record --orchestrator`: uma linha por sessão e modelo, com o custo equivalente, e uma seção por
   etapa. É o que o `metrics.md` não mostra e costuma ser a maior parte do gasto.
 
 ## Travas da delegação
 
-Antes de um agente do AiDW rodar, o mod confere a chamada pela tabela *Agents and effort*, que o `apply`/`install` grava
+Antes de um agente do AiDW rodar, o mod confere a chamada pela tabela *Agents and effort*, que o `install` grava
 em `.aidw/runtime.json`. Ele recusa, com o motivo (`AiDW (trava da delegação): …` em português,
 `AiDW (delegation lock): …` em inglês), quando:
 
@@ -180,7 +180,7 @@ Claude Code: `aidwRoot` (a pasta do `aidw.py`) e `python` (o comando do Python, 
 | `hooks/guards.ts` | as travas da delegação |
 | `hooks/secrets.ts` | o filtro de segredos |
 | `hooks/i18n.ts` | todo texto visível ao usuário, em inglês e português |
-| `hooks/names.ts` | os nomes novos e antigos (em português) de artefato que o mod aceita |
+| `hooks/names.ts` | os nomes de arquivo de artefato que o mod lê (só os atuais: o `aidw.py migrate` renomeia os antigos) e as palavras em inglês e português que ele lê no texto dos artefatos |
 | `hooks/aidw.ts` | prompt da delegação, `metrics.md`, `orchestrator-metrics.md`, `routing.toml`, limites do contexto |
 | `types/index.d.ts` | o contrato do estado (`PluginState['aidw-mods']`) e os tipos do retrato |
 

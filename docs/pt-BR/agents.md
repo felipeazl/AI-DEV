@@ -104,11 +104,11 @@ mostrada na seção Runtime.** (Recomendação padrão: Opus, medium.)
 | As suas sobreposições | `[agents.<papel>]` no `aidw.config.toml` |
 | As exceções de um time | `contexts/<nome>/routing.toml` (mesclado sobre o arquivo do núcleo) |
 
-`python aidw.py show` mostra o nome, o modelo e o effort resolvidos de cada agente.
+`python aidw.py status --agents` mostra o nome, o modelo e o effort resolvidos de cada agente.
 
 ### Trocar modelo e effort
 
-**De vez** — no `aidw.config.toml`, depois `python aidw.py install` (e `apply` para o modo projeto) e um chat novo:
+**De vez** — no `aidw.config.toml`, depois `python aidw.py install` e um chat novo:
 
 ```toml
 [agents.coder]
@@ -198,7 +198,7 @@ bloqueia, com opções. `approvals`: ações travadas propostas (comando ou text
 
 ## O que um agente recebe
 
-O `apply`/`install` monta a definição de cada agente em camadas:
+O `install` monta a definição de cada agente em camadas:
 
 1. `agents/<papel>/AGENT.md` do núcleo: ROLE, INPUT, PROCESS, OUTPUT e RULES.
 2. As políticas do núcleo (`orchestrator/policies/`) e as do contexto (`contexts/<nome>/policies/`).

@@ -20,7 +20,7 @@ import { setLang } from '../hooks/i18n'
 setLang('pt-BR')
 
 describe('métricas do orquestrador', () => {
-  test('soma as sessões do metricas-orquestrador.md', async () => {
+  test('soma as sessões do orchestrator-metrics.md', async () => {
     const md = [
       '# Métricas do orquestrador', '',
       '| Sessão | Início | Atualizado | Modelo | Turnos | Duração | Entrada | Cache escrito | Cache lido | Saída | Custo equiv. (USD) |',
@@ -58,22 +58,20 @@ describe('métricas do orquestrador', () => {
 })
 
 describe('delegação do AiDW', () => {
-  test('lê pasta da demanda, nível e tarefa do prompt', async () => {
+  test('lê pasta da demanda e tarefa do prompt', async () => {
     const d = parseDelegation(
-      'Tarefa: C:/AiDW/contexts/exemplo/demandas/us-1/tarefa-codificador-rota.md. ' +
-        'Pasta da demanda: C:/AiDW/contexts/exemplo/demandas/us-1. Nível: padrao. No MCP tools needed.',
+      'Tarefa: C:/AiDW/contexts/exemplo/demandas/us-1/task-codificador-rota.md. ' +
+        'Pasta da demanda: C:/AiDW/contexts/exemplo/demandas/us-1. No MCP tools needed.',
     )
     expect(d).toEqual({
       demand: 'C:/AiDW/contexts/exemplo/demandas/us-1',
-      level: 'padrao',
-      task: 'C:/AiDW/contexts/exemplo/demandas/us-1/tarefa-codificador-rota.md',
+      task: 'C:/AiDW/contexts/exemplo/demandas/us-1/task-codificador-rota.md',
     })
   })
 
   test('aceita barra invertida e crase', async () => {
-    const d = parseDelegation('Pasta da demanda: `C:\\AiDW\\demandas\\bug-2`\nNível: simples')
+    const d = parseDelegation('Pasta da demanda: `C:\\AiDW\\demandas\\bug-2`')
     expect(d?.demand).toBe('C:/AiDW/demandas/bug-2')
-    expect(d?.level).toBe('simples')
   })
 
   test('sem pasta da demanda não é delegação do AiDW', async () => {
@@ -90,22 +88,22 @@ describe('resultado do agente', () => {
   })
 
   test('rótulo vem da tarefa, sem tarefa- e sem o agente', async () => {
-    expect(labelFor('C:/d/tarefa-codificador-rota-fast.md', 'aidw:codificador-high', 'x')).toBe('rota-fast')
-    expect(labelFor('tarefa-aidw-revisor-pr7586.md', 'revisor', 'x')).toBe('pr7586')
+    expect(labelFor('C:/d/task-codificador-rota-fast.md', 'aidw:codificador-high', 'x')).toBe('rota-fast')
+    expect(labelFor('task-aidw-revisor-pr7586.md', 'revisor', 'x')).toBe('pr7586')
     expect(labelFor(null, 'explorador', 'Explorar fluxo de cadastro')).toBe('explorar-fluxo-de-cadastro')
   })
 })
 
 describe('estado da demanda', () => {
-  test('soma as linhas do metricas.md', async () => {
+  test('soma as linhas do metrics.md (cabeçalho em português, sem a coluna Nível depois do migrate)', async () => {
     const md = [
-      '| Data | Agente | Nível | Modelo | Effort | Label | State | Turnos | Duração | Tokens entrada | Tokens saída | Custo | Limites |',
-      '|---|---|---|---|---|---|---|---|---|---|---|---|---|',
-      '| 2026-09-28 | revisor | padrao | sonnet | high | plano-r1 | ok | — | 0s | — | — | — | — |',
-      '| 2026-09-28 | revisor | simples | sonnet | medium | plano-r2 | ok | 17 | 278s | 103,974 | — | — | — |',
-      '| 2026-09-29 | codificador | padrao | gpt | high | t1 | ok | 3 | 10s | 1,000 | 500 | 0.1 | — |',
+      '| Data | Agente | Modelo | Effort | Label | State | Turnos | Duração | Tokens entrada | Tokens saída | Custo | Limites |',
+      '|---|---|---|---|---|---|---|---|---|---|---|---|',
+      '| 2026-09-28 | revisor | sonnet | high | plano-r1 | ok | — | 0s | — | — | — | — |',
+      '| 2026-09-28 | revisor | sonnet | medium | plano-r2 | ok | 17 | 278s | 103,974 | — | — | — |',
+      '| 2026-09-29 | codificador | gpt | high | t1 | ok | 3 | 10s | 1,000 | 500 | 0.1 | — |',
     ].join('\n')
-    expect(parseMetrics(md)).toEqual({ rows: 3, tokens: 105_474, level: 'padrao' })
+    expect(parseMetrics(md)).toEqual({ rows: 3, tokens: 105_474 })
   })
 
   test('reads the new metrics.md, without the Level column', async () => {
@@ -115,19 +113,19 @@ describe('estado da demanda', () => {
       '| 2026-11-05 | reviewer | sonnet | high | plan-r1 | review_findings | 17 | 278s | 103,974 | — | 0.4200 | — |',
       '| 2026-11-05 | coder | sonnet | medium | e1-r1 | implementation_complete | 3 | 10s | 1,000 | 500 | — | — |',
     ].join('\n')
-    expect(parseMetrics(md)).toEqual({ rows: 2, tokens: 105_474, level: null })
+    expect(parseMetrics(md)).toEqual({ rows: 2, tokens: 105_474 })
     const rows = parseDelegations(md)
-    expect(rows.map(r => [r.agent, r.level, r.model, r.effort, r.label, r.tools, r.seconds, r.cost])).toEqual([
-      ['reviewer', '', 'sonnet', 'high', 'plan-r1', 17, 278, 0.42],
-      ['coder', '', 'sonnet', 'medium', 'e1-r1', 3, 10, null],
+    expect(rows.map(r => [r.agent, r.model, r.effort, r.label, r.tools, r.seconds, r.cost])).toEqual([
+      ['reviewer', 'sonnet', 'high', 'plan-r1', 17, 278, 0.42],
+      ['coder', 'sonnet', 'medium', 'e1-r1', 3, 10, null],
     ])
   })
 
   test('rodada da revisão do código e do plano', async () => {
-    const files = ['review-131190-r1.md', 'review-131190-r4.md', 'revisao-plano-131190-r2.md', 'plano-131190.md']
+    const files = ['review-131190-r1.md', 'review-131190-r4.md', 'plan-review-131190-r2.md', 'plan-131190.md']
     expect(roundFor('CODER_FIX', files)).toEqual({ round: 4, kind: 'review' })
     expect(roundFor('PLAN_FIX', files)).toEqual({ round: 2, kind: 'plan' })
-    expect(roundFor('IMPLEMENT', ['plano.md'])).toEqual({ round: 0, kind: null })
+    expect(roundFor('IMPLEMENT', ['plan.md'])).toEqual({ round: 0, kind: null })
   })
 
   test('com um laço depois da entrega, só as revisões dele contam', async () => {

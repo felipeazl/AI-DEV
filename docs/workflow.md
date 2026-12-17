@@ -191,8 +191,8 @@ Everything about a demand lives in `<state dir>/<id>/`:
 | `metrics.md` · `orchestrator-metrics.md` | one line per delegation (agent, model, effort, tokens, tools, duration) and the main chat's usage |
 
 File names are always English; their content follows the context's language
-([configuration.md](configuration.md#language)). Demands created before the English rename keep their old file names
-(`resumo-`, `plano-`, `metricas.md`…) and are still read.
+([configuration.md](configuration.md#language)). Demands created before the English rename (`resumo-`, `plano-`,
+`metricas.md`…) are renamed once by `python aidw.py migrate --apply`; old names are not read any more.
 
 ### Metrics
 

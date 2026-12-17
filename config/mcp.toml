@@ -1,7 +1,7 @@
-# Catalog of MCP servers that AiDW registers in the project scope (.mcp.json).
+# Catalog of MCP servers the AiDW agents may use (`install --mcp` registers the missing ones in the user scope).
 #
-# Which ones are active: aidw.config.toml → [mcp].enabled.
-# After changing this file or the list, run `python aidw.py apply` (and `install`) and open a new chat.
+# Which ones are active: all of them by default ([mcp] enabled in aidw.config.toml, an advanced key, narrows it).
+# After changing this file or the list, run `python aidw.py install` and open a new chat.
 #
 # Fields:
 #   name        human-readable name

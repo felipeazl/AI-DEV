@@ -192,8 +192,8 @@ Tudo da demanda fica em `<pasta de estado>/<id>/`:
 | `metrics.md` · `orchestrator-metrics.md` | uma linha por delegação (agente, modelo, effort, tokens, ferramentas, duração) e o consumo do chat principal |
 
 Os nomes de arquivo são sempre em inglês; o conteúdo segue o idioma do contexto
-([configuration.md](configuration.md#idioma)). Demandas criadas antes da troca para o inglês mantêm os nomes antigos
-(`resumo-`, `plano-`, `metricas.md`…) e continuam sendo lidas.
+([configuration.md](configuration.md#idioma)). Demandas criadas antes da troca para o inglês (`resumo-`,
+`plano-`, `metricas.md`…) são renomeadas uma vez pelo `python aidw.py migrate --apply`; os nomes antigos não são mais lidos.
 
 ### Métricas
 

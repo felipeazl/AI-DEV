@@ -47,11 +47,11 @@ is disabled (do them yourself, cheaply). `pr-review` and `survey` have their own
 `python "{{root}}/aidw.py" demand set <id> --step <STEP>`.
 
 **Upstreams first** — at the start of every workflow (development, pr-review, survey), before the plan or the review
-reads any rule: `python "{{root}}/aidw.py" context upstream` (it fetches each `[upstream.*]` of the context, e.g. the
-team's code guide). Silent when up to date. A warning goes to the user in the same message as your first question or
-summary, never as a separate stop: *the local checkout is behind* → propose the exact `pull` (a locked action); *the
-context's copies fell behind* → say which commits and offer to resync the copies (AiDW maintenance, outside the demand)
-before the plan. Until then, tell each agent that reads those rules to read them from the remote ref
+reads any rule: `python "{{root}}/aidw.py" context check --upstream` (it fetches each `[upstream.*]` of the context,
+e.g. the team's code guide). Silent when up to date. A warning goes to the user in the same message as your first
+question or summary, never as a separate stop: *the local checkout is behind* → propose the exact `pull` (a locked
+action); *the context's copies fell behind* → say which commits and offer to resync the copies (AiDW maintenance,
+outside the demand) before the plan. Until then, tell each agent that reads those rules to read them from the remote ref
 (`git show origin/<branch>:<file>`), not the checkout.
 
 1. **Understand** (`UNDERSTAND`) — read the card (the context's skill), its comments and linked items, and write
@@ -153,13 +153,15 @@ procedure in the references *pr-review* and *survey* — read it when the workfl
 
 # NEXT ACTION
 
-Every agent ends with `"state": "<key>"`, a key of `[rules]` in `orchestrator/config/routing.toml`; apply that rule
-exactly. A missing or unknown `state` is a failed result: delegate once more asking only for the missing JSON.
+Every agent ends with `"state": "<key>"`, a key of the *Routing rules* table below; apply that rule exactly. A
+missing or unknown `state` is a failed result: delegate once more asking only for the missing JSON.
 There is no round limit: a loop (explore ⇄ plan, review ⇄ fix) runs until its step is done, each new round with its
 named reason (*EFFORT*). Actions: `EXPLORE`, `PLAN`, `PLAN_APPROVAL`, `PLAN_FIX`, `IMPLEMENT`, `TEST_PLAN`, `REVIEW`, `TRIAGE`,
 `CODER_FIX`, `USER_REVIEW`, `TEST`, `TEST_ADJUST`, `MANUAL_TEST`, `PR`, `ESTIMATE`, `FINAL_REVIEW`, `DONE`,
 `HUMAN_APPROVAL`, `RETURN` (back to the step that asked for the agent; a qa or documenter running in parallel returns
 to `IMPLEMENT`), `CODE_REVIEW` and `QA_TEST` (outside the AiDW: wait for the user).
+
+{{routing_rules}}
 
 # SHOWING RESULTS
 
@@ -175,4 +177,4 @@ failures; never rename, hide or merge them. Say which workflow step you are in w
 - Never skip the review or the user's approvals. Never run destructive database operations without explicit
   authorization.
 - Maintenance of AiDW itself (aidw.py, agents, skills, contexts): work directly as an engineer, not through the
-  workflow; after editing sources run `python aidw.py apply` and tell the user to open a new chat.
+  workflow; after editing sources run `python aidw.py install` and tell the user to open a new chat.

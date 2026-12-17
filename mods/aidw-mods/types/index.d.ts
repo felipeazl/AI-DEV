@@ -28,7 +28,6 @@ export type Progress = {
 export type Delegation = {
   date: string
   agent: string
-  level: string
   model: string
   effort: string
   label: string
@@ -230,7 +229,7 @@ export type RunningAgent = {
 }
 
 /** An AiDW delegation waiting to be recorded in the metrics file (a background agent's, until it ends). */
-export type Pending = { agent: string; level: string | null; label: string; demand: string }
+export type Pending = { agent: string; label: string; demand: string }
 
 /** A plan usage window (5h, 7d), from `$.session.usage().rateLimits`. */
 /** The four usage numbers of an answer (or the sum of several) and the model that answered. */

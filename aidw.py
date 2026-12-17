@@ -4,26 +4,26 @@
 Usage:
     python aidw.py setup [--reconfigure]   # prerequisites + wizard + apply + doctor
     python aidw.py configure [--defaults]  # wizard only; writes aidw.config.toml
-    python aidw.py apply [--dry-run]       # generates the environment from the config (idempotent)
+    python aidw.py apply [--dry-run]       # validates config and prompts; writes only the run-time state (.aidw)
     python aidw.py doctor                  # checks everything and says whether the environment is ready
-    python aidw.py install [--dry-run]     # AiDW in any folder in Claude (aidw plugin)
+    python aidw.py install [--dry-run]     # AiDW in any folder in Claude (aidw plugin): the product
     python aidw.py uninstall [--dry-run]   # removes only what install added
     python aidw.py install --provider codex|all   # also in Codex (agents and skills only)
     python aidw.py open [--provider codex] [--demand <id>]   # opens the chat in the demand's worktree
     python aidw.py worktree create --repo <dir> --demand <id> [--slug s] [--base b] [--pr n]
     python aidw.py worktree list | inspect | remove | cleanup
     python aidw.py project detect [--path <dir>] [--json]
-    python aidw.py context list | check <name> | use <name> | create <name> --description d
+    python aidw.py context list | check [<name>] [--upstream] | use <name> | create <name> --description d
     python aidw.py demand set <id> [--step S] [--status active|paused|done] [--note n]   # and show/list
-    python aidw.py show                    # resolved agents, names, models and efforts
-    python aidw.py chat                    # opens the orchestrator in the provider's CLI
+    python aidw.py status [--agents]       # install, demands, worktrees; --agents: agents, models and efforts
+    python aidw.py migrate [--apply]       # one-shot: old (Portuguese / pre-flow-v3) names → current ones
     python aidw.py delegate --agent <role|name> --effort <e> --task <file> --demand <dir>
 
 One provider per installation ([provider].name): everything runs on Claude Code or everything runs on Codex.
 Claude Code is the main platform; on Codex, only the agents and the skills (docs/claude-and-codex.md).
-The orchestrator is the chat (`/aidw:go` in any folder, or a chat opened at the AiDW root); each agent is a native
-subagent with its model and effort pinned in its definition (`[delegation] mode = "headless"`: one process per task,
-through `delegate`).
+The orchestrator is the chat (`/aidw:go` in any folder, from the installed plugin); each agent is a native subagent
+with its model and effort pinned in its definition. `delegate` runs one agent as a CLI process (the headless
+executor), from the definitions `apply`/`install` write under .aidw/.
 """
 from __future__ import annotations
 
@@ -152,25 +152,25 @@ SKILLS_DIR = ROOT / "skills"
 CONTEXTS_DIR = ROOT / "contexts"
 WORKFLOWS_DIR = ROOT / "workflows"
 
-GEN_DIR = ROOT / ".aidw"                       # generated, provider-independent
-GEN_AGENTS_DIR = GEN_DIR / "agents"            # each agent's definition (markdown)
-CLAUDE_AGENTS_JSON = GEN_DIR / "claude-agents.json"
-RUNTIME_FILE = GEN_DIR / "runtime.json"
-GEN_REF_DIR = GEN_DIR / "reference"           # orchestrator references, already rendered
+GEN_DIR = ROOT / ".aidw"                       # generated run-time state (apply/install), provider-independent
+GEN_AGENTS_DIR = GEN_DIR / "agents"            # each agent's definition (markdown): the headless executor's input
+CLAUDE_AGENTS_JSON = GEN_DIR / "claude-agents.json"  # `claude -p --agents` (headless executor, Claude)
+RUNTIME_FILE = GEN_DIR / "runtime.json"        # read by the guard and the mods
+GEN_REF_DIR = GEN_DIR / "reference"            # default folder of the rendered references (plugins pass their own)
 
-# Claude Code
+# The old project mode (removed in plan v4, C1): what it generated at the root. Kept only so `apply`/`install`
+# remove what AiDW wrote there (remove_project_mode).
 CLAUDE_MD = ROOT / "CLAUDE.md"
-# The project-mode CLAUDE.md, for `claudeMdExcludes` (glob over the absolute path, without the drive letter)
+# A root CLAUDE.md, for `claudeMdExcludes` (glob over the absolute path, without the drive letter)
 ROOT_CLAUDE_MD_EXCLUDE = "**/" + ROOT.as_posix().split(":", 1)[-1].lstrip("/") + "/CLAUDE.md"
 CLAUDE_SETTINGS = ROOT / ".claude" / "settings.local.json"
 CLAUDE_SKILLS = ROOT / ".claude" / "skills"
-CLAUDE_SUBAGENTS = ROOT / ".claude" / "agents"   # native subagents (native mode)
+CLAUDE_SUBAGENTS = ROOT / ".claude" / "agents"
 MCP_JSON = ROOT / ".mcp.json"
-# Codex
 AGENTS_MD = ROOT / "AGENTS.md"
 CODEX_CONFIG = ROOT / ".codex" / "config.toml"
 CODEX_RULES = ROOT / ".codex" / "rules" / "aidw.rules"
-CODEX_SUBAGENTS = ROOT / ".codex" / "agents"     # Codex native roles (native mode)
+CODEX_SUBAGENTS = ROOT / ".codex" / "agents"
 CODEX_SKILLS = ROOT / ".agents" / "skills"
 CODEX_HOME = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 # Global install in Claude (aidw.py install): one plugin per context in a local marketplace.
@@ -194,13 +194,12 @@ CODEX_PROFILE = CODEX_HOME / "aidw.config.toml"
 # Plugin descriptions enter every session: the guard keeps Claude from using AiDW outside a demand.
 PLUGIN_GUARD = "[AiDW] Only inside a demand run by the AiDW orchestrator."
 ADMIN_GUARD = "[AiDW] AiDW administration."  # skills with `aidw: admin` (contexts): valid outside a demand
-# Codex truncates AGENTS.md at 32 KiB by default; AiDW raises the limit for the orchestrator.
-CODEX_DOC_MAX_BYTES = 98304
 
 IS_WINDOWS = os.name == "nt"
 # Root of the demands' worktrees: short (legacy MSBuild and MAX_PATH) and outside any repository.
 DEFAULT_WORKTREE_ROOT = "C:/wt" if IS_WINDOWS else "~/wt"
 REGISTRY_FILE = ROOT / "state" / "worktrees.json"   # registry of the demands' worktrees (git is the truth)
+CONFIG_STATE_FILE = ROOT / "state" / "config.json"  # local, mutable selections kept out of the user config
 GUARD_SCRIPT = ROOT / "aidw_guard.py"               # the plugin's PreToolUse hook
 # Build dependencies outside git that the worktree gets by junction (if they exist in the working copy).
 DEFAULT_WORKTREE_LINKS = ["packages", "node_modules"]
@@ -209,14 +208,14 @@ GENERATED_MARK = "Generated by aidw.py"
 # Every mark a generated file may carry (the old Portuguese one too): cleanup recognizes them all.
 GENERATED_MARKS = (GENERATED_MARK, "Gerado por aidw.py")
 DEFAULT_LANGUAGE = "en"   # [ui] language when aidw.config.toml does not set it
+# [execution] of the local config (plan v4, C4): the profile and the providers this machine may use. In F2 they are
+# only stored, validated and shown by `status`; routing by profile comes later (F4/F5).
+DEFAULT_EXECUTION_PROFILE = "native"
+EXECUTION_PROFILES = ("native", "work", "personal", "custom")
+EXECUTION_PROVIDERS = ("claude", "codex", "gemini", "opencode")
 ORCHESTRATOR = "orchestrator"
 PLANNER = "planner"
 EXPLORER = "explorer"
-# Roles added after the first configs: a config that does not list them gets them with the default.
-LATE_ROLES = (PLANNER, EXPLORER)
-# Roles removed in flow v3 (2026-10-23): the explorer and qa absorbed api; the reviewer, the bugs and security
-# ones. An old config that still lists them is accepted, with a warning, and they are not generated.
-REMOVED_ROLES = ("api-db", "bug-hunter", "security")
 PROVIDERS = ("claude", "codex")
 PROVIDER_LABEL = {"claude": "Claude (Claude Code)", "codex": "Codex (Codex CLI)"}
 # native   = the provider's native subagents (Claude: Agent tool; Codex: spawn_agent)
@@ -227,9 +226,6 @@ ACTIONS = {"EXPLORE", "PLAN", "PLAN_APPROVAL", "PLAN_FIX", "IMPLEMENT", "TEST_PL
            "USER_REVIEW", "TEST", "TEST_ADJUST", "MANUAL_TEST", "PR", "ESTIMATE", "FINAL_REVIEW", "DONE",
            "HUMAN_APPROVAL", "RETURN", "CODE_REVIEW", "QA_TEST",
            "ANSWER"}  # the lean modes (ask, investigate, card, kb-review, refine, explain): the answer is with the user
-# Steps of the old flow: `demand set` still accepts them, so a demand opened before flow v3 can finish in the
-# plugin it started in (the panel puts them in the equivalent phase).
-LEGACY_STEPS = {"SPEC", "PLAN_REVIEW", "TICKETS", "PREPARE_REVIEW", "ORCHESTRATOR_TEST", "DOCS"}
 # Steps outside AiDW (the team reviews the PR, QA tests): recorded when the user says so; the panel shows them apart.
 # The context may declare others ([[workflows.external_steps]]), each one before one of these.
 EXTERNAL_STEPS = ("CODE_REVIEW", "QA_TEST")
@@ -250,67 +246,42 @@ DEFAULT_NAMES = {
     "documenter": "documenter",
 }
 
-# ---------------------------------------------------------------------------
-# Old (Portuguese) → new (English) names: the single table (PR 2, 2026-11). The AiDW writes only the new name;
-# everything that reads, globs or matches accepts the new name AND the old ones, so demands, configs and contexts
-# from before the rename keep working. Add an alias here, never inline. Each entry: new → (old, ...).
-# ---------------------------------------------------------------------------
-LEGACY_NAMES: dict[str, dict[str, tuple[str, ...]]] = {
-    # demand artifact file-name prefixes (longest first: `plan-review-` and `test-plan-` before `plan-`)
-    "artifact": {
-        "plan-review-": ("revisao-plano-",), "test-plan-": ("plano-testes-",), "test-script-": ("roteiro-testes-",),
-        "test-env-": ("ambiente-teste-",), "summary-": ("resumo-",), "plan-": ("plano-",),
-        "exploration-": ("exploracao-",), "task-": ("tarefa-",), "triage-": ("triagem-",),
-        "learnings-": ("aprendizados-",), "survey-": ("levantamento-",), "coverage-": ("cobertura-",),
-        "security-": ("seguranca-",), "points-": ("pontos-",),
-    },
-    # whole file names in a demand folder
-    "file": {"state.md": ("estado.md",), "metrics.md": ("metricas.md",),
-             "orchestrator-metrics.md": ("metricas-orquestrador.md",)},
-    # folders
-    "dir": {"ux-screenshots": ("prints-ux",), "knowledge": ("conhecimento",)},
-    # workflows (workflows/*.yaml `name`, context.toml [workflows.by_type])
-    "workflow": {"development": ("desenvolvimento",), "survey": ("levantamento",)},
-    # core skills (agent skill lists in aidw.config.toml and context.toml)
-    "skill": {"prepare-worktree": ("preparar-worktree",), "verify-premise": ("verificar-premissa",)},
-    # core orchestrator references (orchestrator/reference/*.md)
-    "reference": {"short-path": ("caminho-curto",), "testing": ("testes",), "pr-triage": ("triagem-pr",),
-                  "survey": ("levantamento",)},
-    # default agent names (`record --agent`, an old chat still naming them)
-    "agent": {"orchestrator": ("orquestrador",), "planner": ("planejador",), "explorer": ("explorador",),
-              "coder": ("codificador",), "reviewer": ("revisor",), "documenter": ("documentador",)},
-    # words in commands: `/aidw:diff exit`; demand ids made from a survey (`survey-<slug>`)
-    "word": {"exit": ("sair",), "survey-": ("lev-",)},
-}
-
-
-def legacy_names(kind: str, new: str) -> tuple[str, ...]:
-    """The new name followed by its old aliases (`legacy_names("file", "metrics.md")`)."""
-    return (new, *LEGACY_NAMES[kind].get(new, ()))
-
-
-def modern_name(kind: str, name: str) -> str:
-    """The new name for an old one (or the name itself, when it is already new or unknown)."""
-    for new, olds in LEGACY_NAMES[kind].items():
-        if name in olds:
-            return new
-    return name
+# Demand artifact file-name prefixes (longest first: `plan-review-` and `test-plan-` before `plan-`).
+ARTIFACT_PREFIXES = ("plan-review-", "test-plan-", "test-script-", "test-env-", "summary-", "plan-", "exploration-",
+                     "task-", "triage-", "learnings-", "survey-", "coverage-", "security-", "points-")
 
 
 def artifact_kind(file_name: str) -> str | None:
-    """The NEW prefix of a demand artifact file name, old or new (`resumo-x.md` → `summary-`), or None."""
-    for new, olds in LEGACY_NAMES["artifact"].items():
-        if file_name.startswith((new, *olds)):
-            return new
-    return None
+    """The prefix of a demand artifact file name (`summary-x.md` → `summary-`), or None."""
+    return next((p for p in ARTIFACT_PREFIXES if file_name.startswith(p)), None)
 
 
-def demand_file(folder: Path, new: str) -> Path:
-    """The file `new` in a demand folder: the new name, or the old one when only that exists (an older demand)."""
-    for name in legacy_names("file", new):
-        if (folder / name).exists():
-            return folder / name
-    return folder / new
+# ---------------------------------------------------------------------------
+# Old names (Portuguese, before flow v3) → current ones. Read ONLY by `aidw.py migrate`, the one-shot migration
+# (F1, 2026-12): nothing else accepts an old name any more. Each table: old → new.
+# ---------------------------------------------------------------------------
+MIGRATE_ARTIFACTS = (  # demand artifact file-name prefixes (longest first: `plano-testes-` before `plano-`)
+    ("revisao-plano-", "plan-review-"), ("plano-testes-", "test-plan-"), ("roteiro-testes-", "test-script-"),
+    ("ambiente-teste-", "test-env-"), ("resumo-", "summary-"), ("triagem-plano-", "triage-plan-"),
+    ("triage-plano-", "triage-plan-"), ("plano-", "plan-"), ("exploracao-", "exploration-"), ("tarefa-", "task-"),
+    ("triagem-", "triage-"), ("aprendizados-", "learnings-"), ("levantamento-", "survey-"),
+    ("cobertura-", "coverage-"), ("auditoria-seguranca-", "security-"), ("seguranca-", "security-"),
+    ("pontos-", "points-"), ("bug-hunt-", "bugs-"), ("teste-orquestrador-", "qa-"), ("orchestrator-test-", "qa-"),
+    ("resultado-e2e", "e2e-result"),
+)
+MIGRATE_FILES = {"estado.md": "state.md", "metricas.md": "metrics.md",
+                 "metricas-orquestrador.md": "orchestrator-metrics.md"}
+MIGRATE_DIRS = {"prints-ux": "ux-screenshots"}
+MIGRATE_WORKFLOWS = {"desenvolvimento": "development", "levantamento": "survey"}
+MIGRATE_SKILLS = {"preparar-worktree": "prepare-worktree", "verificar-premissa": "verify-premise"}
+# Steps of the old flow → the step of flow v3 in the same phase.
+MIGRATE_STEPS = {"SPEC": "PLAN", "PLAN_REVIEW": "PLAN", "TICKETS": "PLAN_APPROVAL", "PREPARE_REVIEW": "REVIEW",
+                 "ORCHESTRATOR_TEST": "TEST", "DOCS": "PR"}
+# Roles removed in flow v3 (the explorer and qa absorbed api; the reviewer, the bugs and security ones), and roles
+# added after the first configs (a config without them gets them with the default).
+MIGRATE_REMOVED_ROLES = ("api-db", "bug-hunter", "security")
+MIGRATE_LATE_ROLES = (PLANNER, EXPLORER)
+METRICS_LEVEL_RE = re.compile(r"^\|\s*(?:Date|Data)\s*\|[^|\n]*\|\s*(?:Level|N[ií]vel)\s*\|", re.M | re.I)
 
 
 def is_generated(text: str) -> bool:
@@ -467,9 +438,11 @@ def equivalent_model(catalog: dict, key: str, provider: str, fallback_tier: str 
 
 
 def default_config(provider: str = "claude") -> dict:
+    """Every default lives here (plan v4, C4): the user config only says what differs from it."""
     return {
         "provider": {"name": provider},
         "delegation": {"mode": "native"},
+        "execution": {"profile": DEFAULT_EXECUTION_PROFILE, "providers": []},
         "workspace": {"project_dirs": []},
         "worktree": {"root": DEFAULT_WORKTREE_ROOT},
         "mcp": {"enabled": list(DEFAULT_MCP)},
@@ -481,30 +454,117 @@ def default_config(provider: str = "claude") -> dict:
     }
 
 
+# The keys of the user config (aidw.config.toml). Everything else has its default in code: an older config that
+# still sets it keeps working (the value is honored) and `doctor` says which lines can go.
+USER_KEYS = ("ui.language", "workspace.project_dirs", "execution.profile", "execution.providers",
+             "agents.<role>.name")
+ADVANCED_SECTIONS = ("provider", "delegation", "worktree", "mcp", "policies")
+AGENT_ADVANCED_KEYS = ("enabled", "model", "effort", "skills", "preload")
+
+
+def load_config_state() -> dict:
+    """This machine's mutable selections (state/config.json): today the active context. Never versioned."""
+    try:
+        data = json.loads(CONFIG_STATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_config_state(cfg: dict) -> None:
+    data = load_config_state()
+    data["context"] = {"active": str(cfg.get("context", {}).get("active") or "")}
+    write_json_atomic(CONFIG_STATE_FILE, data)
+
+
+def state_active_context() -> str | None:
+    """The active context recorded in state/config.json; None when it was never recorded there."""
+    value = load_config_state().get("context", {})
+    value = value.get("active") if isinstance(value, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def load_raw_config() -> dict:
+    return load_toml(CONFIG_FILE) if CONFIG_FILE.exists() else {}
+
+
 def load_config() -> dict | None:
     if not CONFIG_FILE.exists():
         return None
     cfg = load_toml(CONFIG_FILE)
     base = default_config()
-    for section in ("provider", "delegation", "workspace", "worktree", "mcp", "context", "ui", "policies"):
+    for section in ("provider", "delegation", "execution", "workspace", "worktree", "mcp", "context", "ui", "policies"):
         base[section].update(cfg.get(section, {}))
     base["ui"]["language"] = str(base["ui"].get("language") or DEFAULT_LANGUAGE).strip() or DEFAULT_LANGUAGE
-    if "agents" in cfg:
-        base["agents"] = {}
-        for role, a in cfg["agents"].items():
-            if role in REMOVED_ROLES:  # old-flow role: resolve warns and it is not generated
-                base.setdefault("removed_roles", []).append(role)
-                continue
-            defaults = {k: v for k, v in DEFAULT_AGENTS.get(role, {"enabled": True, "skills": []}).items()
-                        if k != "tier"}
-            base["agents"][role] = {**defaults, **a}
-            for key in ("skills", "preload"):  # old core skill names (verificar-premissa…) → new
-                if isinstance(base["agents"][role].get(key), list):
-                    base["agents"][role][key] = [modern_name("skill", x) for x in base["agents"][role][key]]
-        for role in LATE_ROLES:  # role added after the config: it comes with the default (turn off: enabled = false)
-            if role not in base["agents"]:
-                base["agents"][role] = {k: v for k, v in DEFAULT_AGENTS[role].items() if k != "tier"}
+    base["execution"]["profile"] = str(base["execution"].get("profile") or "").strip() or DEFAULT_EXECUTION_PROFILE
+    providers = base["execution"].get("providers") or []
+    base["execution"]["providers"] = [str(p).strip() for p in providers] if isinstance(providers, list) else providers
+    # Each [agents.<role>] goes on top of that role's default: a config with only one custom name keeps every other
+    # agent (the whole map used to be replaced, so the roles it did not list disappeared).
+    for role, a in cfg.get("agents", {}).items():
+        defaults = {k: v for k, v in DEFAULT_AGENTS.get(role, {"enabled": True, "skills": []}).items()
+                    if k != "tier"}
+        base["agents"][role] = {**defaults, **a}
+    # The active context lives in state/config.json. An old config's [context] active is read only while the state
+    # has none: the first `context use`, setup, configure or apply records it there.
+    active = state_active_context()
+    if active is not None:
+        base["context"]["active"] = active
     return base
+
+
+def execution_providers(cfg: dict) -> list[str]:
+    """[execution] providers, or the chat's provider when the list is empty."""
+    return list(cfg.get("execution", {}).get("providers") or [cfg["provider"]["name"]])
+
+
+def check_execution(cfg: dict, rep: Report) -> None:
+    """[execution] profile and providers: only validated here (routing by profile is a later phase)."""
+    ex = cfg.get("execution", {})
+    profile = ex.get("profile")
+    if profile not in EXECUTION_PROFILES:
+        rep.error(f"aidw.config.toml: [execution] profile = {profile!r} is unknown "
+                  f"(use one of: {', '.join(EXECUTION_PROFILES)})")
+    providers = ex.get("providers")
+    if not isinstance(providers, list):
+        rep.error("aidw.config.toml: [execution] providers must be a list, e.g. [\"claude\"]")
+        return
+    for p in providers:
+        if p not in EXECUTION_PROVIDERS:
+            rep.error(f"aidw.config.toml: [execution] providers has the unknown provider {p!r} "
+                      f"(use: {', '.join(EXECUTION_PROVIDERS)})")
+
+
+def config_hints(catalog: dict) -> list[str]:
+    """What an older aidw.config.toml still sets that is no longer the user's to set (plan v4, C4): the value is
+    honored, and the hint says which lines can go."""
+    raw = load_raw_config()
+    if not raw:
+        return []
+    hints = []
+    if "active" in raw.get("context", {}):
+        where = "state/config.json" + (" (already recorded there)" if state_active_context() is not None else
+                                      " (recorded at the next `context use`, apply or install)")
+        hints.append(f"[context] active moved to {where}: remove the [context] section from aidw.config.toml")
+    provider = raw.get("provider", {}).get("name", "claude")
+    base = default_config(provider)
+    base["provider"]["name"] = "claude"  # the default provider; the rest of `base` is the chosen provider's
+    same = [f"[{section}] {key}" for section in ADVANCED_SECTIONS for key, value in raw.get(section, {}).items()
+            if base[section].get(key) == value]
+    cfg = {"provider": {"name": provider}}
+    for role, a in raw.get("agents", {}).items():
+        if role in DEFAULT_AGENTS:
+            differs = agent_differences(cfg, role, a, catalog)
+            same += [f"[agents.{role}] {k}" for k in AGENT_ADVANCED_KEYS if k in a and k not in differs]
+    if same:
+        hints.append("equal to the default (now in code), can be removed from aidw.config.toml: " + ", ".join(same))
+    extra = [f"[{s}] {k}" for s in ADVANCED_SECTIONS for k, v in raw.get(s, {}).items()
+             if f"[{s}] {k}" not in same]
+    extra += [f"[agents.{r}] {k}" for r, a in raw.get("agents", {}).items() for k in AGENT_ADVANCED_KEYS
+              if k in a and f"[agents.{r}] {k}" not in same]
+    if extra:
+        hints.append("advanced overrides kept (they differ from the default): " + ", ".join(extra))
+    return hints
 
 
 def ui_language(cfg: dict | None) -> str:
@@ -559,72 +619,85 @@ def toml_value(v) -> str:
 
 
 def render_config(cfg: dict) -> str:
+    """The user config: the keys in USER_KEYS, and an advanced value only when it differs from the default (so a
+    rewrite never loses a choice). The active context is not here: it lives in state/config.json."""
+    ex = cfg.get("execution", {})
     out = [
         f"# AiDW configuration. {GENERATED_MARK} configure on {date.today().isoformat()}.",
-        "# You may edit it by hand; then run `python aidw.py apply` and open a new chat.",
+        "# Local to this machine (not versioned). Every other setting has its default in code.",
+        "# You may edit it by hand; then run `python aidw.py install` and open a new chat.",
         "# Warning: `configure` rewrites this file (your own comments are lost).",
         "",
-        "[provider]",
-        '# "claude" = everything on Claude Code · "codex" = everything on Codex CLI. One provider at a time.',
-        f"name = {toml_value(cfg['provider']['name'])}",
-        "",
-        "[delegation]",
-        '# "native"   = the provider\'s native subagents (Claude: Agent tool; Codex: spawn_agent)',
-        '# "headless" = one CLI process per task, via `python aidw.py delegate`',
-        f"mode = {toml_value(cfg['delegation']['mode'])}",
+        "[ui]",
+        '# The language the orchestrator chat talks to you in (BCP-47 tag: "en", "pt-BR", ...). A context\'s own',
+        "# content and the demand artifacts use the context's `language` (context.toml), which inherits this one.",
+        f"language = {toml_value(ui_language(cfg))}",
         "",
         "[workspace]",
         "# Your projects' folders. Open to the orchestrator and every agent.",
         f"project_dirs = {toml_value(cfg['workspace']['project_dirs'])}",
         "",
-        "[worktree]",
-        "# Where the demands' worktrees live (<root>/<id>/<repo>). Short and outside any repository.",
-        f"root = {toml_value(cfg['worktree']['root'])}",
-        "",
-        "[mcp]",
-        "# Servers from config/mcp.toml registered in the project. The orchestrator decides when to use them.",
-        f"enabled = {toml_value(cfg['mcp']['enabled'])}",
-        "",
-        "[context]",
-        '# Package of work rules in contexts/<name>/ ("" = none).',
-        f"active = {toml_value(cfg['context']['active'])}",
-        "",
-        "[ui]",
-        '# The language the orchestrator chat talks to you in (BCP-47 tag: "en", "pt-BR", ...). A context\'s own',
-        "# content and the demand artifacts use the context's `language` (context.toml), which inherits this one.",
-        "# File names are always English.",
-        f"language = {toml_value(ui_language(cfg))}",
-        "",
-        "[policies]",
-        "# deny = always blocked · ask = always asks for confirmation (beats any allow).",
-        "# Claude Code syntax; on Codex, the command rules become .codex/rules/aidw.rules.",
-        "deny = [",
-        *[f"    {toml_value(d)}," for d in cfg["policies"]["deny"]],
-        "]",
-        "ask = [",
-        *[f"    {toml_value(d)}," for d in cfg["policies"]["ask"]],
-        "]",
-        "",
-        "# [agents.<role>] — the role is fixed. Optional:",
-        "#   name   agent name (accents and spaces allowed; without it, the commented default applies)",
-        "#   model  key from the provider's config/models.toml; without it, the role's default tier applies",
-        "#          (Opus/top for the orchestrator; Sonnet/mid for the planner, coder, reviewer and qa;",
-        "#           Haiku/fast for the explorer and the documenter). Another provider's model becomes its equivalent.",
-        "#   effort the agent's default effort; the allowed exceptions live in [effort.variants] of routing.toml.",
+        "[execution]",
+        "# profile: native | work | personal | custom (docs/configuration.md). Stored and shown by `status`;",
+        "# routing by profile arrives in a later version. providers: the ones this machine may use ([] = the chat's).",
+        f"profile = {toml_value(ex.get('profile') or DEFAULT_EXECUTION_PROFILE)}",
+        f"providers = {toml_value(list(ex.get('providers') or []))}",
     ]
-    for role, a in cfg["agents"].items():
-        default = DEFAULT_NAMES.get(role, role)
-        out += ["", f"[agents.{role}]",
-                f"name = {toml_value(a['name'])}" if a.get("name") else f"# name = {toml_value(default)}",
-                f"enabled = {toml_value(a['enabled'])}"]
-        if a.get("model"):
-            out.append(f"model = {toml_value(a['model'])}")
-        if a.get("effort"):
-            out.append(f"effort = {toml_value(a['effort'])}")
-        out.append(f"skills = {toml_value(a.get('skills', []))}")
-        if a.get("preload"):
-            out.append(f"preload = {toml_value(a['preload'])}")
+    advanced = advanced_config_lines(cfg)
+    agents = agent_config_lines(cfg)
+    if agents:
+        out += ["", "# [agents.<role>] name: the agent's name (accents and spaces allowed). Other keys there are",
+                "# advanced: they differ from the role's default.", *agents]
+    if advanced:
+        out += ["", "# Advanced: values that differ from the default in code.", *advanced]
     return "\n".join(out) + "\n"
+
+
+def agent_differences(cfg: dict, role: str, a: dict, catalog: dict | None = None) -> dict:
+    """The advanced keys of [agents.<role>] that differ from the role's default (a model equal to the role's tier
+    model is the default)."""
+    if role not in DEFAULT_AGENTS:
+        return {k: a[k] for k in AGENT_ADVANCED_KEYS if k in a}
+    default = DEFAULT_AGENTS[role]
+    diff = {}
+    for k in AGENT_ADVANCED_KEYS:
+        if k not in a:
+            continue
+        if k == "model":
+            catalog = catalog if catalog is not None else load_catalog()
+            same = a[k] == tier_model(catalog, cfg["provider"]["name"], default.get("tier", "mid"))
+        elif k == "enabled":
+            same = a[k] is True
+        else:
+            same = a[k] == default.get(k, [] if k in ("skills", "preload") else None)
+        if not same:
+            diff[k] = a[k]
+    return diff
+
+
+def agent_config_lines(cfg: dict) -> list[str]:
+    """[agents.<role>] sections: the custom name and what differs from the role's default; nothing for the rest."""
+    out: list[str] = []
+    for role, a in cfg["agents"].items():
+        lines = ([f"name = {toml_value(a['name'])}"] if a.get("name") else []) + \
+                [f"{k} = {toml_value(v)}" for k, v in agent_differences(cfg, role, a).items()]
+        if lines:
+            out += ["", f"[agents.{role}]", *lines]
+    return out
+
+
+def advanced_config_lines(cfg: dict) -> list[str]:
+    """The sections that differ from the defaults (provider, delegation, worktree, mcp, policies) as TOML lines;
+    [] for a default config."""
+    base = default_config(cfg["provider"]["name"])
+    out: list[str] = []
+    if cfg["provider"]["name"] != "claude":
+        out += ["", "[provider]", f"name = {toml_value(cfg['provider']['name'])}"]
+    for section in ("delegation", "worktree", "mcp", "policies"):
+        diff = {k: v for k, v in cfg.get(section, {}).items() if base[section].get(k) != v}
+        if diff:
+            out += ["", f"[{section}]", *[f"{k} = {toml_value(v)}" for k, v in diff.items()]]
+    return out
 
 
 def list_contexts() -> list[str]:
@@ -666,9 +739,6 @@ def load_context(cfg: dict, rep: Report) -> dict | None:
     ctx["name"] = name
     ctx["dir"] = path.parent
     ctx.setdefault("description", name)
-    wf = ctx.get("workflows", {})
-    if isinstance(wf.get("by_type"), dict):  # old workflow names (desenvolvimento, levantamento) → new
-        wf["by_type"] = {kind: modern_name("workflow", w) for kind, w in wf["by_type"].items()}
     for agent, spec in ctx.get("agents", {}).items():
         for inc in spec.get("include", []):
             if not (ctx["dir"] / inc).is_file():
@@ -830,9 +900,6 @@ def resolve(cfg: dict, catalog: dict, ctx: dict | None, skills: dict, rep: Repor
     if ORCHESTRATOR not in agents or not agents[ORCHESTRATOR].get("enabled", True):
         rep.error("the orchestrator agent is required and must be enabled")
 
-    for role in cfg.get("removed_roles", []):
-        rep.warn(f"aidw.config.toml: [agents.{role}] was removed in flow v3 (the explorer and qa do the api's job; "
-                 "the reviewer, the bugs and security ones) and is ignored; delete the section")
     resolved = {}
     for role, a in agents.items():
         key = a.get("model")
@@ -856,15 +923,16 @@ def resolve(cfg: dict, catalog: dict, ctx: dict | None, skills: dict, rep: Repor
         elif effort and effort not in model["efforts"]:
             rep.error(f"agent {role}: {model['name']} does not accept effort {effort!r}")
         if a.get("enabled", True) and role != ORCHESTRATOR and not (AGENTS_DIR / role / "AGENT.md").exists():
-            rep.error(f"agent {role}: agents/{role}/AGENT.md does not exist")
+            rep.error(f"agent {role}: agents/{role}/AGENT.md does not exist"
+                      + (" (a role removed in flow v3: run `python aidw.py migrate`)"
+                         if role in MIGRATE_REMOVED_ROLES else ""))
         ctx_agent = ctx.get("agents", {}).get(role, {}) if ctx else {}
-        def skill_name(x: str) -> str:  # an old core skill name (verificar-premissa) → the new one
-            return x if x in skills else modern_name("skill", x)
-        all_skills = list(dict.fromkeys(map(skill_name, [*a.get("skills", []), *ctx_agent.get("skills", [])])))
-        preload = list(dict.fromkeys(map(skill_name, [*a.get("preload", []), *ctx_agent.get("preload", [])])))
+        all_skills = list(dict.fromkeys([*a.get("skills", []), *ctx_agent.get("skills", [])]))
+        preload = list(dict.fromkeys([*a.get("preload", []), *ctx_agent.get("preload", [])]))
         for s in all_skills:
             if s not in skills:
-                rep.error(f"agent {role}: skill {s!r} not found")
+                rep.error(f"agent {role}: skill {s!r} not found"
+                          + (" (an old name: run `python aidw.py migrate`)" if s in MIGRATE_SKILLS else ""))
         for s in preload:
             if s not in all_skills:
                 rep.error(f"agent {role}: preload {s!r} must also be in skills")
@@ -896,6 +964,39 @@ def deep_merge(base: dict, over: dict) -> dict:
 def context_routing_file(ctx: dict | None) -> Path | None:
     path = ctx["dir"] / "routing.toml" if ctx else None
     return path if path and path.is_file() else None
+
+
+RULE_LINE_RE = re.compile(r'^\s*([\w-]+)\s*=\s*"([^"]*)"\s*(?:#\s*(.*?))?\s*$')
+
+
+def rule_comments(path: Path) -> dict[str, str]:
+    """The trailing `# comment` of each line of `[rules]` (tomllib drops comments): the short reason the
+    orchestrator sees next to each rule."""
+    notes, inside = {}, False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.lstrip().startswith("["):
+            inside = line.strip() == "[rules]"
+        elif inside and (m := RULE_LINE_RE.match(line)):
+            notes[m.group(1)] = m.group(3) or ""
+    return notes
+
+
+def routing_rules_table(routing: dict, ctx: dict | None) -> str:
+    """The merged `[rules]` (core + the active context's) as one table line per rule, so the orchestrator applies
+    them without opening a file (a relative path does not resolve from a chat opened elsewhere). A rule the context
+    redefines takes the context's comment."""
+    notes = rule_comments(ROUTING_FILE) if ROUTING_FILE.exists() else {}
+    if over := context_routing_file(ctx):
+        notes.update(rule_comments(over))
+    rules = routing.get("rules", {})
+    if not rules:
+        return ""
+    rows = ["## Routing rules", "", "`state` the agent returned → the next action"
+            + (" (the core rules with the active context's on top)." if over else "."), "",
+            "| state | Action | When |", "|---|---|---|"]
+    cell = {st: notes.get(st, "").replace("|", "\\|") for st in rules}
+    rows += [f"| `{st}` | `{action}` | {cell[st]} |" for st, action in rules.items()]
+    return "\n".join(rows)
 
 
 def load_routing(rep: Report, ctx: dict | None = None) -> dict:
@@ -1040,22 +1141,6 @@ def ask_project_dirs(cfg: dict, step: str) -> None:
     cfg["workspace"]["project_dirs"] = list(dict.fromkeys(dirs))
 
 
-def ask_mcp(cfg: dict, step: str) -> None:
-    catalog = load_mcp_catalog()
-    print(f"{step} MCP servers (the orchestrator decides when each one is used):")
-    for key, s in catalog.items():
-        mark = "x" if key in cfg["mcp"]["enabled"] else " "
-        print(f"  [{mark}] {key:<16} {s['use_when'][:70]}…")
-    while True:
-        answer = ask("  Which to enable? (comma, '-' = none)", ",".join(cfg["mcp"]["enabled"]) or "-")
-        chosen = split_answer(answer)
-        unknown = [c for c in chosen if c not in catalog]
-        if not unknown:
-            break
-        print(f"  Unknown: {', '.join(unknown)}. Options: {', '.join(catalog)}")
-    cfg["mcp"]["enabled"] = chosen
-
-
 def ask_new_context(language: str = DEFAULT_LANGUAGE) -> str:
     while True:
         name = ask("  Name of the new context (lowercase, digits and hyphen)").lower()
@@ -1097,83 +1182,75 @@ def installed_providers() -> list[str]:
     return [p for p in PROVIDERS if shutil.which(p)]
 
 
-def wizard(cfg: dict, catalog: dict, offer_quick: bool = False) -> dict:
+def wizard(cfg: dict, catalog: dict) -> dict:
+    """The few questions of the user config (plan v4, C4): execution profile and providers, project folders,
+    language, the agents' names (optional) and the context. Everything else keeps its default in code."""
     heading("AiDW · configuration")
     print("Enter keeps the current value. Everything can be changed later in aidw.config.toml.\n")
-    if not (offer_quick and confirm("Use the recommended setup (Claude Code, the default models and agents)? You "
-                                    "will only answer your projects' folders, the MCPs, the language and the "
-                                    "context.", True)):
-        wizard_agents(cfg, catalog)
+    ask_execution(cfg, "1/5")
     print()
-    ask_project_dirs(cfg, "4/7")
+    ask_project_dirs(cfg, "2/5")
     print()
-    ask_mcp(cfg, "5/7")
+    ask_language(cfg, "3/5")  # before the context: a context created now inherits it
     print()
-    ask_language(cfg, "6/7")  # before the context: a context created now inherits it
+    ask_agent_names(cfg, "4/5")
     print()
-    ask_context(cfg, "7/7")
+    ask_context(cfg, "5/5")
     return cfg
 
 
-def wizard_agents(cfg: dict, catalog: dict) -> None:
-    """Steps 1 to 3 of the wizard: provider, delegation mode, each agent's model and effort, agents and names."""
-    installed = installed_providers()
-    options = [(p, f"{PROVIDER_LABEL[p]}{'  — limited to agents and skills' if p == 'codex' else '  — recommended'}"
-                   f"{'' if p in installed else '  (CLI not installed)'}")
-               for p in PROVIDERS]
+EXECUTION_PROFILE_HELP = {
+    "native": "native   — one tool: the chat's provider runs every step",
+    "work": "work     — a Claude chat with a second provider for some roles (e.g. review)",
+    "personal": "personal — a Codex chat with other authorized providers",
+    "custom": "custom   — another combination, set explicitly",
+}
+
+
+def ask_execution(cfg: dict, step: str) -> None:
+    """[execution] profile (asked once; default native) and the providers this machine may use."""
+    ex = cfg.setdefault("execution", {"profile": DEFAULT_EXECUTION_PROFILE, "providers": []})
+    print(f"{step} Execution profile (stored now; routing by profile arrives in a later version):")
+    ex["profile"] = choose("  Profile:", [(p, EXECUTION_PROFILE_HELP[p]) for p in EXECUTION_PROFILES],
+                           ex.get("profile") if ex.get("profile") in EXECUTION_PROFILES else DEFAULT_EXECUTION_PROFILE)
+    found = [p for p in EXECUTION_PROVIDERS if shutil.which(p)]
+    current = list(ex.get("providers") or found or [cfg["provider"]["name"]])
+    print(f"  Providers this machine may use: {', '.join(EXECUTION_PROVIDERS)} "
+          f"(installed: {', '.join(found) or 'none'})")
+    while True:
+        chosen = split_answer(ask("  Which? (comma)", ",".join(current)))
+        unknown = [p for p in chosen if p not in EXECUTION_PROVIDERS]
+        if chosen and not unknown:
+            break
+        print(f"  Unknown: {', '.join(unknown)}." if unknown else "  At least one.")
+    ex["providers"] = list(dict.fromkeys(chosen))
     previous = cfg["provider"]["name"]
-    provider = choose("1/7 Which provider runs the orchestrator and every agent?", options, previous)
-    cfg["provider"]["name"] = provider
-    if provider != previous:  # the other provider's models do not apply
+    if previous not in ex["providers"]:  # the chat's provider: Claude when allowed, otherwise Codex
+        cfg["provider"]["name"] = next((p for p in PROVIDERS if p in ex["providers"]), previous)
+    if cfg["provider"]["name"] != previous:  # the other provider's models do not apply
         for a in cfg["agents"].values():
             a.pop("model", None)
-    cfg["delegation"]["mode"] = choose("\n   How does the orchestrator call the agents?", [
-        ("native", "native   — the provider's native subagents (Agent on Claude, spawn_agent on Codex)"),
-        ("headless", "headless — one CLI process per task (aidw.py delegate)"),
-    ], cfg["delegation"]["mode"])
 
-    print("\n2/7 Default model and effort of each agent (the orchestrator adjusts the effort per task):")
-    models = [(k, f"{m['name']:<18} ({m['model_id']})") for k, m in catalog.items() if m["provider"] == provider]
-    for role, a in cfg["agents"].items():
-        current = a.get("model") or tier_model(catalog, provider, DEFAULT_AGENTS.get(role, {}).get("tier", "mid"))
-        chosen = choose(f"\n  -> {role} ({agent_names(role, a)[1]})", models, current)
-        default_key = tier_model(catalog, provider, DEFAULT_AGENTS.get(role, {}).get("tier", "mid"))
-        if chosen == default_key:
-            a.pop("model", None)
-        else:
-            a["model"] = chosen
-        efforts = catalog[chosen].get("efforts", [])
-        if efforts:
-            cur = a.get("effort") if a.get("effort") in efforts else DEFAULT_AGENTS.get(role, {}).get("effort", "medium")
-            a["effort"] = choose("     default effort:", [(e, e) for e in efforts], cur)
 
-    print()
-    optional = [n for n in cfg["agents"] if n != ORCHESTRATOR]
-    disabled = [n for n in optional if not cfg["agents"][n].get("enabled", True)]
-    print(f"3/7 Optional agents: {', '.join(optional)}")
-    answer = ask("  Which to disable? (comma, '-' = none)", ",".join(disabled) or "-")
-    chosen_off = {s.strip() for s in answer.split(",") if s.strip() and s.strip() != "-"}
-    for n in chosen_off - set(optional):
-        print(f"  Ignoring unknown agent: {n}")
-    for n in optional:
-        cfg["agents"][n]["enabled"] = n not in chosen_off
-
+def ask_agent_names(cfg: dict, step: str) -> None:
+    """[agents.<role>] name: optional custom names (accents and spaces allowed)."""
     names = ", ".join(f"{r}={agent_names(r, a)[1]}" for r, a in cfg["agents"].items())
-    print(f"\n  Current names: {names}")
-    if confirm("  Customize the agents' names?", False):
-        print("  The name may have accents and spaces (e.g. \"José Reviewer\"); Enter keeps it.")
-        for role, a in cfg["agents"].items():
-            default = DEFAULT_NAMES.get(role, role)
-            while True:
-                name = ask(f"    {role} (default {default})", a.get("name") or default).strip()
-                slug = slugify(name)
-                if SLUG_RE.match(slug) and slug not in RESERVED_NAMES:
-                    break
-                print("    Invalid name: it must start with a letter and cannot be a name reserved by the CLI.")
-            if slug == default and name.lower() == default:
-                a.pop("name", None)
-            else:
-                a["name"] = name
+    print(f"{step} Agents' names: {names}")
+    if not confirm("  Customize them?", False):
+        return
+    print("  The name may have accents and spaces (e.g. \"José Reviewer\"); Enter keeps it.")
+    for role, a in cfg["agents"].items():
+        default = DEFAULT_NAMES.get(role, role)
+        while True:
+            name = ask(f"    {role} (default {default})", a.get("name") or default).strip()
+            slug = slugify(name)
+            if SLUG_RE.match(slug) and slug not in RESERVED_NAMES:
+                break
+            print("    Invalid name: it must start with a letter and cannot be a name reserved by the CLI.")
+        if slug == default and name.lower() == default:
+            a.pop("name", None)
+        else:
+            a["name"] = name
 
 
 def ask_language(cfg: dict, step: str) -> None:
@@ -1193,8 +1270,10 @@ def ask_language(cfg: dict, step: str) -> None:
 
 
 def save_config(cfg: dict) -> None:
+    """Writes aidw.config.toml and records the active context in state/config.json (it is not in the config)."""
     CONFIG_FILE.write_text(render_config(cfg), encoding="utf-8", newline="\n")
-    print(f"\nWrote {rel(CONFIG_FILE)}.")
+    save_config_state(cfg)
+    print(f"\nWrote {rel(CONFIG_FILE)} (active context in {rel(CONFIG_STATE_FILE)}).")
 
 
 # ---------------------------------------------------------------------------
@@ -1220,7 +1299,7 @@ def create_context(name: str, description: str, required_mcp: list[str], require
     (d / "context.toml").write_text("\n".join([
         f"# Work context: {description}.",
         f"# {GENERATED_MARK} setup on {date.today().isoformat()}; edit freely and run "
-        "`python aidw.py apply`.",
+        "`python aidw.py install`.",
         "# File paths are relative to this folder. In strings, {{root}} is the AiDW root",
         "# and {{context}} is this folder.",
         "",
@@ -1275,9 +1354,9 @@ def create_context(name: str, description: str, required_mcp: list[str], require
         encoding="utf-8", newline="\n")
     (d / "README.md").write_text(
         f"# Context {name}\n\n{description}.\n\n"
-        f'Work rules AiDW uses when `aidw.config.toml` has `[context] active = "{name}"`. '
+        f"Work rules AiDW uses when it is the active context (`python aidw.py context use {name}`). "
         "A **separate and private** Git repository; AiDW ignores this folder.\n\n"
-        "After editing, run `python aidw.py apply` at the AiDW root.\n",
+        "After editing, run `python aidw.py install`.\n",
         encoding="utf-8", newline="\n")
     kb = d / "conhecimento"
     for tipo_dir in KB_TYPES.values():
@@ -1918,7 +1997,8 @@ def render_orchestrator(resolved: dict, cfg: dict, ctx: dict | None, tpl: Templa
         "orchestrator/policies/ and the active context; run "
         f"`python aidw.py {cmd}` after changing them. -->",
         CODEX_SUBAGENT_GUARD if codex_native else "",
-        tpl.include(lean["md"] if lean else ORCHESTRATOR_MD),
+        tpl.include(lean["md"] if lean else ORCHESTRATOR_MD).replace(
+            "{{routing_rules}}", routing_rules_table(routing, ctx)),
         *inline,
         "\n".join(["## Runtime", "",
                    f"- You are `{orch['name']}` — {orch['display']} (role `orchestrator`), the main chat.",
@@ -2017,49 +2097,6 @@ def expand_git_ask(subcommands: list[str]) -> list[str]:
             rules += [f"{tool}(git {sub})", f"{tool}(git {sub} *)", f"{tool}(git -C * {sub})",
                       f"{tool}(git -C * {sub} *)"]
     return rules
-
-
-def delegate_allow_rules() -> list[str]:
-    """The orchestrator (Claude) runs delegate without a prompt; the forms match by prefix."""
-    script_posix, script_win = (ROOT / "aidw.py").as_posix(), win(ROOT / "aidw.py")
-    rules = []
-    for tool in ("Bash", "PowerShell"):
-        for py in ("python", "py"):
-            for script in dict.fromkeys(["aidw.py", script_posix, script_win]):
-                rules += [f"{tool}({py} {script} {sub} *)" for sub in ("delegate", "record", "kb")]
-                rules += [f"{tool}({py} {script} {sub})" for sub in ("show", "doctor")]
-    return rules
-
-
-def rule_to_prefix(rule: str) -> list[str] | None:
-    """`Bash(git push --force *)` → ["git", "push", "--force"]; rules that are not commands → None."""
-    m = re.fullmatch(r"(Bash|PowerShell)\((.+)\)", rule.strip())
-    if not m:
-        return None
-    tokens = m.group(2).split()
-    if "*" in tokens[:-1] or not tokens:  # a wildcard in the middle (git -C * commit) does not become a prefix
-        return None
-    tokens = [t for t in tokens if t != "*"]
-    return tokens or None
-
-
-def codex_rules(deny: list[str], ask_rules: list[str]) -> str:
-    seen: dict[tuple, str] = {}
-    for decision, rules in (("forbidden", deny), ("prompt", ask_rules)):
-        for r in rules:
-            prefix = rule_to_prefix(r)
-            if prefix and tuple(prefix) not in seen:
-                seen[tuple(prefix)] = decision
-    lines = [f"# {GENERATED_MARK} apply from [policies] and the context's permissions. Do not edit.",
-             "# forbidden = blocked · prompt = asks for OK (in headless agents, it becomes a refusal).", ""]
-    for prefix, decision in seen.items():
-        lines.append(f"prefix_rule(pattern={json.dumps(list(prefix))}, decision={json.dumps(decision)})")
-    lines += ["", "# The orchestrator runs delegate without a prompt, outside the sandbox (the agent needs network)."]
-    for script in dict.fromkeys(["aidw.py", (ROOT / "aidw.py").as_posix(), win(ROOT / "aidw.py")]):
-        for py in ("python", "py"):
-            for sub in ("delegate", "record"):
-                lines.append(f"prefix_rule(pattern={json.dumps([py, script, sub])}, decision=\"allow\")")
-    return "\n".join(lines) + "\n"
 
 
 # ---------------------------------------------------------------------------
@@ -2184,27 +2221,16 @@ def sync_claude_settings(managed: dict, previous: dict, dry: bool, rep: Report) 
     write_if_changed(CLAUDE_SETTINGS, json.dumps(data, indent=2, ensure_ascii=False) + "\n", dry, rep)
 
 
-def mcp_json_entry(s: dict) -> dict:
-    if s["type"] == "http":
-        return {"type": "http", "url": s["url"]}
-    entry = {"type": "stdio", "command": s["command"], "args": list(s.get("args", []))}
-    if s.get("env"):
-        entry["env"] = dict(s["env"])
-    return entry
-
-
-def sync_mcp_json(servers: dict, previous: list, dry: bool, rep: Report) -> None:
+def remove_mcp_json_entries(previous: list, dry: bool, rep: Report) -> None:
+    """Removes from the root .mcp.json the servers the old project mode put there (the user's own stay)."""
     try:
         data = json.loads(MCP_JSON.read_text(encoding="utf-8")) if MCP_JSON.exists() else {}
     except json.JSONDecodeError:
-        rep.error(f"{rel(MCP_JSON)} is not valid JSON; fix or delete the file")
+        rep.warn(f"{rel(MCP_JSON)} is not valid JSON; remove the AiDW servers by hand, if any")
         return
     entries = data.setdefault("mcpServers", {})
     for key in previous:
-        if key not in servers:
-            entries.pop(key, None)
-    for key, s in servers.items():
-        entries[key] = mcp_json_entry(s)
+        entries.pop(key, None)
     write_if_changed(MCP_JSON, json.dumps(data, indent=2, ensure_ascii=False) + "\n", dry, rep)
 
 
@@ -2219,38 +2245,6 @@ def codex_mcp_table(s: dict) -> dict:
     if s.get("env"):
         table["env"] = dict(s["env"])
     return table
-
-
-def render_codex_config(resolved: dict, cfg: dict, ctx: dict | None, servers: dict) -> str:
-    orch = resolved[ORCHESTRATOR]
-    lines = [
-        f"# {GENERATED_MARK} apply — project config for Codex (applies when the project is",
-        "# trusted: setup offers to mark it). `python aidw.py chat` passes the same values as flags.",
-        "",
-        f"model = {toml_value(orch['model']['model_id'])}",
-    ]
-    if orch["effort"]:
-        lines.append(f"model_reasoning_effort = {toml_value(orch['effort'])}")
-    lines += [
-        f"project_doc_max_bytes = {CODEX_DOC_MAX_BYTES}",
-        'approval_policy = "on-request"',
-        'sandbox_mode = "workspace-write"',
-        "",
-        "[sandbox_workspace_write]",
-        "network_access = true",
-        f"writable_roots = {toml_value([win(d) for d in code_dirs(cfg, ctx)])}",
-    ]
-    env = {**({k: str(v) for k, v in ctx.get("env", {}).items()} if ctx else {}), **codex_git_env(cfg, ctx)}
-    lines += ["", "# GIT_CONFIG_*: safe.directory for the Windows sandbox (see codex_git_env).",
-              "[shell_environment_policy.set]", *[f"{k} = {toml_value(v)}" for k, v in env.items()]]
-    if cfg["delegation"]["mode"] == "native":
-        lines += ["", "# Native subagents: the multi-agent v2 spawn_agent accepts model and effort per call.",
-                  "[features]", "multi_agent_v2 = true", "",
-                  "[agents]", "max_concurrent_threads_per_session = 4"]
-    for key, s in servers.items():
-        lines += ["", f"[mcp_servers.{key}]"]
-        lines += [f"{k} = {toml_value(v)}" for k, v in codex_mcp_table(s).items()]
-    return "\n".join(lines) + "\n"
 
 
 def sync_generated_dir(folder: Path, files: dict[str, str], ext: str, dry: bool, rep: Report) -> None:
@@ -2273,8 +2267,8 @@ def previous_runtime() -> dict:
 def workflow_files(ctx: dict | None) -> dict[str, Path]:
     """Available workflows: the core ones and those in contexts/<name>/workflows/, which replace same-named ones."""
     files = {f.stem: f for f in sorted(WORKFLOWS_DIR.glob("*.yaml"))}
-    if ctx and (ctx["dir"] / "workflows").is_dir():  # a context file with an old name replaces the new one
-        files.update({modern_name("workflow", f.stem): f for f in sorted((ctx["dir"] / "workflows").glob("*.yaml"))})
+    if ctx and (ctx["dir"] / "workflows").is_dir():
+        files.update({f.stem: f for f in sorted((ctx["dir"] / "workflows").glob("*.yaml"))})
     return dict(sorted(files.items()))
 
 
@@ -2301,6 +2295,7 @@ def build(cfg: dict, catalog: dict, rep: Report, ns: str = "", ref_dir: Path = G
     skills = available_skills(ctx, rep)
     resolved = resolve(cfg, catalog, ctx, skills, rep)
     routing = load_routing(rep, ctx)
+    check_execution(cfg, rep)
     if not resolved:
         return None
     attach_variants(resolved, routing, catalog, rep)
@@ -2325,20 +2320,12 @@ def build(cfg: dict, catalog: dict, rep: Report, ns: str = "", ref_dir: Path = G
             "modes_md": modes_md, "orchestrator_refs": refs}
 
 
-def apply(cfg: dict, catalog: dict, dry: bool, next_hint: bool = True) -> bool:
-    heading("Validating configuration" + (" (dry-run)" if dry else ""))
-    rep = Report()
-    b = build(cfg, catalog, rep)
-    if b is None:
-        print("\nFix the errors above and run again.")
-        return False
+def write_runtime(cfg: dict, b: dict, dry: bool, rep: Report) -> None:
+    """The run-time state under .aidw/ (no chat environment): runtime.json (read by the guard and the mods), each
+    agent's definition in .aidw/agents/ (the headless executor, `aidw.py delegate`) and, on Claude,
+    .aidw/claude-agents.json (`claude -p --agents`). Also creates the state folder."""
     ctx, resolved, servers = b["ctx"], b["resolved"], b["servers"]
     provider, mode = cfg["provider"]["name"], cfg["delegation"]["mode"]
-    rep.ok(f"valid configuration · provider {provider} · delegation {mode}"
-           + (f" · context {ctx['name']}" if ctx else ""))
-    prev = previous_runtime()
-
-    heading("State")
     sdir = state_dir(ctx)
     if not sdir.is_dir():
         if dry:
@@ -2346,95 +2333,15 @@ def apply(cfg: dict, catalog: dict, dry: bool, next_hint: bool = True) -> bool:
         else:
             sdir.mkdir(parents=True)
             rep.ok(f"created {rel(sdir)}/")
-
-    heading("Agents (.aidw/agents)")
-    files = {}
-    for role, g in b["agents"].items():
-        a = resolved[role]
-        files[a["name"]] = g["prompt"]
-        write_if_changed(GEN_AGENTS_DIR / f"{a['name']}.md", g["prompt"], dry, rep)
-        eff = a["effort"] or "—"
-        rep.info(f"{a['name']:<14} {role:<11} {a['model']['model_id']:<26} default effort {eff:<7} "
-                 f"~{len(g['prompt']) // 4:,} tokens of instructions")
-    if GEN_AGENTS_DIR.is_dir():
-        for f in GEN_AGENTS_DIR.glob("*.md"):
-            if f.stem not in files:
-                remove_generated(f, dry, rep, "agent renamed, disabled or removed")
-    refs = b["orchestrator_refs"]
-    sync_generated_dir(GEN_REF_DIR, {n: r["content"] for n, r in refs.items()}, ".md", dry, rep)
-    if refs:
-        rep.info(f"orchestrator references (read on demand): {', '.join(refs)}")
-
+    files = {resolved[role]["name"]: g["prompt"] for role, g in b["agents"].items()}
+    sync_generated_dir(GEN_AGENTS_DIR, files, ".md", dry, rep)
     if provider == "claude":
-        heading("Claude Code (CLAUDE.md, .claude/, .mcp.json)")
-        write_if_changed(CLAUDE_MD, b["orchestrator_md"], dry, rep)
         agents_json = {resolved[r]["name"]: claude_agent_entry(r, g["meta"], g["prompt"], ctx, servers,
                                                                resolved[r]["preload"])
                        for r, g in b["agents"].items()}
         write_if_changed(CLAUDE_AGENTS_JSON, json.dumps(agents_json, indent=2, ensure_ascii=False) + "\n", dry, rep)
-        subagents = {}
-        if mode == "native":
-            for role, g in b["agents"].items():
-                a = resolved[role]
-                for name, v in a["variants"].items():
-                    subagents[name] = render_claude_subagent(role, a, g["meta"], g["prompt"], v["effort"], name,
-                                                             ctx, servers, v["model"])
-                rep.info(f"subagents of {a['name']}: " + ", ".join(
-                    f"{n} ({v['model'].get('alias') or v['model']['key']}, {v['effort'] or 'no effort'})"
-                    for n, v in a["variants"].items()))
-        sync_generated_dir(CLAUDE_SUBAGENTS, subagents, ".md", dry, rep)
-        sync_generated_dir(CODEX_SUBAGENTS, {}, ".toml", dry, rep)
-        sync_skill_links(CLAUDE_SKILLS, b["skills"], dry, rep)
-        orch = resolved[ORCHESTRATOR]
-        ctx_perms = ctx.get("permissions", {}) if ctx else {}
-        managed = {
-            "allow": list(dict.fromkeys([*ctx_perms.get("allow", []), *delegate_allow_rules(),
-                                         *[f"mcp__{k}" for k, s in servers.items() if s.get("allow")]])),
-            "enabledMcpjsonServers": list(servers),
-            "ask": list(dict.fromkeys([*cfg["policies"]["ask"], *ctx_perms.get("ask", []),
-                                       *expand_git_ask(ctx_perms.get("git_ask", []))])),
-            "deny": list(dict.fromkeys([*cfg["policies"]["deny"], *ctx_perms.get("deny", [])])),
-            "additionalDirectories": code_dirs(cfg, ctx),  # projects + worktree root
-            "env": {k: str(v) for k, v in ctx.get("env", {}).items()} if ctx else {},
-        }
-        sync_claude_settings(managed, prev.get("claude_settings", {}), dry, rep)
-        sync_mcp_json(servers, prev.get("claude_settings", {}).get("enabledMcpjsonServers", []), dry, rep)
-        for path, why in ((AGENTS_MD, "claude provider"), (CODEX_CONFIG, "claude provider"),
-                          (CODEX_RULES, "claude provider")):
-            remove_generated(path, dry, rep, why)
-        if CODEX_SKILLS.is_dir():
-            sync_skill_links(CODEX_SKILLS, {}, dry, rep)
     else:
-        managed = {}
-        heading("Codex (AGENTS.md, .codex/, .agents/skills)")
-        write_if_changed(AGENTS_MD, b["orchestrator_md"], dry, rep)
-        size = len(b["orchestrator_md"].encode("utf-8"))
-        if size > CODEX_DOC_MAX_BYTES:
-            rep.warn(f"AGENTS.md has {size:,} bytes, above project_doc_max_bytes ({CODEX_DOC_MAX_BYTES:,}); "
-                     "Codex will cut off the end")
-        write_if_changed(CODEX_CONFIG, render_codex_config(resolved, cfg, ctx, servers), dry, rep)
-        ctx_perms = ctx.get("permissions", {}) if ctx else {}
-        git_ask = [["git", *sub.split()] for sub in ctx_perms.get("git_ask", [])]
-        ask_rules = [*cfg["policies"]["ask"], *ctx_perms.get("ask", []),
-                     *[f"Bash({' '.join(g)} *)" for g in git_ask]]
-        deny_rules = [*cfg["policies"]["deny"], *ctx_perms.get("deny", [])]
-        write_if_changed(CODEX_RULES, codex_rules(deny_rules, ask_rules), dry, rep)
-        roles = ({name: render_codex_role(resolved[r], g["meta"], g["prompt"], name, v["model"], v["effort"])
-                  for r, g in b["agents"].items() for name, v in resolved[r]["variants"].items()}
-                 if mode == "native" else {})
-        sync_generated_dir(CODEX_SUBAGENTS, roles, ".toml", dry, rep)
-        sync_generated_dir(CLAUDE_SUBAGENTS, {}, ".md", dry, rep)
-        sync_skill_links(CODEX_SKILLS, b["skills"], dry, rep)
-        for path, why in ((CLAUDE_MD, "codex provider"), (CLAUDE_AGENTS_JSON, "codex provider")):
-            remove_generated(path, dry, rep, why)
-        if CLAUDE_SKILLS.is_dir():
-            sync_skill_links(CLAUDE_SKILLS, {}, dry, rep)
-
-    for key, s in servers.items():
-        roles = ", ".join(s.get("agents", [])) or "all"
-        extra = " · authenticate once (OAuth)" if s.get("auth") == "oauth" else ""
-        rep.info(f"MCP {key:<16} {s['type']:<6} agents: {roles}{extra}")
-
+        remove_generated(CLAUDE_AGENTS_JSON, dry, rep, "codex provider")
     runtime = {
         "generated_by": "aidw.py apply",
         "root": ROOT.as_posix(),
@@ -2449,20 +2356,93 @@ def apply(cfg: dict, catalog: dict, dry: bool, next_hint: bool = True) -> bool:
                                                          ctx, servers)} if role in b["agents"] else {})}
                    for role, a in resolved.items()},
         "mcp": list(servers),
-        "claude_settings": managed if provider == "claude" else prev.get("claude_settings", {}),
         # for the Claude mods (delegation locks): each agent's subagent_types (Agents and effort table)
         "variants": variant_cells(resolved),
-        # the mod's side panel: on, unless the context turns it off ([mods] panel = false); without the
-        # files of a template, its tabs disappear
+        # the mod's side panel: on, unless the context turns it off ([mods] panel = false)
         "panel": bool(ctx.get("mods", {}).get("panel", True)) if ctx else True,
         # the context's outside steps, for the panel's progress bar
         "external_steps": [{k: s.get(k, "") for k in ("step", "name", "before", "who")}
                            for s in context_external_steps(ctx)],
     }
     write_if_changed(RUNTIME_FILE, json.dumps(runtime, indent=2, ensure_ascii=False) + "\n", dry, rep)
+
+
+def remove_project_mode(prev: dict, dry: bool, rep: Report) -> None:
+    """Removes what the old project mode generated at the AiDW root (plan v4, C1): CLAUDE.md, AGENTS.md, the
+    subagents and skill links of .claude/ and .codex/.agents, the Codex project config and rules, the rendered
+    references, and AiDW's own entries in .claude/settings.local.json and .mcp.json. Only files AiDW marked as
+    generated, and only the keys it recorded as its own: whatever the user wrote stays."""
+    for path in (CLAUDE_MD, AGENTS_MD, CODEX_CONFIG, CODEX_RULES):
+        remove_generated(path, dry, rep, "project mode removed: the product is the installed plugin")
+    for folder, ext in ((CLAUDE_SUBAGENTS, ".md"), (CODEX_SUBAGENTS, ".toml")):
+        sync_generated_dir(folder, {}, ext, dry, rep)
+    for folder in (CLAUDE_SKILLS, CODEX_SKILLS):
+        if folder.is_dir():
+            sync_skill_links(folder, {}, dry, rep)
+    if GEN_REF_DIR.is_dir():  # the rendered references carry no mark: the folder is AiDW's own
+        for f in GEN_REF_DIR.glob("*.md"):
+            if dry:
+                rep.info(f"(dry-run) remove {rel(f)}")
+            else:
+                f.unlink()
+                rep.ok(f"removed {rel(f)} (project mode removed)")
+    managed = prev.get("claude_settings") or {}
+    if managed and CLAUDE_SETTINGS.exists():
+        sync_claude_settings({"allow": [], "ask": [], "deny": [], "additionalDirectories": [],
+                              "enabledMcpjsonServers": [], "env": {}}, managed, dry, rep)
+    if managed.get("enabledMcpjsonServers") and MCP_JSON.exists():
+        remove_mcp_json_entries(managed["enabledMcpjsonServers"], dry, rep)
+    if dry:
+        return
+    for path, empty in ((CLAUDE_SETTINGS, {}), (MCP_JSON, {"mcpServers": {}})):
+        try:
+            if path.is_file() and json.loads(path.read_text(encoding="utf-8")) == empty:
+                path.unlink()
+                rep.ok(f"removed {rel(path)} (nothing of the user's left in it)")
+        except (OSError, json.JSONDecodeError):
+            pass
+    for folder in (CLAUDE_SUBAGENTS, CLAUDE_SKILLS, CODEX_SUBAGENTS, CODEX_RULES.parent, CODEX_CONFIG.parent,
+                   CODEX_SKILLS, CODEX_SKILLS.parent, GEN_REF_DIR):
+        if folder.is_dir() and not is_link(folder) and not any(folder.iterdir()):
+            folder.rmdir()
+
+
+def sync_runtime(cfg: dict, catalog: dict, dry: bool, rep: Report) -> bool:
+    """Validates the configuration and writes the run-time state (write_runtime); also cleans up the old project
+    mode and records the active context in state/config.json when an older config still held it."""
+    for hint in config_hints(catalog):
+        rep.info(f"config: {hint}")
+    prev = previous_runtime()
+    b = build(cfg, catalog, rep)
+    if b is None:
+        return False
+    ctx = b["ctx"]
+    rep.ok(f"valid configuration · provider {cfg['provider']['name']} · delegation {cfg['delegation']['mode']} · "
+           f"profile {cfg['execution']['profile']}" + (f" · context {ctx['name']}" if ctx else ""))
+    write_runtime(cfg, b, dry, rep)
+    remove_project_mode(prev, dry, rep)
+    if state_active_context() is None:
+        if dry:
+            rep.info(f"(dry-run) record the active context ({cfg['context']['active'] or 'none'}) in "
+                     f"{rel(CONFIG_STATE_FILE)}")
+        else:
+            save_config_state(cfg)
+            rep.ok(f"active context ({cfg['context']['active'] or 'none'}) recorded in {rel(CONFIG_STATE_FILE)}")
+    return True
+
+
+def apply(cfg: dict, catalog: dict, dry: bool, next_hint: bool = True) -> bool:
+    """Validates aidw.config.toml, the context and every prompt, and writes only the run-time state under .aidw/
+    (sync_runtime). It no longer generates a chat environment at the root: the product is the plugin (`install`)
+    and the Codex global install (`install --provider codex`)."""
+    heading("Validating configuration" + (" (dry-run)" if dry else ""))
+    rep = Report()
+    if not sync_runtime(cfg, catalog, dry, rep):
+        print("\nFix the errors above and run again.")
+        return False
     print(f"\nDone{' (nothing was changed: dry-run)' if dry else ''}"
           f"{f' with {len(rep.warnings)} warning(s)' if rep.warnings else ''}."
-          + (" Open a new chat at the AiDW root." if next_hint else ""))
+          + (" Next: `python aidw.py install` (and `--provider codex` for Codex), then a new chat." if next_hint else ""))
     return True
 
 
@@ -2723,8 +2703,8 @@ def build_plugin(cfg: dict, catalog: dict, rep: Report) -> dict | None:
         rep.error("the plugin install is Claude's; for Codex use `install --provider codex` (agents and skills)")
         return None
     if cfg["delegation"]["mode"] != "native":
-        rep.error('the global install uses native subagents: use [delegation] mode = "native" '
-                  "(headless mode is still available through `apply`, at the AiDW root)")
+        rep.error('the global install uses native subagents: use [delegation] mode = "native" (headless stays '
+                  "only as the executor, `aidw.py delegate`, whose inputs `apply` writes under .aidw/)")
         return None
     ctx = load_context(cfg, rep)
     plugin = plugin_name(ctx)
@@ -2839,7 +2819,8 @@ def global_managed_settings(cfg: dict, ctx: dict | None, servers: dict) -> dict:
     forms = {"Bash": list(dict.fromkeys([f'"{posix}"', posix, f'"{windows}"', gitbash])),
              "PowerShell": list(dict.fromkeys([f'"{posix}"', posix, f'"{windows}"', windows]))}
     aidw_rules = [f"{tool}(python {form} {sub})" for tool, tool_forms in forms.items() for form in tool_forms
-                  for sub in ("record *", "show", "doctor", "project *", "demand *", "session *", "worktree *",
+                  for sub in ("record *", "status", "status *", "doctor", "project *", "demand *", "session *",
+                              "worktree *",
                               "context *", "kb *")]
     return {
         "allow": list(dict.fromkeys([*perms.get("allow", []), *aidw_rules,
@@ -3758,7 +3739,7 @@ def demand_set(cfg: dict, demand: str, step: str = "", status: str = "", title: 
     if not DEMAND_RE.match(demand):
         return {"ok": False, "error": f"invalid demand id {demand!r} (use lowercase letters, digits and -)"}
     outside = [s["step"] for s in context_external_steps(ctx)]
-    if step and step not in ACTIONS and step not in LEGACY_STEPS and step not in outside and step != "UNDERSTAND":
+    if step and step not in ACTIONS and step not in outside and step != "UNDERSTAND":
         return {"ok": False, "error": f"unknown step {step!r} (use UNDERSTAND, a NEXT ACTION action or an "
                                       "outside step of the context)"}
     for item in extra_steps or []:
@@ -3792,7 +3773,6 @@ def demand_set(cfg: dict, demand: str, step: str = "", status: str = "", title: 
     for key, value in (("status", status), ("title", title), ("note", note), ("summary", summary.strip())):
         if value:
             data[key] = value
-    data.pop("mode", None)  # the session mode (auto/interactive) was dropped in flow v3
     for name, number in pr_map.items():
         repo = next((r for r in data.get("repos", []) if name in (
             Path(r.get("repo") or "").name.lower(), Path(r.get("path") or "").name.lower())), None)
@@ -4023,7 +4003,7 @@ def is_aidw_hook_group(g: dict) -> bool:
 
 
 def remove_codex_hooks(data: dict) -> dict:
-    """Removes from hooks.json the groups that old AiDW installs added (the user's own stay)."""
+    """Removes from hooks.json the groups that old AiDW installs added (the user's own stay; `migrate`)."""
     hooks = data.setdefault("hooks", {})
     for event in list(hooks):
         hooks[event] = [g for g in hooks[event] if not is_aidw_hook_group(g)]
@@ -4032,33 +4012,6 @@ def remove_codex_hooks(data: dict) -> dict:
     if not hooks:
         data.pop("hooks")
     return data
-
-
-def remove_legacy_codex(dry: bool, rep: Report) -> None:
-    """Old installs put the `aidw` profile, the AiDW rules and hooks into Codex; today's install is only agents and
-    skills. Removes the profile (an AiDW file) and the AiDW groups in hooks.json; the rules go away through the
-    manifest, like any file that is no longer generated."""
-    if CODEX_PROFILE.is_file() and is_generated(CODEX_PROFILE.read_text(encoding="utf-8", errors="replace")):
-        rep.info(f"old profile {CODEX_PROFILE.name} removed (the Codex install is only agents and skills)")
-        if not dry:
-            CODEX_PROFILE.unlink()
-    if not CODEX_HOOKS_FILE.is_file():
-        return
-    try:
-        data = json.loads(CODEX_HOOKS_FILE.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        rep.warn(f"{CODEX_HOOKS_FILE} is not valid JSON; remove the AiDW hooks by hand, if any")
-        return
-    if not any(is_aidw_hook_group(g) for gs in data.get("hooks", {}).values() for g in gs):
-        return
-    rep.info(f"old AiDW hooks removed from {CODEX_HOOKS_FILE.name}")
-    if dry:
-        return
-    data = remove_codex_hooks(data)
-    if data:
-        CODEX_HOOKS_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    else:
-        CODEX_HOOKS_FILE.unlink()
 
 
 def codex_multi_agent_enabled() -> bool:
@@ -4176,7 +4129,6 @@ def install_codex(cfg: dict, catalog: dict, dry: bool, force: bool) -> bool:
                 Path(k).unlink()
     if not dry:  # folders of skills no longer generated (e.g. aidw-lev → aidw-survey) are not left empty
         remove_empty_codex_dirs(old.get("files", {}))
-    remove_legacy_codex(dry, rep)
     agents = sum(1 for k in files if k.parent == CODEX_AGENTS_HOME)
     skills = len({k.relative_to(CODEX_SKILLS_HOME).parts[0] for k in files if CODEX_SKILLS_HOME in k.parents})
     rep.ok(f"{agents} agents in {CODEX_AGENTS_HOME}, {skills} skills in {CODEX_SKILLS_HOME} "
@@ -4209,7 +4161,6 @@ def uninstall_codex(dry: bool) -> bool:
             rep.warn(f"{k} was changed outside AiDW; kept")
         elif not dry:
             path.unlink()
-    remove_legacy_codex(dry, rep)
     if not dry:
         remove_empty_codex_dirs(old.get("files", {}))
         manifest.pop("codex")
@@ -4238,7 +4189,8 @@ def check_codex_install(rep: Report, cfg: dict, catalog: dict) -> None:
     else:
         rep.ok(f"{len(old.get('files', {}))} AiDW files in Codex (agents and skills), up to date")
     if CODEX_PROFILE.is_file() or CODEX_GLOBAL_RULES.is_file():
-        rep.warn("leftovers of an old install in Codex (AiDW profile, rules or hooks): run install to remove them")
+        rep.warn("leftovers of an old install in Codex (AiDW profile or rules): run `python aidw.py migrate "
+                 "--apply` and install to remove them")
     if codex_multi_agent_enabled():
         rep.ok("multi_agent_v2 on in ~/.codex/config.toml")
     else:
@@ -4370,7 +4322,7 @@ def status_data(cfg: dict, catalog: dict) -> dict:
                              f"`aidw.py demand set {e['demand']} --status active` or `worktree remove`")
     notes_dir = kb_dir(ctx) / KB_TYPES["demanda"] if kb_dir(ctx) else None
     for d in demand_list(cfg) if notes_dir else []:
-        if (d["status"] == "done" and any(f for n in legacy_names("artifact", "learnings-") for f in Path(d["folder"]).glob(n + "*.md"))
+        if (d["status"] == "done" and any(Path(d["folder"]).glob("learnings-*.md"))
                 and not (notes_dir / f"{d['id']}.md").is_file()):
             attention.append(f"finished demand {d['id']} has learnings that did not go to the knowledge "
                              "base: run `/aidw:done` in one of its sessions")
@@ -4378,6 +4330,7 @@ def status_data(cfg: dict, catalog: dict) -> dict:
         attention.append(f"the plugin was installed with context {claude.get('context')!r} and the active one is "
                          f"{ctx['name']!r}: `aidw.py install`")
     return {"context": {"name": ctx["name"], "description": ctx["description"]} if ctx else None,
+            "execution": {"profile": cfg["execution"]["profile"], "providers": execution_providers(cfg)},
             "state_dir": state_dir(ctx).as_posix(), "claude": claude, "codex": codex, "demands": demands,
             "attention": attention}
 
@@ -4389,6 +4342,8 @@ def status_command(cfg: dict, catalog: dict, as_json: bool) -> int:
         return 0
     ctx = data["context"]
     print(f"AiDW — context {ctx['name']}: {ctx['description']}" if ctx else "AiDW — no active context")
+    ex = data["execution"]
+    print(f"Execution profile: {ex['profile']} · providers: {', '.join(ex['providers'])}")
     rep = Report()
     heading("Install")
     c = data["claude"]
@@ -4475,8 +4430,9 @@ def context_list(cfg: dict) -> list[dict]:
     return [context_status(cfg, n) for n in list_contexts()]
 
 
-def context_check(cfg: dict, catalog: dict, name: str) -> dict:
-    """Validates a context as if it were active: full build, its own repository, an exclusive state folder."""
+def context_check(cfg: dict, catalog: dict, name: str, fetch: bool = False) -> dict:
+    """Validates a context as if it were active: full build, its own repository, an exclusive state folder and its
+    upstreams (`fetch` refreshes their remote refs first: `context check`; `context use` does not fetch)."""
     if name not in list_contexts():
         return {"ok": False, "errors": [f"context {name!r} does not exist in {rel(CONTEXTS_DIR)}/"], "warnings": []}
     test_cfg = json.loads(json.dumps(cfg))
@@ -4488,7 +4444,7 @@ def context_check(cfg: dict, catalog: dict, name: str) -> dict:
     kb = kb_check(ctx)
     errors += [f"knowledge base: {e}" for e in kb["errors"]]
     warnings += [f"knowledge base: {w}" for w in kb["warnings"]]
-    warnings += upstream_check(ctx)
+    warnings += upstream_check(ctx, fetch=fetch)
     st = context_status(cfg, name)
     if not st.get("git"):
         warnings.append(f"{rel(CONTEXTS_DIR / name)} is not its own Git repository (run `git init` in it)")
@@ -4551,7 +4507,8 @@ def upstream_check(ctx: dict | None, fetch: bool = False) -> list[str]:
 
 
 def upstream_command(cfg: dict, args: argparse.Namespace) -> int:
-    """`context upstream`: fetches and checks the active context's upstreams (cheap; run at the start of a demand)."""
+    """`context check --upstream`: fetches and checks the active context's upstreams (cheap; run at the start of a
+    demand)."""
     ctx = load_context(cfg, Report(quiet=True))
     warnings = upstream_check(ctx, fetch=not args.no_fetch)
     names = list((ctx or {}).get("upstream", {}))
@@ -4568,19 +4525,17 @@ def upstream_command(cfg: dict, args: argparse.Namespace) -> int:
 
 
 def set_active_context(name: str) -> None:
-    """Changes only the `active` line of the [context] section of aidw.config.toml (the comments stay)."""
-    text = CONFIG_FILE.read_text(encoding="utf-8")
-    pattern = re.compile(r"(^\[context\][^\[]*?^active\s*=\s*)\"[^\"]*\"", re.M | re.S)
-    if pattern.search(text):
-        text = pattern.sub(lambda m: m.group(1) + json.dumps(name), text, count=1)
-    else:
-        text = text.rstrip("\n") + f"\n\n[context]\nactive = {json.dumps(name)}\n"
-    CONFIG_FILE.write_text(text, encoding="utf-8", newline="\n")
+    """Records the active context in state/config.json; aidw.config.toml is not touched (plan v4, C4)."""
+    save_config_state({"context": {"active": name}})
 
 
 def context_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     action = args.ctx_action
-    if action == "upstream":
+    if action == "check" and args.upstream:
+        if args.name and args.name != cfg["context"]["active"]:
+            print(f"[error] --upstream checks the active context ({cfg['context']['active'] or 'none'}), "
+                  f"not {args.name!r}")
+            return 1
         return upstream_command(cfg, args)
     if action == "list":
         items = context_list(cfg)
@@ -4603,7 +4558,8 @@ def context_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         print(f"\nActive: {cfg['context']['active'] or 'none'}")
         return 0
     if action == "check":
-        result = context_check(cfg, catalog, args.name)
+        args.name = args.name or cfg["context"]["active"]
+        result = context_check(cfg, catalog, args.name, fetch=not args.no_fetch)
     elif action == "create":
         name = args.name.strip().lower()
         if not SLUG_RE.match(name) or name in RESERVED_NAMES:
@@ -4634,9 +4590,14 @@ def context_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
             with contextlib.redirect_stdout(out):
                 applied = apply(new_cfg, catalog, dry=False)
                 installed = None
-                if applied and load_manifest() and not args.skip_install:
-                    installed = install(new_cfg, catalog, dry=False, force=False, skip_cli=args.skip_cli)
-            if not applied:  # aidw.config.toml never stays pointing to an environment that was not generated
+                manifest = load_manifest()
+                if applied and manifest and not args.skip_install:  # reinstall what is installed, as it is
+                    installed = True
+                    if manifest.get("plugins"):
+                        installed = install(new_cfg, catalog, dry=False, force=False, skip_cli=args.skip_cli)
+                    if manifest.get("codex"):
+                        installed = install_codex(new_cfg, catalog, dry=False, force=False) and installed
+            if not applied:  # the active context never stays pointing to an environment that was not generated
                 set_active_context(previous)
             result = {"ok": applied and installed is not False,
                       "errors": [] if applied else [f"apply failed; active context kept as {previous!r}"],
@@ -4941,7 +4902,7 @@ CHECKLIST_CANDIDATE_RE = re.compile(r"^##\s+(?:Checklist candidate|Candidat[ao] 
 
 # The answered questions of a survey, a refinement or an explanation: the `**Answered on <dd/mm>**` group of its
 # open questions (survey-, refine-, explain-), one line each with the answer and who decided.
-ANSWERED_FILE_RE = re.compile(r"^(?:survey|levantamento|refine|explain)-.*\.md$", re.I)
+ANSWERED_FILE_RE = re.compile(r"^(?:survey|refine|explain)-.*\.md$", re.I)
 ANSWERED_GROUP_RE = re.compile(r"^\s*\*\*(?:Answered|Respondidas?)\b[^*]*\*\*\s*$", re.I)
 
 
@@ -4973,7 +4934,7 @@ def md_section(text: str, heading: re.Pattern) -> str:
 
 
 # Effort of a demand, for the calibration of the survey's rubric (`kb collect` → `/aidw:done`)
-EFFORT_DEV_START = {"EXPLORE", "PLAN", "SPEC", "IMPLEMENT"}       # the development starts at one of these
+EFFORT_DEV_START = {"EXPLORE", "PLAN", "IMPLEMENT"}       # the development starts at one of these
 EFFORT_PR = {"PR", "CODE_REVIEW"}                                  # the PR is open
 EFFORT_OUTSIDE = {"CODE_REVIEW", "QA_TEST", "UX_VALIDATION"}       # with the team, the QA or the UX
 EFFORT_NOT_DEV = {"UNDERSTAND", "ESTIMATE", "FINAL_REVIEW", "DONE", *EFFORT_OUTSIDE}
@@ -5010,7 +4971,7 @@ def demand_effort(folder: Path) -> dict | None:
     (`demand.json`), the agents' durations (metrics.md) and the orchestrator's turns by step
     (orchestrator-metrics.md) — next to the survey's estimate. None when the demand had no survey or never got to
     development."""
-    survey = next((f for p in legacy_names("artifact", "survey-") for f in sorted(folder.glob(f"{p}*.md"))), None)
+    survey = next(iter(sorted(folder.glob("survey-*.md"))), None)
     try:
         history = json.loads((folder / "demand.json").read_text(encoding="utf-8")).get("history") or []
     except (OSError, ValueError):
@@ -5036,7 +4997,7 @@ def demand_effort(folder: Path) -> dict | None:
     # the agents: rows from the development's first day, without the survey's own exploration
     dev_day, pr_day = when[start][:10], when[end][:10]
     agents_to_pr = agents_after = 0
-    metrics = demand_file(folder, "metrics.md")
+    metrics = folder / "metrics.md"
     rows = md_table(metrics.read_text(encoding="utf-8")) if metrics.exists() else []
     for r in rows:
         day = cell(r, "date", "data")[:10]
@@ -5049,7 +5010,7 @@ def demand_effort(folder: Path) -> dict | None:
             agents_to_pr += secs
     # the orchestrator: its turns by step, only the development's steps (the survey's and the outside ones apart)
     orch, measured = 0, False
-    om = demand_file(folder, "orchestrator-metrics.md")
+    om = folder / ORCH_METRICS
     if om.exists():
         text = om.read_text(encoding="utf-8")
         m = re.search(r"^##\s+(?:By step|Por etapa)\s*$", text, re.M)
@@ -5104,7 +5065,7 @@ def kb_collect(ctx: dict | None, demand: str, out) -> int:
     if not folder.is_dir():
         return out({"ok": False, "errors": [f"demand folder does not exist: {folder.as_posix()}"]},
                    [f"[error] demand folder does not exist: {folder.as_posix()}"])
-    skip = ("collect-", *legacy_names("file", "metrics.md"), *legacy_names("file", "orchestrator-metrics.md"))
+    skip = ("collect-", "metrics.md", ORCH_METRICS)
     files = sorted(f for f in folder.glob("*.md") if not f.name.startswith(skip))
     parts: list[str] = []
     sources: list[str] = []
@@ -5308,16 +5269,8 @@ def codex_limits() -> str:
     return "Codex limits ?"
 
 
-METRICS_LEVEL_RE = re.compile(r"^\|\s*(?:Date|Data)\s*\|.*\|\s*(?:Level|N[ií]vel)\s*\|", re.M | re.I)
-
-
-def metrics_has_level(text: str) -> bool:
-    """A metrics.md from before flow v3 has a Level column (`| Date | Agent | Level | …`); new files do not."""
-    return bool(METRICS_LEVEL_RE.search(text))
-
-
 def append_metrics(demand: Path, row: dict) -> None:
-    f = demand_file(demand, "metrics.md")
+    f = demand / "metrics.md"
     head = ("| Date | Agent | Model | Effort | Label | State | Turns or tools | Duration | Input tokens "
             "(with cache) | Output tokens | Cost (USD) | Plan limits |\n"
             "|---|---|---|---|---|---|---|---|---|---|---|---|\n")
@@ -5326,9 +5279,7 @@ def append_metrics(demand: Path, row: dict) -> None:
     def num(v) -> str:
         return f"{v:,}" if isinstance(v, int) else "—"
 
-    # an old file keeps its Level column, so its rows stay aligned
-    level = "— | " if f.exists() and metrics_has_level(f.read_text(encoding="utf-8", errors="replace")) else ""
-    line = (f"| {row['date']} | {row['agent']} | {level}{row['model']} | {row['effort'] or '—'} | "
+    line = (f"| {row['date']} | {row['agent']} | {row['model']} | {row['effort'] or '—'} | "
             f"{row['label']} | {row['state']} | {num(row['turns'])} | {row['duration_s']}s | "
             f"{num(row['tokens_in'])} | {num(row['tokens_out'])} | {cost} | {row['limits']} |\n")
     if not f.exists():
@@ -5344,18 +5295,16 @@ def append_metrics(demand: Path, row: dict) -> None:
 def recorded_by_mod(demand: Path, row: dict) -> dict | None:
     """The delegation the aidw-mods mod already recorded (with the numbers) among the last lines of metrics.md: a
     `record` without numbers would repeat the line, empty. Returns its turns, duration and tokens."""
-    f = demand_file(demand, "metrics.md")
+    f = demand / "metrics.md"
     if not f.exists():
         return None
     text = f.read_text(encoding="utf-8")
-    o = 1 if metrics_has_level(text) else 0  # the old Level column shifts the cells after Agent
     rows = [r for r in text.splitlines() if r.startswith("| 2")][-3:]
     for r in reversed(rows):
         c = [x.strip() for x in r.strip().strip("|").split("|")]
-        if len(c) >= 9 + o and c[0] == row["date"] and c[1] == row["agent"] and c[4 + o] == row["label"] \
-                and c[8 + o] != "—":
+        if len(c) >= 9 and c[0] == row["date"] and c[1] == row["agent"] and c[4] == row["label"] and c[8] != "—":
             num = lambda v: int(v.replace(",", "")) if v.replace(",", "").isdigit() else None
-            return {"turns": num(c[6 + o]), "duration_s": num(c[7 + o].rstrip("s")) or 0, "tokens_in": num(c[8 + o])}
+            return {"turns": num(c[6]), "duration_s": num(c[7].rstrip("s")) or 0, "tokens_in": num(c[8])}
     return None
 
 
@@ -5369,7 +5318,7 @@ ORCH_METRICS = "orchestrator-metrics.md"
 ORCH_COLS = ("Session", "Started", "Updated", "Model", "Turns", "Duration", "Input", "Cache written",
              "Cache read", "Output", "Equiv. cost (USD)")
 STEP_COLS = ("Step", "Turns", "Duration", "Input", "Cache written", "Cache read", "Output", "Equiv. cost (USD)")
-NO_STEP = "NO_STEP"   # turns before any step was recorded (old files: SEM_ETAPA)
+NO_STEP = "NO_STEP"   # turns before any step was recorded
 
 
 def api_cost(model: str, tokens_in: int, cache_write: int, cache_read: int, tokens_out: int) -> float | None:
@@ -5383,7 +5332,7 @@ def api_cost(model: str, tokens_in: int, cache_write: int, cache_read: int, toke
 def record_orchestrator(args: argparse.Namespace) -> int:
     """Adds one turn of the main chat (the orchestrator) to the session-and-model row of the orchestrator metrics
     file."""
-    f = demand_file(Path(args.demand).resolve(), ORCH_METRICS)
+    f = Path(args.demand).resolve() / ORCH_METRICS
     session, model = args.session[:8], args.model or "?"
     rows: list[list[str]] = []
     steps: list[list[str]] = []
@@ -5393,7 +5342,7 @@ def record_orchestrator(args: argparse.Namespace) -> int:
             if len(cells) == len(ORCH_COLS) and re.fullmatch(r"[0-9a-f-]{4,}", cells[0]):
                 rows.append(cells)
             elif len(cells) == len(STEP_COLS) and re.fullmatch(r"[A-Z][A-Z_]*", cells[0]):
-                steps.append([NO_STEP if cells[0] == "SEM_ETAPA" else cells[0], *cells[1:]])
+                steps.append(cells)
 
     def num(s: str) -> int:
         return int(re.sub(r"\D", "", s) or 0)
@@ -5517,8 +5466,7 @@ def record(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         effort = a["effort"]
     if not model.get("efforts"):
         effort = ""
-    # flow v3 has no levels: `level` only fills the Level column of an old metrics.md
-    row = {"date": date.today().isoformat(), "agent": a["name"], "level": args.level or "—", "model": model["model_id"],
+    row = {"date": date.today().isoformat(), "agent": a["name"], "model": model["model_id"],
            "effort": effort, "label": args.label, "state": args.state or "missing_state", "turns": None,
            "duration_s": round((args.duration_ms or 0) / 1000), "tokens_in": args.tokens,
            "tokens_out": None, "cost_usd": None, "limits": "—"}
@@ -5631,8 +5579,6 @@ def codex_role_overrides(role: str, ctx: dict | None, servers: dict) -> list[str
     for key, s in servers.items():
         if key in mine:
             out += ["-c", f"mcp_servers.{key}={toml_value(codex_mcp_table(s))}"]
-        elif codex_trusted():  # only exists in the project config when the project is trusted
-            out += ["-c", f"mcp_servers.{key}.enabled=false"]
     blocked: dict[str, list[str]] = {}
     ctx_agent = ctx.get("agents", {}).get(role, {}) if ctx else {}
     for t in ctx_agent.get("disallowed_tools", []):
@@ -5743,9 +5689,9 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         rep.error(f"CLI `{provider}` not found in PATH")
     gen = GEN_AGENTS_DIR / f"{a['name']}.md" if a else None
     if gen and not gen.exists():
-        rep.error(f"{rel(gen)} does not exist — run `python aidw.py apply`")
+        rep.error(f"{rel(gen)} does not exist — run `python aidw.py apply` (or `install`)")
     if provider == "claude" and not CLAUDE_AGENTS_JSON.exists():
-        rep.error(f"{rel(CLAUDE_AGENTS_JSON)} does not exist — run `python aidw.py apply`")
+        rep.error(f"{rel(CLAUDE_AGENTS_JSON)} does not exist — run `python aidw.py apply` (or `install`)")
     if rep.errors:
         print(json.dumps({"state": "environment_blocked", "error": "; ".join(rep.errors)}, ensure_ascii=False))
         return 2
@@ -5777,7 +5723,7 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     (demand / f"{base}.md").write_text(f"{head}\n\n{res['text']}", encoding="utf-8", newline="\n")
     output = final_json(res["text"])
     state = (output or {}).get("state") or ("implementation_failed" if not res["ok"] else "missing_state")
-    row = {"date": date.today().isoformat(), "agent": a["name"], "level": "—", "model": model["model_id"],
+    row = {"date": date.today().isoformat(), "agent": a["name"], "model": model["model_id"],
            "effort": effort, "label": label, "state": state, "turns": res["turns"],
            "duration_s": res["duration_s"], "tokens_in": res["tokens_in"], "tokens_out": res["tokens_out"],
            "cost_usd": res["cost_usd"], "limits": res["limits"]}
@@ -5865,8 +5811,8 @@ def check_mcp(cfg: dict, ctx: dict | None, rep: Report) -> None:
         for key, s in project.items():
             status = servers.get(key)
             if status is None:
-                rep.warn(f"MCP {key} does not show up in `claude mcp list` — run `apply` and open Claude Code "
-                         "at the root")
+                rep.warn(f"MCP {key} does not show up in `claude mcp list` — `python aidw.py install --mcp` "
+                         "registers it (user scope)")
             elif "connected" in status.lower():
                 rep.ok(f"MCP {key} connected")
             elif s.get("auth") == "oauth":
@@ -5876,7 +5822,7 @@ def check_mcp(cfg: dict, ctx: dict | None, rep: Report) -> None:
     else:
         for key, s in project.items():
             extra = " (OAuth: `codex mcp login " + key + "`)" if s.get("auth") == "oauth" else ""
-            rep.info(f"MCP {key}: passed by AiDW to each agent and in .codex/config.toml{extra}")
+            rep.info(f"MCP {key}: register it in Codex (`codex mcp add`) for the agents to use it{extra}")
     hints = ctx.get("mcp", {}) if ctx else {}
     for name in required:
         if name not in servers:
@@ -5886,15 +5832,6 @@ def check_mcp(cfg: dict, ctx: dict | None, rep: Report) -> None:
                      f"            {hint}")
         else:
             rep.ok(f"MCP {name} registered in {provider} (required by the context)")
-
-
-def codex_trusted() -> bool:
-    try:
-        text = (CODEX_HOME / "config.toml").read_text(encoding="utf-8")
-    except OSError:
-        return False
-    key = str(ROOT).lower()
-    return any(key in line.lower() and "projects" in line for line in text.splitlines())
 
 
 def claude_login() -> bool | None:
@@ -5954,11 +5891,6 @@ def check_provider(provider: str, cfg: dict, resolved: dict, rep: Report) -> Non
         else:
             rep.error("this Codex version does not have multi_agent_v2 — update Codex or use "
                       '[delegation] mode = "headless"')
-    if codex_trusted():
-        rep.ok("project marked as trusted in Codex (.codex/config.toml applies in the app)")
-    else:
-        rep.info("project not marked as trusted in Codex: .codex/config.toml only applies through "
-                 "`python aidw.py chat` (setup offers to mark it)")
 
 
 def inside_git_repo(path: Path) -> bool:
@@ -6050,17 +5982,20 @@ def doctor(cfg: dict, catalog: dict) -> bool:
     if shutil.which("codex") or load_manifest().get("codex"):
         check_codex_install(rep, cfg, catalog)
 
-    heading("Generated environment")
+    heading("Configuration and run-time state (.aidw)")
+    rep.info(f"execution profile {cfg['execution']['profile']} · providers {', '.join(execution_providers(cfg))}")
+    for hint in config_hints(catalog):
+        rep.info(f"config: {hint}")
     pending = pending_apply(cfg, catalog)
     if pending is None:
-        rep.error("the configuration has errors — run `python aidw.py apply` to see which")
+        rep.error("the configuration has errors — run `python aidw.py apply --dry-run` to see which")
     elif not RUNTIME_FILE.exists():
-        rep.warn("environment not generated yet — run `python aidw.py apply`")
+        rep.warn("run-time state not written yet — run `python aidw.py install` (or `apply`)")
     elif pending:
-        rep.warn(f"{pending} file(s) out of date relative to the sources — run `python aidw.py apply` "
-                 "and open a new chat")
+        rep.warn(f"{pending} item(s) of the run-time state out of date relative to the sources (or leftovers of "
+                 "the old project mode at the root) — run `python aidw.py install` (or `apply`)")
     else:
-        rep.ok(f"up to date with the sources ({PROVIDER_LABEL[cfg['provider']['name']]}, "
+        rep.ok(f"run-time state up to date with the sources ({PROVIDER_LABEL[cfg['provider']['name']]}, "
                f"delegation {cfg['delegation']['mode']})")
 
     heading("Result")
@@ -6150,51 +6085,6 @@ def offer_mcp_registration(cfg: dict) -> None:
             subprocess.run(shell)
 
 
-def offer_codex_trust(cfg: dict) -> None:
-    if cfg["provider"]["name"] != "codex" or codex_trusted():
-        return
-    heading("Codex: trusted project")
-    print(f"  Marking {ROOT} as trusted in ~/.codex/config.toml makes the Codex app/CLI use the AiDW\n"
-          "  .codex/config.toml (model, effort, network, MCPs) even without `python aidw.py chat`.")
-    if confirm("  Mark it now?", True):
-        entry = f"\n[projects.'{str(ROOT).lower()}']\ntrust_level = \"trusted\"\n"
-        CODEX_HOME.mkdir(parents=True, exist_ok=True)
-        with (CODEX_HOME / "config.toml").open("a", encoding="utf-8", newline="\n") as fh:
-            fh.write(entry)
-        print("  Done.")
-
-
-def chat(cfg: dict, catalog: dict) -> int:
-    rep = Report()
-    b = build(cfg, catalog, rep)
-    if b is None:
-        return 1
-    provider = cfg["provider"]["name"]
-    if not shutil.which(provider):
-        print(f"CLI `{provider}` not found.")
-        return 1
-    orch = b["resolved"][ORCHESTRATOR]
-    if provider == "claude":
-        cmd = [shutil.which("claude")]  # permissions come from .claude/settings.local.json; model and effort are the chat's
-    else:
-        cmd = [shutil.which("codex"), "-C", str(ROOT), "-m", orch["model"]["model_id"],
-               "-c", f"project_doc_max_bytes={CODEX_DOC_MAX_BYTES}", "-s", "workspace-write",
-               "-a", "on-request", "-c", "sandbox_workspace_write.network_access=true"]
-        if orch["effort"]:
-            cmd += ["-c", f'model_reasoning_effort="{orch["effort"]}"']
-        if cfg["delegation"]["mode"] == "native":
-            cmd += ["--enable", "multi_agent_v2"]
-        for key, s in b["servers"].items():  # without a trusted project, .codex/config.toml does not load
-            cmd += ["-c", f"mcp_servers.{key}={toml_value(codex_mcp_table(s))}"]
-        for k, v in codex_git_env(cfg, b["ctx"]).items():
-            cmd += ["-c", f"shell_environment_policy.set.{k}={toml_value(v)}"]
-        for d in code_dirs(cfg, b["ctx"]):
-            if Path(d).is_dir():
-                cmd += ["--add-dir", win(d)]
-    print(f"Opening the orchestrator: {' '.join(Path(cmd[0]).stem if i == 0 else c for i, c in enumerate(cmd))}")
-    return subprocess.run(cmd, cwd=ROOT).returncode
-
-
 def show(cfg: dict, catalog: dict) -> None:
     rep = Report()
     ctx = load_context(cfg, rep)
@@ -6208,10 +6098,316 @@ def show(cfg: dict, catalog: dict) -> None:
         status = "" if a["enabled"] else "  (disabled)"
         print(f"  {a['name']:<16} {a['display']:<16} {role:<13} {a['model']['model_id']:<26} "
               f"{a['effort'] or '—':<8} {kind}{status}")
-    print(f"\n  State: {state_dir(ctx).as_posix()}")
+    print(f"\n  Execution profile: {cfg['execution']['profile']} · providers: {', '.join(execution_providers(cfg))}")
+    print(f"  State: {state_dir(ctx).as_posix()}")
     inherited = bool(ctx) and not (ctx.get("language") or "").strip()
     print(f"  Language: UI {language_label(ui_language(cfg))}; demand artifacts "
           f"{language_label(context_language(cfg, ctx))}" + (" (inherited from the UI)" if inherited else ""))
+
+
+# ---------------------------------------------------------------------------
+# aidw.py migrate [--apply]: the one-shot migration of the old names (MIGRATE_* tables). Dry run by default.
+# ---------------------------------------------------------------------------
+
+class Migration:
+    """Collects (and, with `apply`, makes) the changes; each one is printed as `[kind] path: what`."""
+
+    def __init__(self, apply: bool) -> None:
+        self.apply = apply
+        self.changes: list[tuple[str, str, str]] = []
+
+    def note(self, kind: str, path: Path, what: str) -> None:
+        self.changes.append((kind, rel(path), what))
+        print(f"  [{kind}] {rel(path)}: {what}")
+
+    def read(self, path: Path) -> str | None:
+        """The text of a file to rewrite; a file that is not UTF-8 is left alone (rewriting it would lose bytes)."""
+        try:
+            return path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            self.note("skipped", path, "not UTF-8: left as it is")
+            return None
+
+    def write(self, path: Path, old: str, new: str, kind: str, what: str) -> None:
+        if old == new:
+            return
+        self.note(kind, path, what)
+        if self.apply:
+            path.write_text(new, encoding="utf-8", newline="\n")
+
+    def rename(self, src: Path, dst: Path, kind: str) -> bool:
+        if dst.exists():
+            self.note("conflict", src, f"{dst.name} already exists: kept both, merge them by hand")
+            return False
+        self.note(kind, src, f"{src.name} → {dst.name}")
+        if self.apply:
+            os.replace(src, dst)
+        return True
+
+
+def replace_quoted(text: str, names: dict[str, str], line_re: re.Pattern) -> tuple[str, list[str]]:
+    """`"old"` → `"new"` on the lines that match `line_re`; returns the pairs changed."""
+    pairs: list[str] = []
+
+    def fix(line: str) -> str:
+        if not line_re.match(line):
+            return line
+        for old, new in names.items():
+            if f'"{old}"' in line:
+                line = line.replace(f'"{old}"', f'"{new}"')
+                pairs.append(f"{old} → {new}")
+        return line
+    return "".join(fix(x) for x in text.splitlines(keepends=True)), pairs
+
+
+SKILL_LIST_RE = re.compile(r"(?ms)^[ \t]*(?:skills|preload)[ \t]*=[ \t]*\[.*?\]")
+
+
+def replace_skill_names(text: str) -> tuple[str, list[str]]:
+    """Old core skill names in the `skills`/`preload` arrays (one line or several) → the new ones."""
+    pairs: list[str] = []
+
+    def fix(match: re.Match) -> str:
+        block = match.group(0)
+        for old, new in MIGRATE_SKILLS.items():
+            if f'"{old}"' in block:
+                block = block.replace(f'"{old}"', f'"{new}"')
+                pairs.append(f"{old} → {new}")
+        return block
+    return SKILL_LIST_RE.sub(fix, text), pairs
+
+
+def migrate_config(m: Migration) -> None:
+    """aidw.config.toml: the roles removed in flow v3 go, the planner and the explorer come with the default when the
+    config lists its agents without them, and the old core skill names become the new ones. The comments stay."""
+    if not CONFIG_FILE.exists():
+        return
+    text = CONFIG_FILE.read_text(encoding="utf-8")
+    new = text
+    for role in MIGRATE_REMOVED_ROLES:
+        new, n = re.subn(rf"(?ms)^\[agents\.{re.escape(role)}\][^\n]*\n.*?(?=^\[|\Z)", "", new)
+        if n:
+            m.note("config", CONFIG_FILE, f"[agents.{role}] removed (role removed in flow v3)")
+    new, pairs = replace_skill_names(new)
+    for pair in dict.fromkeys(pairs):
+        m.note("config", CONFIG_FILE, f"skill {pair}")
+    if re.search(r"(?m)^\[agents\.", new):
+        for role in MIGRATE_LATE_ROLES:
+            if not re.search(rf"(?m)^\[agents\.{role}\]", new):
+                block = [f"[agents.{role}]", *[f"{k} = {toml_value(v)}" for k, v in DEFAULT_AGENTS[role].items()
+                                                if k != "tier"]]
+                new = new.rstrip("\n") + "\n\n" + "\n".join(block) + "\n"
+                m.note("config", CONFIG_FILE, f"[agents.{role}] added with the default (role added after this config)")
+    if new != text and m.apply:
+        backup = CONFIG_FILE.with_name(f"{CONFIG_FILE.name}.before-migrate.bak")
+        number = 2
+        while backup.exists():
+            backup = CONFIG_FILE.with_name(f"{CONFIG_FILE.name}.before-migrate-{number}.bak")
+            number += 1
+        backup.write_text(text, encoding="utf-8", newline="\n")
+        m.note("backup", backup, f"copy of {CONFIG_FILE.name} before removed roles")
+        CONFIG_FILE.write_text(new, encoding="utf-8", newline="\n")
+
+
+def migrate_context(m: Migration, d: Path) -> None:
+    """contexts/<name>: old workflow names in [workflows.by_type] and in workflows/*.yaml, old core skill names."""
+    toml = d / "context.toml"
+    text = toml.read_text(encoding="utf-8")
+    lines, section, pairs = text.splitlines(keepends=True), "", []
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith("["):
+            section = line.split("#")[0].strip()
+            continue
+        if (section == "[workflows]" and line.lstrip().startswith("by_type")) or section == "[workflows.by_type]":
+            fixed, found = replace_quoted(line, MIGRATE_WORKFLOWS, re.compile(r"\s*[^#\s]"))
+            lines[i] = fixed
+            pairs += found
+    new = "".join(lines)
+    new, skill_pairs = replace_skill_names(new)
+    for pair in dict.fromkeys(pairs):
+        m.note("context", toml, f"workflow {pair}")
+    for pair in dict.fromkeys(skill_pairs):
+        m.note("context", toml, f"skill {pair}")
+    if new != text and m.apply:
+        toml.write_text(new, encoding="utf-8", newline="\n")
+    for old, name in MIGRATE_WORKFLOWS.items():
+        f = d / "workflows" / f"{old}.yaml"
+        if not f.is_file():
+            continue
+        body = f.read_text(encoding="utf-8")
+        fixed = re.sub(rf"(?m)^name:\s*{re.escape(old)}\s*$", f"name: {name}", body)
+        m.write(f, body, fixed, "context", f"workflow name: {old} → {name}")
+        m.rename(f, f.with_name(f"{name}.yaml"), "context")
+
+
+def migrate_metrics(m: Migration, f: Path) -> None:
+    """metrics.md from before flow v3: the Level column goes (header, separator and every row)."""
+    text = m.read(f)
+    if text is None or not METRICS_LEVEL_RE.search(text):
+        return
+    out, width = [], 0
+    for line in text.splitlines(keepends=True):
+        cells = line.rstrip("\r\n").strip().strip("|").split("|") if line.lstrip().startswith("|") else []
+        if cells and not width and re.match(r"\s*(?:Date|Data)\s*$", cells[0], re.I):
+            width = len(cells)
+        if cells and width and len(cells) == width:
+            line = "|" + "|".join(cells[:2] + cells[3:]) + "|" + line[len(line.rstrip("\r\n")):]
+        out.append(line)
+    m.write(f, text, "".join(out), "metrics", "Level column removed")
+
+
+def migrate_references(m: Migration, folder: Path, renamed: dict[str, str]) -> None:
+    """The demand's own artifacts name each other (a task file names `plano-<id>.md`): the exact old names of what
+    was just renamed become the new ones, in every .md of the folder. Nothing else in the text changes."""
+    if not renamed:
+        return
+    names = sorted(renamed, key=len, reverse=True)
+    pattern = re.compile(r"(?<![\w-])(%s)(?![\w-])" % "|".join(re.escape(n) for n in names))
+    for f in sorted(folder.glob("*.md")):  # in a dry run they still have the old names
+        text = m.read(f)
+        if text is None:
+            continue
+        new, count = pattern.subn(lambda x: renamed[x.group(1)], text)
+        if count:
+            m.write(f, text, new, "reference", f"{count} reference(s) to renamed files updated")
+
+
+def migrate_demand(m: Migration, folder: Path) -> None:
+    """A demand folder: old artifact, file and folder names; old steps in demand.json; the old Level column of
+    metrics.md and SEM_ETAPA of the orchestrator metrics."""
+    renamed: dict[str, str] = {}
+    for old, new in MIGRATE_DIRS.items():
+        if (folder / old).is_dir() and m.rename(folder / old, folder / new, "folder"):
+            renamed[old] = new
+    for old, new in MIGRATE_FILES.items():
+        if (folder / old).is_file() and m.rename(folder / old, folder / new, "file"):
+            renamed[old] = new
+    for f in sorted(folder.glob("*.md")):
+        for old, new in MIGRATE_ARTIFACTS:
+            if f.name.startswith(old):
+                if m.rename(f, folder / (new + f.name[len(old):]), "artifact"):
+                    renamed[f.name] = new + f.name[len(old):]
+                break
+    migrate_references(m, folder, renamed)
+    # read under the old name when only a dry run left it there
+    metrics = next((x for x in (folder / "metrics.md", folder / "metricas.md") if x.is_file()), None)
+    if metrics:
+        migrate_metrics(m, metrics)
+    orch = next((x for x in (folder / ORCH_METRICS, folder / "metricas-orquestrador.md") if x.is_file()), None)
+    if orch and (text := m.read(orch)) is not None:
+        m.write(orch, text, re.sub(r"(?m)^\|\s*SEM_ETAPA\s*\|", f"| {NO_STEP} |", text), "metrics",
+                f"SEM_ETAPA → {NO_STEP}")
+    f = folder / "demand.json"
+    if not f.is_file():
+        return
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        m.note("skipped", f, "unreadable JSON")
+        return
+    what = []
+    if data.get("step") in MIGRATE_STEPS:
+        what.append(f"step {data['step']} → {MIGRATE_STEPS[data['step']]}")
+        data["step"] = MIGRATE_STEPS[data["step"]]
+    for h in data.get("history") or []:
+        if isinstance(h, dict) and h.get("step") in MIGRATE_STEPS:
+            what.append(f"history step {h['step']} → {MIGRATE_STEPS[h['step']]}")
+            h["step"] = MIGRATE_STEPS[h["step"]]
+    if "mode" in data:
+        what.append("session mode removed (dropped in flow v3)")
+        data.pop("mode")
+    for item in dict.fromkeys(what):
+        m.note("demand", f, item)
+    if what and m.apply:
+        write_json_atomic(f, data)
+
+
+def migrate_codex(m: Migration) -> None:
+    """Old Codex installs put the `aidw` profile and the AiDW hooks into Codex; today's install is only agents and
+    skills. The profile (an AiDW file) goes, and so do the AiDW groups in hooks.json (the user's own stay)."""
+    if CODEX_PROFILE.is_file() and is_generated(CODEX_PROFILE.read_text(encoding="utf-8", errors="replace")):
+        m.note("codex", CODEX_PROFILE, "old AiDW profile removed")
+        if m.apply:
+            CODEX_PROFILE.unlink()
+    if not CODEX_HOOKS_FILE.is_file():
+        return
+    try:
+        data = json.loads(CODEX_HOOKS_FILE.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        m.note("skipped", CODEX_HOOKS_FILE, "not valid JSON; remove the AiDW hooks by hand, if any")
+        return
+    if not any(is_aidw_hook_group(g) for gs in data.get("hooks", {}).values() for g in gs):
+        return
+    m.note("codex", CODEX_HOOKS_FILE, "old AiDW hooks removed")
+    if not m.apply:
+        return
+    data = remove_codex_hooks(data)
+    if data:
+        CODEX_HOOKS_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    else:
+        CODEX_HOOKS_FILE.unlink()
+
+
+def migrate_all(m: Migration) -> None:
+    """Collects all migration changes, optionally writing them through `m`."""
+    migrate_config(m)
+    states = [ROOT / "state"]
+    for name in list_contexts():
+        d = CONTEXTS_DIR / name
+        migrate_context(m, d)
+        try:
+            raw = expand_vars(load_toml(d / "context.toml"), path_vars(d))
+        except (OSError, tomllib.TOMLDecodeError) as e:
+            m.note("skipped", d / "context.toml", f"unreadable TOML ({e})")
+            continue
+        states.append(ROOT / raw.get("state_dir", "state"))
+    for sd in dict.fromkeys(p.resolve() for p in states):
+        if sd.is_dir():
+            for folder in sorted(x for x in sd.iterdir() if x.is_dir() and not x.name.startswith(".")):
+                migrate_demand(m, folder)
+    migrate_codex(m)
+
+
+def migrate_command(apply: bool, as_json: bool = False) -> int:
+    """Rewrites the old names in aidw.config.toml, in every context (context.toml, workflows/) and in every demand
+    folder of their state dirs, and removes the Codex leftovers of old installs. Idempotent."""
+    out = io.StringIO()
+    preflight_output = ""
+    blocked = False
+    if apply:
+        preflight = Migration(False)
+        with contextlib.redirect_stdout(io.StringIO()) as scan:
+            migrate_all(preflight)
+        preflight_output = scan.getvalue()
+        if any(kind == "conflict" for kind, _, _ in preflight.changes):
+            m = preflight
+            blocked = True
+        else:
+            m = Migration(True)
+    else:
+        m = Migration(False)
+    with contextlib.redirect_stdout(out if as_json else sys.stdout):
+        heading("Migration of old names" + ("" if apply else " (dry run: nothing is written; --apply writes)"))
+        if blocked:
+            print(preflight_output, end="")
+        else:
+            migrate_all(m)
+        conflicts = sum(1 for c in m.changes if c[0] in ("conflict", "skipped"))
+        done = len(m.changes) - conflicts
+        if not m.changes:
+            print("  nothing to migrate: every name is current")
+        else:
+            print(f"\n{done} change(s) {'made' if apply else 'to make'}"
+                  + (f", {conflicts} to settle by hand" if conflicts else "")
+                  + ("" if apply else " — run `python aidw.py migrate --apply` to write them"))
+        if blocked:
+            print("  migration blocked: settle the naming conflict(s) above before --apply; no files were changed")
+    if as_json:
+        print(json.dumps({"ok": not blocked, "apply": apply,
+                          **({"error": "conflicts: settle them before --apply; no files were changed"} if blocked else {}),
+                          "changes": [{"kind": k, "path": p, "what": w} for k, p, w in m.changes]},
+                         ensure_ascii=False, indent=2))
+    return 1 if blocked else 0
 
 
 def main() -> int:
@@ -6227,8 +6423,9 @@ def main() -> int:
     p_conf.add_argument("--defaults", action="store_true", help="writes the default config without asking")
     p_conf.add_argument("--provider", choices=PROVIDERS, help="with --defaults: provider of the default config")
     p_conf.add_argument("--language", help='with --defaults: [ui] language, a BCP-47 tag ("en", "pt-BR"; default en)')
-    p_apply = sub.add_parser("apply", help="generates the environment from aidw.config.toml")
-    p_apply.add_argument("--dry-run", action="store_true", help="shows what would change, without changing anything")
+    p_apply = sub.add_parser("apply", help="validates aidw.config.toml, the context and the prompts; writes only the "
+                             "run-time state under .aidw/ (and removes the old project mode's files at the root)")
+    p_apply.add_argument("--dry-run", action="store_true", help="only validates and shows what would change")
     p_inst = sub.add_parser("install", help="installs AiDW in Claude for every folder (aidw plugin, with the active "
                             "context)")
     p_inst.add_argument("--dry-run", action="store_true", help="shows what would change, without changing anything")
@@ -6255,6 +6452,8 @@ def main() -> int:
                         "opens (repository path or name; default: the first one created)")
     p_status = sub.add_parser("status", help="quick view: install, active demands, worktrees and pending items")
     p_status.add_argument("--json", action="store_true")
+    p_status.add_argument("--agents", action="store_true", help="the resolved agents instead: name, model, effort "
+                          "and kind of each, the state folder and the languages")
     p_wt = sub.add_parser("worktree", help="worktree per demand: create, list, inspect, remove, cleanup")
     wt = p_wt.add_subparsers(dest="wt_action", required=True)
     w_create = wt.add_parser("create", help="creates (or returns) the demand's worktree in a repository")
@@ -6278,11 +6477,12 @@ def main() -> int:
     p_ctx = sub.add_parser("context", help="work contexts: list, check, use, create")
     cx = p_ctx.add_subparsers(dest="ctx_action", required=True)
     cx.add_parser("list", help="available contexts and which one is active")
-    c_check = cx.add_parser("check", help="validates a context as if it were active")
-    c_check.add_argument("name")
-    c_up = cx.add_parser("upstream", help="fetches the active context's upstreams and says whether the copies or the "
-                                          "local checkout fell behind")
-    c_up.add_argument("--no-fetch", action="store_true", help="compares with the last fetched state")
+    c_check = cx.add_parser("check", help="validates a context as if it were active (default: the active one), "
+                            "fetching its upstreams")
+    c_check.add_argument("name", nargs="?", default="", help="context name (default: the active one)")
+    c_check.add_argument("--upstream", action="store_true", help="only the active context's upstreams: fetches them "
+                         "and says whether the copies or the local checkout fell behind (silent when up to date)")
+    c_check.add_argument("--no-fetch", action="store_true", help="compares the upstreams with the last fetched state")
     c_use = cx.add_parser("use", help="activates a context (apply and, if installed, install)")
     c_use.add_argument("name", nargs="?", default="", help="context name (empty = none)")
     c_use.add_argument("--skip-install", action="store_true", help="does not reinstall the plugin")
@@ -6354,23 +6554,26 @@ def main() -> int:
     p_detect.add_argument("--path", default=".", help="folder (default: the current one)")
     p_detect.add_argument("--json", action="store_true", help="JSON output")
     sub.add_parser("doctor", help="checks everything and says whether the environment is ready")
-    sub.add_parser("show", help="shows agents, models and efforts")
-    sub.add_parser("chat", help="opens the orchestrator in the provider's CLI")
+    p_mig = sub.add_parser("migrate", help="one-shot migration of the old (Portuguese, pre-flow-v3) names in the "
+                           "config, the contexts and the demand folders; dry run unless --apply")
+    p_mig.add_argument("--apply", action="store_true", help="writes the changes (default: only shows them)")
+    p_mig.add_argument("--json", action="store_true", help="JSON output")
     p_del = sub.add_parser("delegate", help="runs a headless agent for a task")
     p_del.add_argument("--agent", required=True, help="agent name or role")
     p_del.add_argument("--effort", choices=EFFORTS, help="effort of this task (default: the level's/agent's)")
-    p_del.add_argument("--level", help=argparse.SUPPRESS)  # flow v3: no levels; accepted and ignored
     p_del.add_argument("--model", help="another model of the provider (only when the user asks)")
     p_del.add_argument("--task", required=True, help=".md file with the task")
     p_del.add_argument("--demand", required=True, help="demand folder (result and metrics.md)")
     p_del.add_argument("--label", help="result label, e.g. t1-r1 (default: the task file name)")
     p_del.add_argument("--max-turns", type=int, help="turn limit (Claude)")
     p_del.add_argument("--timeout", type=int, default=3600, help="maximum time in seconds (default 3600)")
-    p_rec = sub.add_parser("record", help="records a delegation made with a native subagent")
-    p_rec.add_argument("--agent", required=True, help="name, role or variant (e.g. coder-high)")
+    p_rec = sub.add_parser("record", help="records a delegation made with a native subagent (--orchestrator: a "
+                           "turn of the main chat)")
+    p_rec.add_argument("--orchestrator", action="store_true", help="adds a main chat turn to the orchestrator metrics "
+                       "file instead (written by the mod): --demand, --session, --model, --step and the tokens")
+    p_rec.add_argument("--agent", help="name, role or variant (e.g. coder-high); required without --orchestrator")
     p_rec.add_argument("--effort", choices=EFFORTS, help="effort used (default: the variant's or the level's)")
-    p_rec.add_argument("--level", help=argparse.SUPPRESS)  # flow v3: no levels; accepted and ignored
-    p_rec.add_argument("--label", required=True, help="label, e.g. t1-r1")
+    p_rec.add_argument("--label", help="label, e.g. t1-r1; required without --orchestrator")
     p_rec.add_argument("--demand", required=True, help="demand folder (metrics.md)")
     p_rec.add_argument("--state", help="state of the agent's final JSON")
     p_rec.add_argument("--tokens", type=int, help="Claude: subagent_tokens from the Agent result")
@@ -6381,19 +6584,21 @@ def main() -> int:
     for name in ("input", "cache-write", "cache-read", "output"):
         p_rec.add_argument(f"--{name}", type=int, default=0, help=f"Claude (mod): {name} tokens summed from the "
                                                                        "subagent")
-    p_orc = sub.add_parser("record-orchestrator",
-                           help="adds an orchestrator turn to the orchestrator metrics file (written by the mod)")
-    p_orc.add_argument("--demand", required=True, help="demand folder")
-    p_orc.add_argument("--session", required=True, help="chat session id")
-    p_orc.add_argument("--model", help="model that answered (API id)")
-    for name in ("input", "cache-write", "cache-read", "output"):
-        p_orc.add_argument(f"--{name}", type=int, default=0, help=f"{name} tokens of the turn")
-    p_orc.add_argument("--duration-ms", type=int, help="turn duration")
-    p_orc.add_argument("--step", help="demand step in which the turn happened")
+    p_rec.add_argument("--session", help="with --orchestrator: chat session id")
+    p_rec.add_argument("--model", help="with --orchestrator: model that answered (API id)")
+    p_rec.add_argument("--step", help="with --orchestrator: demand step in which the turn happened")
     args = parser.parse_args()
     command = args.command or "setup"
-    if command == "record-orchestrator":
+    if command == "record" and args.orchestrator:
+        if not args.session:
+            print(json.dumps({"ok": False, "error": "record --orchestrator needs --session"}))
+            return 1
         return record_orchestrator(args)  # on every turn: without loading the catalog or the configuration
+    if command == "migrate":
+        return migrate_command(args.apply, args.json)
+    if command == "record" and not (args.agent and args.label):
+        print(json.dumps({"ok": False, "error": "record needs --agent and --label (or --orchestrator)"}))
+        return 1
 
     catalog = load_catalog()
     cfg = load_config()
@@ -6409,13 +6614,13 @@ def main() -> int:
         else:
             cfg = wizard(cfg or default_config((installed_providers() or ["claude"])[0]), catalog)
         save_config(cfg)
-        print("Next step: python aidw.py apply")
+        print("Next step: python aidw.py install (and `--provider codex` for Codex)")
         return 0
 
     if command == "setup":
         if cfg is None or getattr(args, "reconfigure", False):
             first = "claude" if shutil.which("claude") or not installed_providers() else installed_providers()[0]
-            cfg = wizard(cfg or default_config(first), catalog, offer_quick=cfg is None)
+            cfg = wizard(cfg or default_config(first), catalog)
             if not confirm("\nSave and apply this configuration?", True):
                 print("Nothing was saved.")
                 return 1
@@ -6430,7 +6635,6 @@ def main() -> int:
         if not apply(cfg, catalog, dry=False, next_hint=False):  # setup ends with its own next step
             return 1
         offer_mcp_registration(cfg)
-        offer_codex_trust(cfg)
         ok = doctor(cfg, catalog)
         if not ok:
             print("\nFix the errors above and run setup again.")
@@ -6464,9 +6668,10 @@ def main() -> int:
                 print(f"  {k:<15} {v}")
         return 0
     if command == "install":
-        ok = True
         if not args.provider:  # both stay the same: whoever has Codex installed updates both at once
             args.provider = "all" if load_manifest().get("codex") else "claude"
+        heading("Run-time state (.aidw)" + (" (dry-run)" if args.dry_run else ""))
+        ok = sync_runtime(cfg, catalog, args.dry_run, Report())  # runtime.json for the guard and the mods
         if args.provider in ("claude", "all"):
             ok = install(cfg, catalog, args.dry_run, args.force, args.skip_cli, args.mcp) and ok
         if args.provider in ("codex", "all"):
@@ -6487,14 +6692,12 @@ def main() -> int:
         return open_command(cfg, args.provider, args.demand or "", args.path or "", args.print,
                             not args.no_orchestrate, args.repo or "", args.app)
     if command == "status":
+        if args.agents:
+            show(cfg, catalog)
+            return 0
         return status_command(cfg, catalog, args.json)
     if command == "doctor":
         return 0 if doctor(cfg, catalog) else 1
-    if command == "show":
-        show(cfg, catalog)
-        return 0
-    if command == "chat":
-        return chat(cfg, catalog)
     if command == "delegate":
         return delegate(cfg, catalog, args)
     if command == "record":

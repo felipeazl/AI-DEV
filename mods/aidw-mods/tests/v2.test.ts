@@ -33,9 +33,8 @@ describe('progresso do Mapa da demanda', () => {
       'Entendimento', 'Plano', 'Sua aprovação', 'Implementação', 'Revisão', 'Sua revisão', 'Testes', 'PR', 'Code review', 'Testes QA', 'Concluída',
     ])
     expect(p.stages.map(s => s.state)).toEqual([...Array(7).fill('done'), 'current', 'pending', 'pending', 'pending'])
-    // old steps fall into the equivalent phase (demands opened before flow v3)
     expect(progress('development', steps('FINAL_REVIEW')).current).toBe('PR')
-    expect(progress('development', steps('TICKETS')).current).toBe('Sua aprovação')
+    expect(progress('development', steps('PLAN_APPROVAL')).current).toBe('Sua aprovação')
   })
 
   test('com o time e de volta do Code review', async () => {
@@ -87,7 +86,7 @@ describe('critérios, regras e cenários', () => {
     ].join('\n')
     const build = (step: string, extra: Record<string, string> = {}) => {
       const all: Record<string, string> = {
-        'demand.json': JSON.stringify({ id: 'us-1', step, summary: 'Resumo' }), 'plano-us-1.md': plan, ...extra,
+        'demand.json': JSON.stringify({ id: 'us-1', step, summary: 'Resumo' }), 'plan-us-1.md': plan, ...extra,
       }
       return buildSnapshot({ dir: 'C:/x/us-1', demand: JSON.parse(all['demand.json'] ?? '{}'), files: Object.keys(all), texts: all })
     }
@@ -99,11 +98,11 @@ describe('critérios, regras e cenários', () => {
     // a test script step with ✅ covers its criterion
     const roteiro = '## Login\n| Passo | Critério | Como | O que fazer | Esperado | Evidência | Resultado |\n|---|---|---|---|---|---|---|\n' +
       '| P01 | CA1 | auto-browser | abrir | abre | print | ✅ abriu |\n| P02 | CA2 | manual | fechar | fecha | print | |\n'
-    const tested = build('MANUAL_TEST', { 'roteiro-testes-us-1.md': roteiro })
+    const tested = build('MANUAL_TEST', { 'test-script-us-1.md': roteiro })
     expect(status(tested)).toEqual(['CA1:covered', 'CA2:missing', 'RN1:implemented'])
     expect(tested.manual.map(m => `${m.id}:${m.criteria.join(',')}:${m.how}`)).toEqual(['P01:CA1:auto-browser', 'P02:CA2:manual'])
     // demanda antiga: o cobertura-<id>.md continua valendo
-    const old = build('REVIEW', { 'cobertura-us-1.md': '| CA1 | coberto | e2e |\n| RN1 | implementado | — |' })
+    const old = build('REVIEW', { 'coverage-us-1.md': '| CA1 | coberto | e2e |\n| RN1 | implementado | — |' })
     expect(status(old)).toEqual(['CA1:covered', 'CA2:missing', 'RN1:implemented'])
   })
 })
@@ -145,7 +144,7 @@ describe('revisão V2', () => {
       'review-it-9-r1.md': '### R1-01 — IMPORTANTE — `a.cs:1`\n**O quê:** falta summary\n',
       'review-it-9-r2.md': '### R1-01 — IMPORTANTE — status: fixed\n',
       'review-otimizacao-it-9-r1.md': '### R1-01 — SUGESTAO — `b.cs:2`\n**O quê:** duplicado\n',
-      'triagem-it-9-r1.md': '| ID | Sev. | Decisão |\n|---|---|---|\n| R1-01 | IMPORTANTE | Corrigir |\n',
+      'triage-it-9-r1.md': '| ID | Sev. | Decisão |\n|---|---|---|\n| R1-01 | IMPORTANTE | Corrigir |\n',
     }
     const s = buildSnapshot({ dir: 'C:/x/it-9', demand: JSON.parse(all['demand.json'] ?? '{}'), files: Object.keys(all), texts: all })
     expect(reviewRounds(s).map(r => r.label)).toEqual(['Código r1', 'Código r2', 'Otimização r1'])
@@ -307,7 +306,7 @@ describe('painel v3', () => {
         '| C1 | R1-01 + B1-01 | IMPORTANTE | 8197 | `x.cs:5183` | publicar |', '| C5 | R1 pendências | pendências QA | 8197 | geral | publicar |', '',
         '## Publicado', '- C1: PR 8197, thread 23720, `/x.cs:5183`.',
       ].join('\n'),
-      'triagem-us-1-r1.md',
+      'triage-us-1-r1.md',
       1,
     )
     expect(t?.comments.map(c => [c.id, c.pr, c.severity, c.where, c.origins.join(','), c.published])).toEqual([

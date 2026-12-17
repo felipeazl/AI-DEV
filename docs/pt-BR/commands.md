@@ -40,21 +40,21 @@ Sem comando, o `aidw.py` roda o `setup`. Os comandos com `--json` imprimem a sa�
 
 | Comando | O que faz |
 |---|---|
-| `setup [--reconfigure] [--skip-tools]` | Pré-requisitos, wizard (só sem config, ou com `--reconfigure`), pastas, `apply`, registro dos MCPs, `doctor`. É o que o `setup.ps1`/`setup.sh` chamam |
-| `configure [--defaults [--provider claude\|codex] [--language <tag>]]` | Só o wizard; reescreve o `aidw.config.toml`. `--defaults` grava a configuração padrão sem perguntar |
-| `apply [--dry-run]` | Gera o modo projeto a partir da config (idempotente) |
+| `setup [--reconfigure] [--skip-tools]` | Pré-requisitos, wizard (só sem config, ou com `--reconfigure`), pastas, instalação do plugin, registro dos MCPs e `doctor`. É o que o `setup.ps1`/`setup.sh` chamam |
+| `configure [--defaults [--language <tag>]]` | Só o wizard; reescreve o `aidw.config.toml`. `--defaults` grava a configuração padrão sem perguntar |
 | `install [--provider claude\|codex\|all] [--dry-run] [--force] [--mcp]` | Claude (padrão): os plugins `aidw` e `aidw-mods` e as regras do AiDW no `~/.claude/settings.json`; `--mcp` também registra os MCPs do catálogo no escopo do usuário. Codex: **só** os agentes e as skills `aidw-*`. Sem `--provider`: o Claude, e o Codex quando ele já foi instalado. `--force` sobrescreve um arquivo gerado editado à mão |
 | `uninstall [--provider claude\|codex\|all] [--dry-run]` | Remove só o que o `install` acrescentou (padrão `all`) |
-| `doctor` | Núcleo, CLIs e login, contexto, variáveis, MCPs, pastas, instalação e ambiente gerado; termina com **READY** ou **NOT READY** |
-| `status [--json]` | Visão rápida, sem chamar os CLIs: contexto, instalação, demandas ativas com etapa e worktree, e o que pede atenção |
-| `show` | Nome, nome de exibição, papel, modelo, effort e tipo de cada agente, a pasta de estado e os idiomas |
+| `apply [--dry-run]` | Valida o `aidw.config.toml`, o contexto e cada prompt, e grava só o estado de execução em `.aidw/` (`runtime.json`, as definições dos agentes para o `delegate`); também remove o que o antigo modo projeto gerou na raiz. Não gera ambiente de chat: o produto é o `install`, que também o roda |
+| `doctor` | Núcleo, CLIs e login, contexto, variáveis, MCPs, pastas, instalação, as linhas da config iguais ao padrão e o estado de execução; termina com **READY** ou **NOT READY** |
+| `status [--json]` | Visão rápida, sem chamar os CLIs: contexto, perfil de execução, instalação, demandas ativas com etapa e worktree, e o que pede atenção |
+| `status --agents` | Nome, nome de exibição, papel, modelo, effort e tipo de cada agente, a pasta de estado e os idiomas |
+| `migrate [--apply]` | Migração única dos nomes antigos (em português, de antes do fluxo v3) para os atuais no `aidw.config.toml`, em cada contexto (`context.toml`, arquivos de workflow) e nas pastas das demandas (etapas do `demand.json`, nomes dos artefatos e as referências a eles nos próprios artefatos da demanda, a coluna Level antiga do `metrics.md`), e as sobras do Codex de instalações antigas. Por padrão só simula: mostra cada mudança; `--apply` grava. Um conflito de nomes bloqueia toda escrita até ser resolvido. Antes de alterar o `aidw.config.toml`, cria uma cópia exclusiva `before-migrate`. Idempotente |
 
 ### Dia a dia
 
 | Comando | O que faz |
 |---|---|
 | `open [--provider claude\|codex] [--demand <id> [--repo <repo>] \| --path <pasta>] [--no-orchestrate] [--print] [--app]` | Abre o CLI no worktree da demanda (ou numa pasta), já chamando o orquestrador. `--print` só mostra o comando; `--app` (Codex) abre o app desktop do Codex |
-| `chat` | Abre o orquestrador no modo projeto (chat na raiz do AiDW) |
 | `project detect [--path <pasta>] [--json]` | Repositório, sistema do contexto e demanda de uma pasta |
 | `demand set <id> [--step S] [--status active\|paused\|done\|dropped] [--title t] [--note n] [--summary s] [--pr REPO=N] [--task TICKET=ID] [--loop ID\|-] [--extra-step STEP]` | Grava o estado da demanda (abaixo) |
 | `demand show <id>` · `demand list [--active] [--stale-days N]` | Consulta o estado; `--active` agrupa as não concluídas (sua vez, esperando fora do AiDW, pausadas, paradas há mais de N dias, padrão 14) |
@@ -80,9 +80,9 @@ Opções do `demand set`:
 | Comando | O que faz |
 |---|---|
 | `context list` | Lista os contextos |
-| `context check <nome>` | Valida um contexto como se estivesse ativo: build completo, repositório Git próprio, ignorado pelo AiDW, pasta de estado exclusiva, base de conhecimento, upstream |
-| `context upstream [--no-fetch]` | Faz o fetch dos upstreams do contexto ativo e avisa quando as cópias (`synced`) ou o checkout local ficaram atrás do remoto; roda no início de todo workflow |
-| `context use [<nome>] [--skip-install]` | Ativa (nome vazio = nenhum), roda o `apply` e, se instalado, o `install` |
+| `context check [<nome>] [--no-fetch]` | Valida um contexto como se estivesse ativo (padrão: o ativo): build completo, repositório Git próprio, ignorado pelo AiDW, pasta de estado exclusiva, base de conhecimento, upstreams (com fetch antes, a não ser com `--no-fetch`) |
+| `context check --upstream [--no-fetch]` | Só os upstreams do contexto ativo: faz o fetch e avisa quando as cópias (`synced`) ou o checkout local ficaram atrás do remoto; em silêncio quando estão em dia; roda no início de todo workflow |
+| `context use [<nome>] [--skip-install]` | Ativa (nome vazio = nenhum) e, se instalado, atualiza o plugin |
 | `context create <nome> [--description d] [--mcp a,b] [--env A,B] [--language <tag>]` | Cria `contexts/<nome>/` com a estrutura mínima e repositório Git próprio |
 
 ### Base de conhecimento
@@ -100,7 +100,7 @@ Opções do `demand set`:
 | Comando | O que faz |
 |---|---|
 | `record --agent <nome> [--effort e] --label <x> --demand <pasta> [--state s] (--tokens N --tool-uses N --duration-ms N \| --codex-task <t>)` | Registra uma delegação nativa no `metrics.md` e imprime o cabeçalho e o resumo |
-| `record-orchestrator --demand <pasta> --session <id> …` | Soma um turno do chat principal no `orchestrator-metrics.md` (rodado pelo mod) |
+| `record --orchestrator --demand <pasta> --session <id> [--model m] [--step S] …` | Soma um turno do chat principal no `orchestrator-metrics.md` (rodado pelo mod) |
 | `delegate --agent <a> --task <arquivo> --demand <pasta> [--effort e] [--model m] [--label x] [--max-turns n] [--timeout s]` | Roda um agente headless para uma tarefa (modo headless). `AIDW_DEBUG=1` grava um log de depuração na demanda |
 
 ## Scripts e testes

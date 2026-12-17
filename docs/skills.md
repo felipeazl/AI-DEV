@@ -49,7 +49,7 @@ A workflow skill is valid **only inside a demand** run by the orchestrator; its 
 | `code-review` | reviewer (preloaded) | One-pass review against the plan — quality, bugs with a failure scenario, security with an attack path —, findings with stable IDs, severity, category and a keep/discard recommendation. Runs only the context checklist items whose trigger appears in the diff; on the fix of an escape (a bug QA returned), drafts a checklist candidate |
 | `database-safe` | explorer, qa | Classifies each database operation: reads only through the validator; writes always proposed with the exact statement, the check query and the rollback |
 
-Old names (`verificar-premissa`, `preparar-worktree`) in a config or context still resolve to the new ones.
+Old names (`verificar-premissa`, `preparar-worktree`) in a config or context are rewritten once by `python aidw.py migrate --apply`.
 
 ## `skills` × `preload`
 
@@ -98,4 +98,4 @@ Good practices:
 To enable it:
 1. Save it as `skills/<name>/SKILL.md` (core) or `contexts/<ctx>/skills/<name>/SKILL.md` (context).
 2. Add the name to the agent's `skills = [...]` (and to `preload`, if it always uses it).
-3. `python aidw.py install` (and `apply` for project mode), and a new chat.
+3. `python aidw.py install`, and a new chat.

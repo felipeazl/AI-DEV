@@ -59,7 +59,7 @@ Toda seção é opcional, menos a identificação. Num relance:
 | [`[knowledge]`](#base-de-conhecimento) | a pasta da base de conhecimento |
 | [`[upstream.<nome>]`](#upstream) | um repositório de fora que o contexto resume, para saber quando ele mudou |
 
-Depois de editar o `context.toml` (ou qualquer arquivo do contexto), rode `python aidw.py apply` e abra um chat novo.
+Depois de editar o `context.toml` (ou qualquer arquivo do contexto), rode `python aidw.py install` e abra um chat novo.
 
 ### Identificação, idioma e pastas
 
@@ -134,8 +134,7 @@ deny = []                                    # bloqueados sempre
 
 - Precedência: **deny > ask > allow**.
 - O `git_ask` gera as regras para `git <sub>` e `git -C <pasta> <sub>`, no Bash e no PowerShell.
-- A sintaxe é a do Claude Code e as regras valem no Claude Code. No Codex, só o modo projeto (`apply` com
-  `provider = "codex"`) as converte em `.codex/rules/aidw.rules`; a instalação global no Codex não leva regras.
+- A sintaxe é a do Claude Code e as regras valem no Claude Code. O Codex mantém as próprias permissões e regras de sandbox.
 
 ### Sistemas
 
@@ -156,7 +155,7 @@ notes = [
 - `<repo>` é trocado pelo worktree da demanda.
 - **Comandos de build e teste prontos e com saída filtrada** estão entre as maiores economias: o agente não procura
   ferramenta de build nem lê mil linhas de log.
-- O `depends_on` precisa citar outras chaves de `[systems]`; senão o `apply` avisa.
+- O `depends_on` precisa citar outras chaves de `[systems]`; senão o `install` avisa.
 - `worktree_link`: veja [pastas vizinhas](demands-and-worktrees.md#pastas-vizinhas-worktree_link).
 - `notes` ficam para o que **todo** agente precisa sempre que mexe no sistema. Como o sistema funciona, contratos e
   armadilhas do código vão para a [base de conhecimento](#base-de-conhecimento), que o agente lê quando o sistema entra
@@ -187,7 +186,7 @@ who = "UX"                        # aparece como "com UX" na etiqueta de situaç
 when = "quando a demanda passa por ela e o que acontece antes e depois"   # vai para o orquestrador (obrigatório)
 ```
 
-- O `apply` confere a declaração (nome de etapa novo, `before` válido, `name` e `when` preenchidos) e põe a etapa na
+- O `install` confere a declaração (nome de etapa novo, `before` válido, `name` e `when` preenchidos) e põe a etapa na
   seção *Workflows* do orquestrador e no `runtime.json`.
 - Como `CODE_REVIEW` e `QA_TEST`, só você move a demanda para dentro ou para fora dela. Um ajuste pedido ali é tratado
   como correção (o caminho curto: sem plano novo, revisão só da mudança).
@@ -229,7 +228,7 @@ reference = [
 ```
 
 Os papéis são `orchestrator`, `explorer`, `planner`, `coder`, `reviewer`, `qa` e `documenter`. Um arquivo de `include`
-ou `reference` que não existe é erro no `apply`.
+ou `reference` que não existe é erro no `install`.
 
 `systems`: `full` é a tabela `[systems]` inteira, com build, teste e notas; `short` é uma linha por sistema (repos,
 depende de, nota de conhecimento); `none` tira a seção. O padrão é `full` no explorador, no planejador e no codificador
@@ -266,7 +265,7 @@ covers = ["reference/guia/", "shared/guia-time.md"]
 branch = "main"                       # opcional: compara com origin/<branch>; padrão: a branch rastreada do checkout
 ```
 
-O `python aidw.py context upstream` faz o fetch de cada upstream e avisa quando:
+O `python aidw.py context check --upstream` faz o fetch de cada upstream e avisa quando:
 
 - o remoto tem commits depois do `synced`: as cópias do contexto ficaram para trás. Reconfira o que o `covers` lista e
   atualize o `synced`.

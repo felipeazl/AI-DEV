@@ -49,7 +49,7 @@ Uma skill de fluxo **só vale dentro de uma demanda** conduzida pelo orquestrado
 | `code-review` | reviewer (pré-carregada) | Revisão contra o plano numa passada — qualidade, bugs com cenário de falha, segurança com caminho de ataque —, achados com IDs estáveis, severidade, categoria e a recomendação de manter ou descartar. Roda só os itens do checklist do contexto cujo gatilho aparece no diff; na correção de um escape (um bug devolvido pela QA), redige um candidato ao checklist |
 | `database-safe` | explorer, qa | Classifica cada operação de banco: leitura só pelo validador; escrita sempre proposta com a query exata, o `SELECT` de conferência e como reverter |
 
-Os nomes antigos (`verificar-premissa`, `preparar-worktree`) numa config ou num contexto continuam virando os novos.
+Os nomes antigos (`verificar-premissa`, `preparar-worktree`) numa config ou num contexto são reescritos uma vez pelo `python aidw.py migrate --apply`.
 
 ## `skills` × `preload`
 
@@ -98,4 +98,4 @@ Boas práticas:
 Para ativar:
 1. Grave em `skills/<nome>/SKILL.md` (núcleo) ou `contexts/<ctx>/skills/<nome>/SKILL.md` (contexto).
 2. Acrescente o nome em `skills = [...]` do agente (e em `preload`, se ele usa sempre).
-3. `python aidw.py install` (e `apply` para o modo projeto), e um chat novo.
+3. `python aidw.py install` e um chat novo.

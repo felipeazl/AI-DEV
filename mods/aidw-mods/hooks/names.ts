@@ -1,46 +1,47 @@
-// The single old→new name table of the mod (PR 2, English identifiers). Everything the AiDW writes now uses the English
-// name; everything the mod globs, matches or parses accepts the English name AND the old Portuguese one, so demands
-// opened before the rename (folders full of PT files and headings) keep working. Add an alias here, never inline.
+// The names the mod reads from the demand folders, and the words it parses from artifact text. File and folder names
+// are the current ones only: the old (Portuguese, pre-flow-v3) names are renamed once by `aidw.py migrate`. The text
+// terms list the English form and the Portuguese one, because a context may write its artifacts in pt-BR
+// (context.toml `language`). Add a name here, never inline.
 
-/** Demand artifact file families: the new English prefix first, then the old ones. */
+/** Demand artifact file families (the file-name prefix). */
 export const FILE_PREFIX = {
-  summary: ['summary', 'resumo'],
-  plan: ['plan', 'plano'],
-  exploration: ['exploration', 'exploracao'],
-  task: ['task', 'tarefa'],
-  planReview: ['plan-review', 'revisao-plano'],
-  triage: ['triage', 'triagem'],
-  /** The plan marker inside a triage name (`triage-plan-…`, `triagem-plano-…`). */
-  planTag: ['plan', 'plano'],
-  testScript: ['test-script', 'roteiro-testes'],
-  testPlan: ['test-plan', 'plano-testes'],
-  learnings: ['learnings', 'aprendizados'],
-  survey: ['survey', 'levantamento'],
-  coverage: ['coverage', 'cobertura'],
-  security: ['security', 'seguranca', 'auditoria-seguranca'],
-  bugs: ['bugs', 'bug-hunt'],
-  points: ['points', 'pontos'],
-  report: ['qa', 'orchestrator-test', 'teste-orquestrador'],
-  e2e: ['e2e-result', 'resultado-e2e'],
+  summary: ['summary'],
+  plan: ['plan'],
+  exploration: ['exploration'],
+  task: ['task'],
+  planReview: ['plan-review'],
+  triage: ['triage'],
+  /** The plan marker inside a triage name (`triage-plan-…`). */
+  planTag: ['plan'],
+  testScript: ['test-script'],
+  testPlan: ['test-plan'],
+  learnings: ['learnings'],
+  survey: ['survey'],
+  coverage: ['coverage'],
+  security: ['security'],
+  bugs: ['bugs'],
+  points: ['points'],
+  report: ['qa'],
+  e2e: ['e2e-result'],
 } as const
 
-/** Whole file names: the new name first. */
+/** Whole file names. */
 export const FILE_NAME = {
-  metrics: ['metrics.md', 'metricas.md'],
-  orchestratorMetrics: ['orchestrator-metrics.md', 'metricas-orquestrador.md'],
-  state: ['state.md', 'estado.md'],
+  metrics: ['metrics.md'],
+  orchestratorMetrics: ['orchestrator-metrics.md'],
+  state: ['state.md'],
 } as const
 
-/** Folders: the new name first. */
+/** Folders. The knowledge base is the context's `[knowledge] dir`: `context create` names it `conhecimento`. */
 export const DIR_NAME = {
-  uxScreenshots: ['ux-screenshots', 'prints-ux'],
+  uxScreenshots: ['ux-screenshots'],
   knowledge: ['knowledge', 'conhecimento'],
 } as const
 
 /** `(?:summary|resumo)`: one alternation group for a file prefix family. */
 export const fam = (key: keyof typeof FILE_PREFIX): string => `(?:${FILE_PREFIX[key].map(esc).join('|')})`
 
-/** The first of `names` present in `files` (new name wins when both exist). */
+/** The first of `names` present in `files`. */
 export const pick = (files: readonly string[], names: readonly string[]): string | null => names.find(n => files.includes(n)) ?? null
 
 function esc(s: string): string {
@@ -55,6 +56,7 @@ export const TERM = {
   // delegation prompt
   demandFolder: '(?:Demand folder|Pasta da demanda)',
   taskLabel: '(?:Task|Tarefa)',
+  // the plan's level line (parsePlanMeta)
   level: '(?:Level|N[íi]vel)',
   // headings (contract)
   acceptanceCriteria: '(?:Acceptance criteria|Crit[eé]rios de aceite)',

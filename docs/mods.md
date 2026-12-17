@@ -105,12 +105,12 @@ finishes. The mod runs `aidw.py record` with the numbers Claude Code measured: t
 - **Cost:** the mod adds up the usage of all the subagent's responses (input, cache written, cache read, output) and
   `record` writes the API-price equivalent in the *Cost (USD)* column.
 - **The orchestrator:** at the end of each main-chat turn, the mod adds the turn's usage to the demand's
-  `orchestrator-metrics.md` through `aidw.py record-orchestrator`: one line per session and model, with the equivalent
+  `orchestrator-metrics.md` through `aidw.py record --orchestrator`: one line per session and model, with the equivalent
   cost, and a *By step* section. It is what `metrics.md` does not show and is usually most of the spending.
 
 ## Delegation locks
 
-Before an AiDW agent runs, the mod checks the call against the *Agents and effort* table, which `apply`/`install`
+Before an AiDW agent runs, the mod checks the call against the *Agents and effort* table, which `install`
 write to `.aidw/runtime.json`. It refuses, with the reason (`AiDW (delegation lock): …`), when:
 
 | Rule | Refuses when |
@@ -182,7 +182,7 @@ findings, and a reminder to reread the skill and the artifacts.
 | `hooks/guards.ts` | the delegation locks |
 | `hooks/secrets.ts` | the secret filter |
 | `hooks/i18n.ts` | every user-visible string, in English and Portuguese |
-| `hooks/names.ts` | the new and old (Portuguese) artifact names the mod accepts |
+| `hooks/names.ts` | the artifact file names the mod reads (current names only: `aidw.py migrate` renames old ones) and the English and Portuguese words it parses from artifact text |
 | `hooks/aidw.ts` | delegation prompt, `metrics.md`, `orchestrator-metrics.md`, `routing.toml`, context limits |
 | `types/index.d.ts` | the state contract (`PluginState['aidw-mods']`) and the snapshot types |
 

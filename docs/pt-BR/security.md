@@ -32,7 +32,7 @@ Em `orchestrator/policies/`, para o orquestrador e todos os agentes:
 | `database.md` | Produção só leitura; operações destrutivas com aprovação; migração validada fora de produção; SQL gerado passa pelo `database-safe` |
 | `production.md` | Nada de deploy, restart, mudança de configuração ou de dado em produção sem aprovação; ambiente desconhecido é tratado como produção |
 | `secrets.md` | Nunca imprimir segredo; nunca ler `.env`; referência só pelo nome da variável |
-| `permissions.md` | O CLI aplica as regras geradas pelo `apply`/`install`; o que precisa de aprovação volta como recusa e é proposto |
+| `permissions.md` | O CLI aplica as regras geradas pelo `install`; o que precisa de aprovação volta como recusa e é proposto |
 
 O contexto acrescenta as do time (aprovações, ambientes permitidos, escrita no board, escopo).
 
