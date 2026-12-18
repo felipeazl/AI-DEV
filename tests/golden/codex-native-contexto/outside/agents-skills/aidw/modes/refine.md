@@ -73,7 +73,9 @@ Bugs; Tasks are left out — and, above ~8 cards, show the list and ask once whe
    - **Deep** (`deep` in the request): route with `route --role explorer --demand <dir> --kind deep` (*Agents and effort*); it
      also maps the current flow end to end with `file:line`.
    `exploration_complete` → `ANSWER` when every card is back; `environment_blocked` → fix it yourself when you can,
-   otherwise take it to the user. A missing `state` is a failed result: delegate once more asking only for the missing
+   otherwise take it to the user. If the explorer leaves external/documented behavior below high confidence, optionally
+   delegate only those questions to aidw-researcher (`research-<topic>.md`, routed with `route --role researcher`;
+   `research_complete` → `ANSWER`). A missing `state` is a failed result: delegate once more asking only for the missing
    JSON. A card the code cannot place at all (a new system, an idea with no code yet) needs no explorer: say so in its
    file.
 3. **Answer** (`ANSWER`) — write `refine-<card>.md` per card and, with more than one card, the batch index
@@ -208,6 +210,7 @@ whenever you stop for the user.
 | Agent | Display name | Role | Model | Default effort | Definition | Status |
 |---|---|---|---|---|---|---|
 | `aidw-explorer` | Explorer | explorer | GPT Luna (`gpt-luna`) | low | `<ROOT>/.aidw/agents/explorer.md` | enabled |
+| `aidw-researcher` | Researcher | researcher | GPT Terra (`gpt-terra`) | medium | `<ROOT>/.aidw/agents/researcher.md` | enabled |
 
 ## Agents and effort
 
@@ -216,8 +219,9 @@ Before **every** delegation, run `python "<ROOT>/aidw.py" route --role <role> --
 | Agent | Role | Light | Standard | Complex | Floor |
 |---|---|---|---|---|---|
 | `aidw-explorer` | `explorer` | `fast` medium | `fast` medium | `mid` high | — |
+| `aidw-researcher` | `researcher` | `fast` medium | `mid` medium | `top` high | — |
 
-Pass the `model` and `effort` returned by `route` to the base agent (`6` agents total; no variant copies). You may raise at most **one** level with `--raise-to <level> --reason "<why>"` and never go below the floor. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense).
+Pass the `model` and `effort` returned by `route` to the base agent (`2` agents total; no variant copies). You may raise at most **one** level with `--raise-to <level> --reason "<why>"` and never go below the floor. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense).
 
 ## MCP tools
 

@@ -2,7 +2,7 @@
 title: AiDW ask
 summary: A question about the code or the environment, answered with `file:line`. Read-only.
 args: <question>
-roles: explorer
+roles: explorer, researcher
 ---
 
 **Ask:** this call is a question about the code, a contract or the environment ("how does X work", "who calls Y",
@@ -42,7 +42,9 @@ with only that question.
 1. **Understand** (`UNDERSTAND`) — the question in your words, the systems it touches and what an answer must prove,
    in `summary-<id>.md` (with the `## Knowledge` section, below). Then `demand set <id> --summary "<one line>"`.
 2. **Explore** (`EXPLORE`) — the explorer answers the numbered questions with `file:line`, read queries or logs in
-   `exploration-<topic>.md`. `exploration_complete` → `ANSWER`; `environment_blocked` → fix it yourself when you can,
+   `exploration-<topic>.md`. If the explorer leaves documented/external gaps below high confidence that code and KB
+   cannot settle, optionally delegate only those open questions to {{agent:researcher}} (`research-<topic>.md`,
+   routed with `route --role researcher`). `exploration_complete` / `research_complete` → `ANSWER`; `environment_blocked` → fix it yourself when you can,
    otherwise take it to the user (never redo the task for it). A missing `state` is a failed result: delegate once
    more asking only for the missing JSON.
 3. **Answer** (`ANSWER`) — write `answer-<id>.md`: the short answer first (up to ~5 lines), then each point with its

@@ -80,7 +80,7 @@ python aidw.py install                          # makes /aidw available in any f
 | Step | What it does |
 |---|---|
 | `setup` | Makes sure Python is there, runs the **wizard** and writes `aidw.config.toml`. Checks Git, Node, the CLIs and the login (offers to install what is missing), creates missing folders, installs the plugin, offers to register the context's MCPs and ends with `doctor`. |
-| `install` | Builds the **`aidw`** plugin (6 base agents, skills, commands, hooks) and the **`aidw-mods`** plugin ([mods](docs/mods.md)) and installs both in Claude Code (CLI and desktop app). Adds AiDW's own rules to `~/.claude/settings.json`, only its items. Also updates Codex and Gemini when previously installed (or with `--provider gemini\|codex\|all`). |
+| `install` | Builds the **`aidw`** plugin (7 base agents, skills, commands, hooks) and the **`aidw-mods`** plugin ([mods](docs/mods.md)) and installs both in Claude Code (CLI and desktop app). Adds AiDW's own rules to `~/.claude/settings.json`, only its items. Also updates Codex and Gemini when previously installed (or with `--provider gemini\|codex\|all`). |
 | `install --provider codex \| gemini` | Optional. Installs the `aidw-*` agents and skills for Codex (`~/.codex/agents`, `~/.agents/skills`) or the Gemini CLI extension (`~/.gemini/extensions/aidw/`). |
 | `doctor` | Checks core, CLIs, login, context, environment variables, MCPs, folders and install. Changes nothing. |
 

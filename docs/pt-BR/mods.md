@@ -108,14 +108,14 @@ o `state` lido do JSON final do agente.
 ## Travas da delegação
 
 Antes de um `Agent` do AiDW rodar, o mod confere a chamada pelo `<demanda>/routes.json` (gravado por `aidw.py route`) e
-pelos 6 agentes base que o `install` grava em `.aidw/runtime.json`, repassando `model` e `effort` ao `aidw.py record`.
+pelos 7 agentes base que o `install` grava em `.aidw/runtime.json`, repassando `model` e `effort` ao `aidw.py record`.
 Ele recusa, com o motivo (`AiDW (trava da delegação): …` em português, `AiDW (delegation lock): …` em inglês), quando:
 
 | Regra | Recusa quando |
 |---|---|
 | Modelo | a chamada passa `model` sem rota ativa em `routes.json` e você não falou de modelo nas mensagens recentes |
 | Formato | falta `Demand folder:` no prompt |
-| Agente | o `subagent_type` não é um dos 6 agentes base cadastrados ou o agente está desligado |
+| Agente | o `subagent_type` não é um dos 7 agentes base cadastrados ou o agente está desligado |
 | Insumo colado | o prompt passa de 6.000 caracteres (diff, plano e revisão vão por caminho) |
 
 Não há trava de rodadas: a demanda itera até terminar.

@@ -41,7 +41,7 @@ Agents do not see this conversation and cannot talk to the user.
 Before every delegation, run `python "{{root}}/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]`
 (*Agents and effort*): it computes the complexity level from the delivery's *Complexity* block, applies the local
 execution profile and floors, resolves the provider's newest model for that tier and saves the decision to
-`routes.json`. Pass the `model` and `effort` returned by `route` to the base agent (`6` agents total). You may only
+`routes.json`. Pass the `model` and `effort` returned by `route` to the base agent (`7` agents total). You may only
 raise complexity by **one** level (`--raise-to <level> --reason "<why>"`) and never go below the floor. **Each agent
 runs once per step**: a new round needs a named reason — the user's adjustment, a finding kept, a test that failed, a
 result that made no sense. Never pick another model on your own: only via `route` or when the user asks.
@@ -75,6 +75,11 @@ outside the demand) before the plan. Until then, tell each agent that reads thos
    small: the planner reads them. A bug, or a card that says something "does not happen": question 1 is the proof of
    the premise (reproduce it or show the cause with `file:line`, query or log). Not proven → bring it to the user
    before planning, test data or environment.
+   **Research (optional auxiliary):** when {{agent:explorer}} leaves items in `## Not confirmed` or below high
+   confidence that code and KB alone cannot settle (external APIs, library/framework versions, runtime/OS behavior,
+   standards or docs outside the repo), delegate only those open questions to {{agent:researcher}}
+   (`research-<topic>.md`, routed with `route --role researcher`; never include secrets or private context names in
+   external search questions). Do not call it when the explorer already has high confidence.
 3. **Plan** (`PLAN`) — a fresh {{agent:planner}} with paths only (summary, exploration reports) writes `plan-<id>.md`:
    spec-driven, short, self-contained, with the card's `CA`/`RN` and the deliveries `E1…`. `plan_needs_exploration` →
    the explorer answers its `explore` questions, then a new planner. Only `open_questions` reach the user.

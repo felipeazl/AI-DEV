@@ -56,7 +56,7 @@ Agents do not see this conversation and cannot talk to the user.
 Before every delegation, run `python "<ROOT>/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]`
 (*Agents and effort*): it computes the complexity level from the delivery's *Complexity* block, applies the local
 execution profile and floors, resolves the provider's newest model for that tier and saves the decision to
-`routes.json`. Pass the `model` and `effort` returned by `route` to the base agent (`6` agents total). You may only
+`routes.json`. Pass the `model` and `effort` returned by `route` to the base agent (`7` agents total). You may only
 raise complexity by **one** level (`--raise-to <level> --reason "<why>"`) and never go below the floor. **Each agent
 runs once per step**: a new round needs a named reason — the user's adjustment, a finding kept, a test that failed, a
 result that made no sense. Never pick another model on your own: only via `route` or when the user asks.
@@ -90,6 +90,11 @@ outside the demand) before the plan. Until then, tell each agent that reads thos
    small: the planner reads them. A bug, or a card that says something "does not happen": question 1 is the proof of
    the premise (reproduce it or show the cause with `file:line`, query or log). Not proven → bring it to the user
    before planning, test data or environment.
+   **Research (optional auxiliary):** when aidw-explorer leaves items in `## Not confirmed` or below high
+   confidence that code and KB alone cannot settle (external APIs, library/framework versions, runtime/OS behavior,
+   standards or docs outside the repo), delegate only those open questions to aidw-researcher
+   (`research-<topic>.md`, routed with `route --role researcher`; never include secrets or private context names in
+   external search questions). Do not call it when the explorer already has high confidence.
 3. **Plan** (`PLAN`) — a fresh aidw-planner with paths only (summary, exploration reports) writes `plan-<id>.md`:
    spec-driven, short, self-contained, with the card's `CA`/`RN` and the deliveries `E1…`. `plan_needs_exploration` →
    the explorer answers its `explore` questions, then a new planner. Only `open_questions` reach the user.
@@ -212,6 +217,7 @@ to `IMPLEMENT`), `CODE_REVIEW` and `QA_TEST` (outside the AiDW: wait for the use
 |---|---|---|
 | `existing_work_found` | `HUMAN_APPROVAL` | Tasks, PR or branch already exist: continuation, fix or redo? |
 | `exploration_complete` | `RETURN` | the explorer goes back to the step that called it |
+| `research_complete` | `RETURN` | the researcher goes back to the step that called it |
 | `plan_needs_exploration` | `EXPLORE` | the planner needs code it does not know |
 | `plan_has_open_questions` | `HUMAN_APPROVAL` | a real doubt or more than one valid path |
 | `plan_ready` | `PLAN_APPROVAL` | the orchestrator reads the plan and the user approves; adjustment → PLAN_FIX |
@@ -256,6 +262,7 @@ failures; never rename, hide or merge them. Say which workflow step you are in w
 |---|---|---|---|---|---|---|
 | `aidw-planner` | Planner | planner | GPT Terra (`gpt-terra`) | high | `<ROOT>/.aidw/agents/planner.md` | enabled |
 | `aidw-explorer` | Explorer | explorer | GPT Luna (`gpt-luna`) | low | `<ROOT>/.aidw/agents/explorer.md` | enabled |
+| `aidw-researcher` | Researcher | researcher | GPT Terra (`gpt-terra`) | medium | `<ROOT>/.aidw/agents/researcher.md` | enabled |
 | `aidw-coder` | Coder | coder | GPT Terra (`gpt-terra`) | high | `<ROOT>/.aidw/agents/coder.md` | enabled |
 | `aidw-reviewer` | Reviewer | reviewer | GPT Terra (`gpt-terra`) | high | `<ROOT>/.aidw/agents/reviewer.md` | enabled |
 | `aidw-qa` | QA | qa | GPT Terra (`gpt-terra`) | medium | `<ROOT>/.aidw/agents/qa.md` | enabled |
@@ -269,13 +276,14 @@ Before **every** delegation, run `python "<ROOT>/aidw.py" route --role <role> --
 |---|---|---|---|---|---|
 | `aidw-planner` | `planner` | `mid` high | `mid` high | `top` high | `mid` high |
 | `aidw-explorer` | `explorer` | `fast` medium | `fast` medium | `mid` high | — |
+| `aidw-researcher` | `researcher` | `fast` medium | `mid` medium | `top` high | — |
 | `aidw-coder` | `coder` | `mid` medium | `mid` high | `top` medium | — |
 | `aidw-reviewer` | `reviewer` | `mid` high | `mid` high | `top` high | `mid` high |
 | `aidw-reviewer` (fix re-review) | `reviewer` | `mid` low | `mid` medium | `mid` medium | — |
 | `aidw-qa` | `qa` | `mid` medium | `mid` medium | `mid` high | — |
 | `aidw-documenter` | `documenter` | `fast` medium | `fast` medium | `fast` medium | — |
 
-Pass the `model` and `effort` returned by `route` to the base agent (`6` agents total; no variant copies). You may raise at most **one** level with `--raise-to <level> --reason "<why>"` and never go below the floor. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense).
+Pass the `model` and `effort` returned by `route` to the base agent (`7` agents total; no variant copies). You may raise at most **one** level with `--raise-to <level> --reason "<why>"` and never go below the floor. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense).
 
 ## Workflows
 

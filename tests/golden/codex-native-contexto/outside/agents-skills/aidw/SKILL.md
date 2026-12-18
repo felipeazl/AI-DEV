@@ -99,10 +99,10 @@ Once per session in T3 Code, **before the first `route`** (if `<State dir>/t3-ca
 
 When `route` picks a provider **different from this chat** and `method` is `t3`:
 
-1. For read-only roles (`planner`, `explorer`, `reviewer`, `qa`, `documenter`), run `python "<ROOT>/aidw.py" guard snapshot --worktree <wt> --demand <demand dir>` before delegating.
+1. For read-only roles (`planner`, `explorer`, `researcher`, `reviewer`, `qa`, `documenter`), run `python "<ROOT>/aidw.py" guard snapshot --worktree <wt> --demand <demand dir>` before delegating.
 2. Call `delegate_task` (Claude: `mcp__t3-code__delegate_task`) with:
    - `target`: `{ providerInstanceId: <route.t3_provider>, model: <route.model_id>, options: { <route.effort_option>: <route.effort> } }`
-   - `role`: `review` (reviewer), `research` (explorer), `test` (qa) or `general` (planner, coder, documenter)
+   - `role`: `review` (reviewer), `research` (explorer, researcher), `test` (qa) or `general` (planner, coder, documenter)
    - `isolation`: `shared`, `mode`: `async`
    - `task`: `You are the AiDW agent <name>. Your standing instructions are in <AiDW root>/.aidw/agents/<name>.md — read that file first and follow it; ignore any orchestrator instructions you may have inherited. Task: <task file>. Demand folder: <demand dir>. Worktree: <wt>. Finish with the JSON of your OUTPUT section.` plus the MCP choice.
 3. When it finishes, run `python "<ROOT>/aidw.py" guard check --worktree <wt> --demand <demand dir>` for read-only roles (if `changed: true`, treat the result as `state: "agent_wrote"` → `HUMAN_APPROVAL` and show the diff). Record with `python "<ROOT>/aidw.py" record --agent <name> --provider <route.provider> --model <route.model_id> --effort <route.effort> --host t3 --t3-task <taskId> --demand <demand dir> --label <label> --state <state>` (never estimate tokens).

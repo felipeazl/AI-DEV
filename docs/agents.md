@@ -1,22 +1,24 @@
 # Agents
 
 An agent is a **role** with a definition (`agents/<role>/AGENT.md`), tools and skills. The orchestrator is the main
-chat; the others are **6 base delegated agents** (`explorer`, `planner`, `coder`, `reviewer`, `qa`, `documenter`), run
+chat; the others are **7 base delegated agents** (`explorer`, `researcher`, `planner`, `coder`, `reviewer`, `qa`,
+`documenter`), run
 either as the chat provider's native subagents (`Agent` on Claude, `spawn_agent` on Codex, subagent on Gemini) or
 cross-provider via T3 Code (`delegate_task`) or `aidw.py delegate --provider`. There are no variant copies.
 
-There are seven roles in all: orchestrator, explorer, planner, coder, reviewer, qa and documenter.
+There are eight roles in all: orchestrator, explorer, researcher, planner, coder, reviewer, qa and documenter.
 
 ## Role and name
 
 The **role** is fixed and is what AiDW uses internally (`coder`, `reviewer`…). The **name** is what you see and can be
-changed in `aidw.config.toml` (by default it equals the role). In Claude Code the 6 agents are called `aidw:<name>`; on
+changed in `aidw.config.toml` (by default it equals the role). In Claude Code the 7 agents are called `aidw:<name>`; on
 Codex, `aidw-<name>`; on Gemini CLI, `aidw-<name>`.
 
 | Role | Tools | Writes code? |
 |---|---|---|
 | `orchestrator` | the chat's | no (only when you ask, or when maintaining AiDW itself) |
 | `explorer` | read, shell (SELECT through the context's validator), writes its report | no |
+| `researcher` | read, web search/fetch (`WebSearch`, `WebFetch`), `Context7`, writes its report | no |
 | `planner` | read, shell, writes the plan | no |
 | `coder` | read, edit, shell | **yes**, only in the worktree |
 | `reviewer` | read, shell, writes the review | no |
@@ -38,6 +40,12 @@ X?") and answers with `file:line` or the query that proves it: ids, enums, real 
 validator, read-only API calls. Does not design the solution or change anything. Its report
 `exploration-<topic>.md` is reused by the plan. In **survey mode** it validates each point of the card and maps the flow
 end to end. It is also the agent behind `/aidw ask`, `/aidw investigate`, `/aidw card`, `/aidw kb-review`, `/aidw refine` and `/aidw explain`.
+
+**Researcher** — optional auxiliary to the explorer. Invoked only when code, environment reads and the knowledge base
+alone leave gaps below high confidence (external APIs, library/framework versions, runtime/OS behavior, standards/RFCs
+or internal documentation outside the explored repo). Searches internal docs, `Context7`, official docs, GitHub issues
+and repos, technical articles and videos (stripping secrets and internal context names before any web query), writing
+`research-<topic>.md` with cited sources. Never called by default when the explorer already has high confidence.
 
 **Planner** — writes `plan-<id>.md` (skill `to-spec`, preloaded): a **spec-driven, short, self-contained** plan —
 verified premises, current and desired behavior, the card's acceptance criteria and business rules (`CA1`, `RN1`), and
@@ -85,6 +93,7 @@ complexity matrix, optional floors, a model family ruler per provider and a loca
 |---|---|---|---|---|
 | `orchestrator` | chat model & effort (never overridden) | — | — | — |
 | `explorer` | `fast` · medium | `fast` · medium | `mid` · high | — |
+| `researcher` | `fast` · medium | `mid` · medium | `top` · high | — |
 | `planner` | `mid` · high | `mid` · high | `top` · high | `mid` · high |
 | `coder` | `mid` · medium | `mid` · high | `top` · medium | — |
 | `reviewer` | `mid` · high | `mid` · high | `top` · high | `mid` · high (r1) |
@@ -101,9 +110,9 @@ complexity matrix, optional floors, a model family ruler per provider and a loca
    drop below a floor.
 2. **Execution profile & provider:** reads `[execution] profile` and `providers` from `aidw.config.toml`:
    - `native`: uses the chat's provider for every role.
-   - `work`: primary **Claude** (`planner`, `coder`, `explorer`, `qa`), secondary **Gemini** (`reviewer`, `documenter`),
+   - `work`: primary **Claude** (`planner`, `coder`, `explorer`, `qa`), secondary **Gemini** (`reviewer`, `documenter`, `researcher`),
      and **Codex** fallback only if both Claude and Gemini fail. Keeps round-1 provider stickiness on re-reviews.
-   - `personal`: **Codex** primary, **Gemini** (`reviewer`, `documenter`); **never Claude**.
+   - `personal`: **Codex** primary, **Gemini** (`reviewer`, `documenter`, `researcher`); **never Claude**.
    - `custom`: reads explicit per-role lists from `[routing]` in `aidw.config.toml`.
 3. **Model family ruler (`config/models.toml` + `aidw.py models`):** resolves each tier to the newest model version of that
    family available in the live catalog (or `t3-capabilities.json`). Chat-only families (`fable`, `astra`) are **never**
@@ -185,6 +194,7 @@ options. `approvals`: locked actions proposed (exact command or text) for the or
 | Agent | States |
 |---|---|
 | explorer | `exploration_complete`, `environment_blocked` |
+| researcher | `research_complete`, `environment_blocked` |
 | planner | `plan_ready`, `plan_has_open_questions`, `plan_needs_exploration` |
 | coder | `implementation_complete`, `implementation_failed`, `environment_blocked`, `implementation_has_open_questions`, `policy_requires_approval` |
 | reviewer | `review_findings`, `review_approved`, `pr_review_done` (PR mode), `agent_wrote` (if a read-only cross-provider reviewer edited a file) |

@@ -12,6 +12,7 @@
   "files": {
     "plugins/aidw/agents/planner.md": "<sha>",
     "plugins/aidw/agents/explorer.md": "<sha>",
+    "plugins/aidw/agents/researcher.md": "<sha>",
     "plugins/aidw/agents/coder.md": "<sha>",
     "plugins/aidw/agents/reviewer.md": "<sha>",
     "plugins/aidw/agents/qa.md": "<sha>",

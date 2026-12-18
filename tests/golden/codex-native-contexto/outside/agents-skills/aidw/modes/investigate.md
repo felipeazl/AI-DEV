@@ -63,7 +63,9 @@ the user brought new evidence — and then with only that question.
    other records), since when (commit, deploy, data), and the systems and contracts it crosses. Read queries only, in
    the exploration environments of the Runtime; production only read-only and only when the policies allow.
    `exploration_complete` → `ANSWER`; `environment_blocked` → fix it yourself when you can, otherwise take it to the
-   user. A missing `state` is a failed result: delegate once more asking only for the missing JSON.
+   user. If code, logs and KB leave external/documented behavior below high confidence, optionally delegate only those
+   questions to aidw-researcher (`research-<topic>.md`, routed with `route --role researcher`; `research_complete`
+   → `ANSWER`). A missing `state` is a failed result: delegate once more asking only for the missing JSON.
 3. **Answer** (`ANSWER`) — write `investigation-<id>.md`: the diagnosis first (cause proven or not, in up to ~5
    lines), the evidence, the impact (what else is affected, since when), the fix options with where each goes and
    its risk, a workaround when there is one, and what stays open. Give the user the diagnosis and **one question**:
@@ -108,6 +110,7 @@ whenever you stop for the user.
 | Agent | Display name | Role | Model | Default effort | Definition | Status |
 |---|---|---|---|---|---|---|
 | `aidw-explorer` | Explorer | explorer | GPT Luna (`gpt-luna`) | low | `<ROOT>/.aidw/agents/explorer.md` | enabled |
+| `aidw-researcher` | Researcher | researcher | GPT Terra (`gpt-terra`) | medium | `<ROOT>/.aidw/agents/researcher.md` | enabled |
 | `aidw-documenter` | Documenter | documenter | GPT Luna (`gpt-luna`) | medium | `<ROOT>/.aidw/agents/documenter.md` | enabled |
 
 ## Agents and effort
@@ -117,9 +120,10 @@ Before **every** delegation, run `python "<ROOT>/aidw.py" route --role <role> --
 | Agent | Role | Light | Standard | Complex | Floor |
 |---|---|---|---|---|---|
 | `aidw-explorer` | `explorer` | `fast` medium | `fast` medium | `mid` high | — |
+| `aidw-researcher` | `researcher` | `fast` medium | `mid` medium | `top` high | — |
 | `aidw-documenter` | `documenter` | `fast` medium | `fast` medium | `fast` medium | — |
 
-Pass the `model` and `effort` returned by `route` to the base agent (`6` agents total; no variant copies). You may raise at most **one** level with `--raise-to <level> --reason "<why>"` and never go below the floor. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense).
+Pass the `model` and `effort` returned by `route` to the base agent (`3` agents total; no variant copies). You may raise at most **one** level with `--raise-to <level> --reason "<why>"` and never go below the floor. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense).
 
 ## MCP tools
 

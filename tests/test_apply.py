@@ -270,7 +270,7 @@ class OrchestratorReferenceTest(unittest.TestCase):
     def test_agents_and_variants(self) -> None:
         """Plan v4 (F4): 6 base agents (no variant duplicate files); per-delegation tier/effort matrix with floors
         in routing.toml; on Codex, three distinct tiers."""
-        expected_roles = {"planner", "explorer", "coder", "reviewer", "qa", "documenter"}
+        expected_roles = {"planner", "explorer", "researcher", "coder", "reviewer", "qa", "documenter"}
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
             root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             aidw = load_aidw(root)
@@ -279,13 +279,13 @@ class OrchestratorReferenceTest(unittest.TestCase):
             self.assertEqual(rep.errors, [])
             self.assertEqual(set(b["resolved"]) - {"orchestrator"}, expected_roles, "api, bugs and security are gone")
             self.assertEqual(aidw.variant_cells(b["resolved"]), {r: [r] for r in expected_roles},
-                             "only the 6 base agents exist")
+                             "only the 7 base agents exist")
             plug = aidw.build_plugin(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))
             agent_files = [k for k in plug["files"] if "/agents/" in k]
-            self.assertEqual(len(agent_files), 6, f"6 agent files in plugin, not 14: {agent_files}")
+            self.assertEqual(len(agent_files), 7, f"7 agent files in plugin, not 14: {agent_files}")
             codex_inst = aidw.build_codex_install(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))
             codex_roles = [p.name for p in codex_inst["files"] if p.suffix == ".toml"]
-            self.assertEqual(len(codex_roles), 6, f"6 Codex role files, not 14: {codex_roles}")
+            self.assertEqual(len(codex_roles), 7, f"7 Codex role files, not 14: {codex_roles}")
             orq = b["orchestrator_md"]
             self.assertIn("## Agents and effort", orq)
             self.assertIn("route --role <role>", orq)
@@ -1849,19 +1849,19 @@ class SessionModeTest(unittest.TestCase):
             # the survey's lean orchestrator: only the explorer, the procedure inside, without development
             self.assertLess(survey.index("**Survey:**"), survey.index("# ROLE"))
             for part in ("# STEPS", "`UNDERSTAND` → `EXPLORE` → `ESTIMATE` → `FINAL_REVIEW`", "## 4. Estimate",
-                         "/aidw go <id>", "`aidw:explorer`"):
+                         "/aidw go <id>", "`aidw:explorer`", "`aidw:researcher`"):
                 self.assertIn(part, survey)
             for gone in ("# WORKFLOW", "## Workflows", "**Panel**", "`aidw:coder`", "EnterWorktree",
                          "*survey* `"):
                 self.assertNotIn(gone, survey)
             self.assertLess(len(survey), len(orq), "smaller than the go mode, even with the procedure inside")
             # the other lean modes: their own prompt, only the roles they delegate to, no workflows
-            lean = {"ask": ("`ask-<slug>`", "answer-<id>.md", ()),
-                    "investigate": ("`inv-<slug>`", "investigation-<id>.md", ("`aidw:documenter`",)),
+            lean = {"ask": ("`ask-<slug>`", "answer-<id>.md", ("`aidw:researcher`",)),
+                    "investigate": ("`inv-<slug>`", "investigation-<id>.md", ("`aidw:researcher`", "`aidw:documenter`")),
                     "card": ("`card-<slug>`", "workitem-<id>.md", ("`aidw:documenter`",)),
                     "kb-review": ("`kb-review-<YYYY-MM-DD>`", "kb-review-<id>.md", ()),
-                    "refine": ("`ref-<slug>`", "refine-<card>.md", ()),
-                    "explain": ("`exp-<slug>`", "explain-<topic>.md", ())}
+                    "refine": ("`ref-<slug>`", "refine-<card>.md", ("`aidw:researcher`",)),
+                    "explain": ("`exp-<slug>`", "explain-<topic>.md", ("`aidw:researcher`",))}
             for m, (demand_id, artifact, roles) in lean.items():
                 text = mode(m)
                 for part in (demand_id, artifact, "`UNDERSTAND` → `EXPLORE`", "`ANSWER`", "`aidw:explorer`", *roles):
@@ -2770,21 +2770,33 @@ class RoutingAndRulerTest(unittest.TestCase):
             self.assertEqual(data2["providers"]["codex"]["tiers"]["top"]["model_id"], "gpt-7-nova")
             self.assertNotIn("nova", data2["providers"]["codex"]["unknown_families"])
 
-            # With a capabilities file carrying Gemini families, Gemini resolves dynamically
+            # With a capabilities file carrying Gemini & Claude T3 slugs, both resolve dynamically without false '5' warnings
             caps = root.parent / "caps.json"
             caps.write_text(json.dumps({
                 "providers": [
+                    {"provider": "claudeAgent", "providerInstanceId": "claudeAgent", "canRunChildTask": True,
+                     "models": [{"id": "claude-opus-4-6"}, {"id": "claude-opus-5-5"},
+                                {"id": "claude-sonnet-5-5"}, {"id": "claude-haiku-5-5"},
+                                {"id": "claude-fable-5-2"}]},
                     {"provider": "antigravity", "providerInstanceId": "antigravity", "canRunChildTask": True,
-                     "models": [{"id": "gemini-3.5-carbon"}, {"id": "gemini-4-neon"}, {"id": "gemini-4-hydrogen"}]}
+                     "models": [{"id": "gemini-3.5-carbon"}, {"id": "gemini-4-neon"}, {"id": "gemini-4-hydrogen"},
+                                {"id": "claude-opus-5-5"}, {"id": "claude-sonnet-5-5"}]}
                 ]
             }), encoding="utf-8")
             code, data3 = wt.aidw_json(root, "models", "--capabilities", str(caps), "--json")
             self.assertEqual(code, 0)
+            cl = data3["providers"]["claude"]
+            self.assertEqual((cl["tiers"]["top"]["model_id"], cl["tiers"]["mid"]["model_id"],
+                              cl["tiers"]["fast"]["model_id"]),
+                             ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"))
+            self.assertEqual(cl["chat_only"]["models"], ["claude-fable-5-2"])
+            self.assertEqual(cl["unknown_families"], {})
             gem = data3["providers"]["gemini"]
             self.assertTrue(gem["available"])
             self.assertEqual((gem["tiers"]["top"]["model_id"], gem["tiers"]["mid"]["model_id"],
                               gem["tiers"]["fast"]["model_id"]),
                              ("gemini-3.5-carbon", "gemini-4-neon", "gemini-4-hydrogen"))
+            self.assertEqual(gem["unknown_families"], {}, "claude-* in antigravity catalog must not trigger warnings")
 
     def test_route_complexity_floors_and_escalation(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
@@ -2882,6 +2894,14 @@ class RoutingAndRulerTest(unittest.TestCase):
                                      "--capabilities", str(caps), "--json")
             self.assertEqual((code, doc["provider"], doc["model_id"], doc["method"]),
                              (0, "gemini", "gemini-4-hydrogen", "t3"))
+            for kind, exp_model, exp_eff in (("default", "gemini-4-neon", "medium"),
+                                             ("deep", "gemini-4-carbon", "high"),
+                                             ("light", "gemini-4-hydrogen", "medium")):
+                code, res = wt.aidw_json(root, "route", "--role", "researcher", "--demand", str(demand),
+                                         "--kind", kind, "--host", "t3-code", "--chat-provider", "claude",
+                                         "--capabilities", str(caps), "--no-save", "--json")
+                self.assertEqual((code, res["provider"], res["model_id"], res["effort"], res["method"]),
+                                 (0, "gemini", exp_model, exp_eff, "t3"), (kind, res))
 
             # Cross-provider review when coder ran on Gemini: picks Claude (not Codex)
             code, rev_gem_dev = wt.aidw_json(root, "route", "--role", "reviewer", "--round", "1",
@@ -2910,6 +2930,10 @@ class RoutingAndRulerTest(unittest.TestCase):
                                                "--chat-provider", "claude", "--capabilities", str(caps_no_gemini),
                                                "--no-save", "--json")
             self.assertEqual((code, doc_claude_fb["provider"], doc_claude_fb["method"]), (0, "claude", "native"))
+            code, res_claude_fb = wt.aidw_json(root, "route", "--role", "researcher", "--host", "t3-code",
+                                               "--chat-provider", "claude", "--capabilities", str(caps_no_gemini),
+                                               "--no-save", "--json")
+            self.assertEqual((code, res_claude_fb["provider"], res_claude_fb["method"]), (0, "claude", "native"))
 
             # Both Claude and Gemini unavailable, Codex available: Codex enters as fallback
             caps_only_codex = root.parent / "caps-only-codex.json"
@@ -2923,7 +2947,7 @@ class RoutingAndRulerTest(unittest.TestCase):
                      "models": [{"id": "gpt-6.2-sol"}, {"id": "gpt-6.1-terra"}, {"id": "gpt-6-luna"}]},
                 ]
             }), encoding="utf-8")
-            for role in ("coder", "reviewer", "documenter"):
+            for role in ("coder", "reviewer", "documenter", "researcher"):
                 code, r_codex = wt.aidw_json(root, "route", "--role", role, "--host", "t3-code",
                                              "--chat-provider", "claude", "--capabilities", str(caps_only_codex),
                                              "--no-save", "--json")
@@ -2943,13 +2967,13 @@ class RoutingAndRulerTest(unittest.TestCase):
             cfg_file.write_text(
                 '[ui]\nlanguage = "en"\n[workspace]\nproject_dirs = []\n'
                 '[execution]\nprofile = "personal"\nproviders = ["claude", "codex", "gemini"]\n', encoding="utf-8")
-            for role in ("planner", "coder", "reviewer", "explorer", "qa", "documenter"):
+            for role in ("planner", "coder", "reviewer", "explorer", "researcher", "qa", "documenter"):
                 code, r = wt.aidw_json(root, "route", "--role", role, "--host", "t3-code", "--chat-provider", "codex",
                                        "--capabilities", str(caps), "--no-save", "--json")
                 self.assertEqual(code, 0, r)
                 self.assertNotEqual(r["provider"], "claude", f"personal must never select Claude ({role})")
                 self.assertNotIn("astra", r["model_id"], f"astra is chat-only ({role})")
-                expected = "gemini" if role in ("reviewer", "documenter") else "codex"
+                expected = "gemini" if role in ("reviewer", "documenter", "researcher") else "codex"
                 self.assertEqual(r["provider"], expected, (role, r))
 
             # "opencode" is rejected as an unknown provider
@@ -3209,7 +3233,7 @@ class Phase5AdaptersAndT3Test(unittest.TestCase):
             self.assertEqual((ext_json["name"], ext_json["contextFileName"]), ("aidw", "GEMINI.md"))
             self.assertIn("playwright", ext_json["mcpServers"])
             self.assertTrue((ext / "GEMINI.md").is_file())
-            self.assertEqual(len(list((ext / "agents").glob("*.md"))), 6, "6 base agents in Gemini extension")
+            self.assertEqual(len(list((ext / "agents").glob("*.md"))), 7, "7 base agents in Gemini extension")
             self.assertIn("model: gemini-4-neon", (ext / "agents" / "reviewer.md").read_text(encoding="utf-8"))
 
             # Outside T3, profile `work` routes reviewer to Gemini via `executor` using gemini-home/models_cache.json
@@ -3281,6 +3305,8 @@ class Phase5AdaptersAndT3Test(unittest.TestCase):
                          {"id": "gemini-4-hydrogen", "options": [{"id": "thought_level", "values": ["low", "medium", "high", "xhigh"]}]},
                          {"id": "gemini-pro-orchestrator-neon"},
                          {"id": "gemini-pro-orchestrator"},
+                         {"id": "claude-opus-5-5"},
+                         {"id": "claude-sonnet-5-5"},
                      ]},
                 ]
             }
@@ -3288,10 +3314,16 @@ class Phase5AdaptersAndT3Test(unittest.TestCase):
             caps_file.write_text(json.dumps(caps_payload), encoding="utf-8")
             t3_env_no_bridge = {"T3CODE_THREAD_ID": "t-1", "CLAUDE_CODE_ENTRYPOINT": "t3-code", "CLAUDECODE": "1"}
 
-            # 1. Real Antigravity options + chat_only + T3: stdout line
+            # 1. Real Antigravity + Claude T3 options + chat_only + native vs T3: stdout lines
             p_mod = run_aidw(root, "models", "--json", env_extra=t3_env_no_bridge)
             self.assertEqual(p_mod.returncode, 0, p_mod.stdout + p_mod.stderr)
-            gem = json.loads(p_mod.stdout)["providers"]["gemini"]
+            providers_mod = json.loads(p_mod.stdout)["providers"]
+            cl = providers_mod["claude"]
+            self.assertEqual((cl["tiers"]["top"]["model_id"], cl["tiers"]["mid"]["model_id"],
+                              cl["tiers"]["fast"]["model_id"]),
+                             ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"))
+            self.assertEqual(cl["unknown_families"], {})
+            gem = providers_mod["gemini"]
             self.assertEqual(gem["effort_option"], "thought_level")
             self.assertEqual((gem["tiers"]["top"]["model_id"], gem["tiers"]["mid"]["model_id"],
                               gem["tiers"]["fast"]["model_id"]),
@@ -3299,6 +3331,25 @@ class Phase5AdaptersAndT3Test(unittest.TestCase):
             self.assertEqual(sorted(gem["chat_only"]["models"]),
                              ["gemini-pro-orchestrator", "gemini-pro-orchestrator-neon"])
             self.assertEqual(gem["unknown_families"], {})
+
+            # Native Claude roles stay on Claude (do NOT fall back to Gemini); researcher routes to Gemini via t3
+            for cl_role, exp_alias in (("qa", "sonnet"), ("explorer", "haiku")):
+                p_cl_j = run_aidw(root, "route", "--role", cl_role, "--demand", str(demand), "--no-save", "--json",
+                                  env_extra=t3_env_no_bridge)
+                self.assertEqual(p_cl_j.returncode, 0, p_cl_j.stdout + p_cl_j.stderr)
+                cl_rt = json.loads(p_cl_j.stdout)
+                self.assertEqual((cl_rt["provider"], cl_rt["method"], cl_rt["model"]), ("claude", "native", exp_alias))
+                p_cl_t = run_aidw(root, "route", "--role", cl_role, "--demand", str(demand), "--no-save",
+                                  env_extra=t3_env_no_bridge)
+                self.assertEqual(p_cl_t.returncode, 0, p_cl_t.stdout + p_cl_t.stderr)
+                self.assertIn(f"claude {exp_alias}", p_cl_t.stdout)
+
+            p_res_j = run_aidw(root, "route", "--role", "researcher", "--demand", str(demand), "--no-save", "--json",
+                               env_extra=t3_env_no_bridge)
+            self.assertEqual(p_res_j.returncode, 0, p_res_j.stdout + p_res_j.stderr)
+            res_rt = json.loads(p_res_j.stdout)
+            self.assertEqual((res_rt["provider"], res_rt["t3_provider"], res_rt["effort_option"], res_rt["method"]),
+                             ("gemini", "antigravity", "thought_level", "t3"))
 
             p_rt_json = run_aidw(root, "route", "--role", "reviewer", "--demand", str(demand), "--no-save",
                                  "--json", env_extra=t3_env_no_bridge)

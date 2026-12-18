@@ -2,7 +2,7 @@
 title: AiDW refine
 summary: Prepares the refinement of future cards: each one explained, checked in the code, ready or not, and the questions. Read-only.
 args: <card, cards or sprint> [deep]
-roles: explorer
+roles: explorer, researcher
 ---
 
 **Refine:** this call prepares the team's technical and business refinement of one or more future demands. The request
@@ -61,7 +61,9 @@ Bugs; Tasks are left out — and, above ~8 cards, show the list and ask once whe
    - **Deep** (`deep` in the request): route with `route --role explorer --demand <dir> --kind deep` (*Agents and effort*); it
      also maps the current flow end to end with `file:line`.
    `exploration_complete` → `ANSWER` when every card is back; `environment_blocked` → fix it yourself when you can,
-   otherwise take it to the user. A missing `state` is a failed result: delegate once more asking only for the missing
+   otherwise take it to the user. If the explorer leaves external/documented behavior below high confidence, optionally
+   delegate only those questions to {{agent:researcher}} (`research-<topic>.md`, routed with `route --role researcher`;
+   `research_complete` → `ANSWER`). A missing `state` is a failed result: delegate once more asking only for the missing
    JSON. A card the code cannot place at all (a new system, an idea with no code yet) needs no explorer: say so in its
    file.
 3. **Answer** (`ANSWER`) — write `refine-<card>.md` per card and, with more than one card, the batch index

@@ -12,10 +12,10 @@ cross-provider execution inside **T3 Code** (or via CLI adapters outside T3).
 
 | | Claude Code | Gemini CLI | Codex |
 |---|---|---|---|
-| What `install` delivers | `aidw` plugin (6 base agents, skills, modes, hooks), `aidw-mods` plugin, `~/.claude/settings.json` rules | `~/.gemini/extensions/aidw/` extension (`gemini-extension.json`, `GEMINI.md`, 6 subagents, modes, skills, references) | **only** 6 `aidw-*` agents (`~/.codex/agents/aidw-<name>.toml`) and `aidw-*` skills (`~/.agents/skills`) |
+| What `install` delivers | `aidw` plugin (7 base agents, skills, modes, hooks), `aidw-mods` plugin, `~/.claude/settings.json` rules | `~/.gemini/extensions/aidw/` extension (`gemini-extension.json`, `GEMINI.md`, 7 subagents, modes, skills, references) | **only** 7 `aidw-*` agents (`~/.codex/agents/aidw-<name>.toml`) and `aidw-*` skills (`~/.agents/skills`) |
 | Calling the orchestrator | `/aidw <mode or text>`, `/aidw:list`, `/aidw:done` | `GEMINI.md` + `/aidw` mode instructions | `$aidw <mode or text>`, `$aidw-list`, `$aidw-done` |
 | User commands | only the 3 above in `/` menu (`knowledge`, `context`, and agent skills hidden) | extension modes and skills | every `$aidw-*` skill shows up (Codex does not hide skills) |
-| Agents | 6 base agents `aidw:<name>` (model and effort routed per delegation) | 6 base agents `aidw-<name>` | 6 base agents `aidw-<name>` (`model` and `model_reasoning_effort` per TOML) |
+| Agents | 7 base agents `aidw:<name>` (model and effort routed per delegation) | 7 base agents `aidw-<name>` | 7 base agents `aidw-<name>` (`model` and `model_reasoning_effort` per TOML) |
 | Models | aliases `opus`, `sonnet`, `haiku` (newest per family) | `carbon`, `neon`, `hydrogen` family ruler from cache/T3 | `sol`, `terra`, `luna` from `~/.codex/models_cache.json` / T3 |
 | Workflows (`development`, `pr-review`, `survey`), QA, review | ✅ | ✅ (via modes & skills) | ✅ (via skills) |
 | Open and resume a demand | ✅ | ✅ | ✅ |
@@ -36,7 +36,7 @@ cross-provider execution inside **T3 Code** (or via CLI adapters outside T3).
 - **Another provider inside T3 Code (`t3`):**
   1. The `SessionStart` hook runs `aidw.py host` (detecting `t3-code` on `startup`, or on `compact`/`resume` only when in orchestrator mode).
   2. `orchestrator_capabilities` is cached to `state/t3-capabilities.json`, which `aidw.py models` and `aidw.py route` read automatically.
-  3. For read-only roles (`explorer`, `planner`, `reviewer`, `qa`), the orchestrator takes `aidw.py guard snapshot` before `delegate_task` and runs `aidw.py guard check` after — if modified, it returns `state: "agent_wrote"` (`HUMAN_APPROVAL`).
+  3. For read-only roles (`explorer`, `researcher`, `planner`, `reviewer`, `qa`, `documenter`), the orchestrator takes `aidw.py guard snapshot` before `delegate_task` and runs `aidw.py guard check` after — if modified, it returns `state: "agent_wrote"` (`HUMAN_APPROVAL`).
   4. `aidw.py record --host t3 --t3-task <id> --provider <p>` records the delegation in `metrics.md`.
   5. A code demand runs in its own T3 thread, on worktrees T3 creates (`worktree t3-launch` / `adopt`; see
      [Demands and worktrees](demands-and-worktrees.md#t3-code-one-thread-per-demand)).
@@ -51,7 +51,7 @@ cross-provider execution inside **T3 Code** (or via CLI adapters outside T3).
 python aidw.py install --provider gemini
 ```
 
-This installs the AiDW extension into `~/.gemini/extensions/aidw/` (`gemini-extension.json`, `GEMINI.md`, the 6 base
+This installs the AiDW extension into `~/.gemini/extensions/aidw/` (`gemini-extension.json`, `GEMINI.md`, the 7 base
 agents, modes, skills, and references). `aidw.py uninstall --provider gemini` cleanly removes only what `install` added.
 
 ## Using AiDW on Codex
@@ -76,7 +76,7 @@ python aidw.py open --provider codex --demand 1234   # the session in the demand
 
 ### Agents and effort
 
-`install` generates only the **6 base agents** (`~/.codex/agents/aidw-<name>.toml` on Codex, `aidw:<name>` on Claude,
+`install` generates only the **7 base agents** (`~/.codex/agents/aidw-<name>.toml` on Codex, `aidw:<name>` on Claude,
 `aidw-<name>` on Gemini). Each Codex TOML pins the tier equivalent from `config/models.toml` and default effort, while
 `aidw.py route` supplies the resolved `model` and `effort` dynamically per delegation when running inside Claude,
 T3 Code, or the CLI executor.
@@ -88,7 +88,7 @@ Earlier installs put into Codex the `aidw` profile (`~/.codex/aidw.config.toml`)
 three (in `hooks.json`, only AiDW's groups), and `doctor` warns if any is left.
 
 - **Native delegation (`native`):** when the role runs on the chat's own provider:
-  - **Claude:** the `Agent` tool targeting one of the 6 base agents (`aidw:<name>`), passing `model` and `effort`
+  - **Claude:** the `Agent` tool targeting one of the 7 base agents (`aidw:<name>`), passing `model` and `effort`
     chosen by `aidw.py route`. `omitClaudeMd` prevents loading unrelated orchestrator instructions, and `aidw-mods`
     verifies the call against `<demand>/routes.json` and records `metrics.md` automatically.
   - **Codex:** `spawn_agent` with the base role (`aidw-<name>`), requiring `multi_agent_v2`; the orchestrator runs
@@ -128,12 +128,12 @@ None of this is versioned.
 
 | File | Made by | Content |
 |---|---|---|
-| `.aidw/marketplace/plugins/aidw/` | `install` | The plugin: 6 base agents, skills, the entry `skills/aidw` (router + `modes/`) and `list`, references, hooks (including `SessionStart` T3 host hook) |
+| `.aidw/marketplace/plugins/aidw/` | `install` | The plugin: 7 base agents, skills, the entry `skills/aidw` (router + `modes/`) and `list`, references, hooks (including `SessionStart` T3 host hook) |
 | `.aidw/marketplace/plugins/aidw-mods/` | `install` | The Claude Code mods, copied from `mods/aidw-mods` (without tests) with this machine's AiDW root |
 | `.aidw/install-manifest.json` | `install` | What install added in Claude, Codex and Gemini (so `uninstall` removes only that) |
 | `~/.claude/settings.json` (merge) | `install` | `deny`/`ask`/`allow` rules, allowed folders and `env`, only AiDW's items |
-| `~/.gemini/extensions/aidw/` | `install --provider gemini` | Gemini CLI extension (`gemini-extension.json`, `GEMINI.md`, 6 agents, modes, skills, references) |
-| `~/.codex/agents/aidw-*.toml`, `~/.agents/skills/aidw-*` | `install --provider codex` | 6 base agents and skills — and only that |
+| `~/.gemini/extensions/aidw/` | `install --provider gemini` | Gemini CLI extension (`gemini-extension.json`, `GEMINI.md`, 7 agents, modes, skills, references) |
+| `~/.codex/agents/aidw-*.toml`, `~/.agents/skills/aidw-*` | `install --provider codex` | 7 base agents and skills — and only that |
 | `state/worktrees.json`, `state/sessions.json`, `state/t3-capabilities.json`, `<demand>/routes.json` | commands and hooks | Worktree registry, orchestrator-mode sessions, cached T3 capabilities, and per-delegation routing decisions |
 
 Guarantees: everything is validated before writing; with no change, nothing is written; only files generated by AiDW

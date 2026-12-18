@@ -32,7 +32,7 @@ Understand → Explore → Plan → Your approval
 | Step | Who | Output | You |
 |---|---|---|---|
 | **Understand** | orchestrator | `summary-<id>.md`: card fields, acceptance criteria and business rules (the card's text), decisions from the comments (author and date), existing work, the knowledge notes that matter | only if work already exists (Tasks, PR, branch): continuation, fix or redo? |
-| **Explore** | explorer | `exploration-<topic>.md`: numbered questions answered with `file:line`, contracts between systems, real ids and data | — |
+| **Explore** | explorer (optional `researcher`) | `exploration-<topic>.md`: numbered questions answered with `file:line`, contracts between systems, real ids and data; optional `research-<topic>.md` when external/documented gaps remain | — |
 | **Plan** | planner | `plan-<id>.md`: spec-driven, short, self-contained — verified premises, current and desired behavior, the card's `CA`/`RN`, deliveries `E1…` with files and build | — |
 | **Your approval** | you + orchestrator | the orchestrator reads the plan and points out gaps; you approve or ask for changes (planner in fix mode) | **yes: nothing goes to code without your OK** |
 | **Implement** | coder (one per delivery), documenter, qa | the code in the worktree; `readme-<id>.md` (on the card when the context attaches it) and one Task per delivery on the board; `test-script-<id>.md` with the test data | the test data writes, in one batch |
@@ -63,7 +63,7 @@ named reason.
 Each step is routed dynamically per delegation with `aidw.py route`: complexity levels (`light | standard | complex`)
 computed from the delivery's `Complexity:` signals (`files`, `systems`, `signals` in `plan-<id>.md`), optional floors,
 the local `[execution]` profile, cross-provider review, and the model family ruler (`config/models.toml`). There are
-only 6 base delegated agents and no variant copies; every decision is saved to `<demand>/routes.json`, and `metrics.md`
+only 7 base delegated agents and no variant copies; every decision is saved to `<demand>/routes.json`, and `metrics.md`
 records the resolved `Level` and `Signals` (`aidw.py route --report` aggregates them across demands). See
 [agents.md](agents.md#models-and-effort).
 
@@ -186,6 +186,7 @@ Everything about a demand lives in `<state dir>/<id>/`:
 | `demand.json` | step, status (`active`/`paused`/`done`/`dropped`), summary, repositories, Tasks, PRs, loop, step history |
 | `summary-<id>.md` | the card, summarized, so no agent rereads the card |
 | `exploration-<topic>.md` | the explorer's answers, reused by the plan |
+| `research-<topic>.md` | sourced research from internal/official docs, GitHub and web when the explorer left gaps below high confidence |
 | `plan-<id>.md` (and `plan-<id>-v<N>.md`) | the versioned plan: the source of truth and the coder's task |
 | `task-<agent>-<topic>.md` | only when something is in no other file: the explorer's questions, plan adjustments, kept findings |
 | `diff-<id>-<E>-r<N>.patch` · `review-<id>-r<N>.md` · `triage-<id>-r<N>.md` | each review round, with your decisions |

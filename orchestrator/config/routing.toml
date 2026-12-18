@@ -15,6 +15,7 @@
 # Understand and plan
 existing_work_found = "HUMAN_APPROVAL"          # Tasks, PR or branch already exist: continuation, fix or redo?
 exploration_complete = "RETURN"                 # the explorer goes back to the step that called it
+research_complete = "RETURN"                    # the researcher goes back to the step that called it
 plan_needs_exploration = "EXPLORE"              # the planner needs code it does not know
 plan_has_open_questions = "HUMAN_APPROVAL"      # a real doubt or more than one valid path
 plan_ready = "PLAN_APPROVAL"                    # the orchestrator reads the plan and the user approves; adjustment → PLAN_FIX
@@ -78,6 +79,11 @@ complex = { tier = "mid", effort = "medium" }
 light = { tier = "fast", effort = "medium" }
 standard = { tier = "fast", effort = "medium" }
 complex = { tier = "mid", effort = "high" }
+
+[routing.matrix.researcher]
+light = { tier = "fast", effort = "medium" }
+standard = { tier = "mid", effort = "medium" }
+complex = { tier = "top", effort = "high" }
 
 [routing.matrix.qa]
 light = { tier = "mid", effort = "medium" }

@@ -63,6 +63,23 @@
         "deny_tools": []
       }
     },
+    "researcher": {
+      "name": "researcher",
+      "display": "Researcher",
+      "enabled": true,
+      "model": "sonnet",
+      "model_id": "sonnet",
+      "effort": "medium",
+      "skills": [],
+      "preload": [],
+      "tools": {
+        "mcp": [
+          "context7",
+          "servidor-exemplo"
+        ],
+        "deny_tools": []
+      }
+    },
     "coder": {
       "name": "coder",
       "display": "Coder",
@@ -166,6 +183,9 @@
     "explorer": [
       "explorer"
     ],
+    "researcher": [
+      "researcher"
+    ],
     "coder": [
       "coder"
     ],
@@ -262,6 +282,20 @@
       },
       "complex": {
         "tier": "mid",
+        "effort": "high"
+      }
+    },
+    "researcher": {
+      "light": {
+        "tier": "fast",
+        "effort": "medium"
+      },
+      "standard": {
+        "tier": "mid",
+        "effort": "medium"
+      },
+      "complex": {
+        "tier": "top",
         "effort": "high"
       }
     },

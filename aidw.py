@@ -27,7 +27,7 @@ Usage:
     python aidw.py delegate [--provider claude|codex|gemini] --agent <role|name> --task <file> --demand <dir>
 
 Claude Code is the main platform; on Codex, agents and skills (docs/claude-and-codex.md).
-The orchestrator is the chat (`/aidw <text>` in any folder, from the installed plugin); 6 base agents (one per
+The orchestrator is the chat (`/aidw <text>` in any folder, from the installed plugin); 7 base agents (one per
 delegated role) receive their model and effort from `aidw.py route` per delegation. `delegate` runs one agent as
 a CLI process (the headless executor), from the definitions `apply`/`install` write under .aidw/.
 """
@@ -158,7 +158,7 @@ CODEX_PROFILE = CODEX_HOME / "aidw.config.toml"
 # Global install in Gemini CLI (aidw.py install --provider gemini): Gemini CLI extension.
 GEMINI_HOME = Path(os.environ.get("GEMINI_HOME") or Path.home() / ".gemini")
 GEMINI_EXT_DIR = Path(os.environ.get("AIDW_GEMINI_EXTENSIONS_DIR") or GEMINI_HOME / "extensions") / "aidw"
-READ_ONLY_ROLES = ("planner", "explorer", "reviewer", "qa", "documenter")
+READ_ONLY_ROLES = ("planner", "explorer", "researcher", "reviewer", "qa", "documenter")
 T3_CAPS_FILE_NAME = "t3-capabilities.json"
 GUARD_SNAPSHOT_FILE = "guard-snapshot.json"
 # Plugin descriptions enter every session: the guard keeps Claude from using AiDW outside a demand.
@@ -182,7 +182,7 @@ DEFAULT_LANGUAGE = "en"   # [ui] language when aidw.config.toml does not set it
 DEFAULT_EXECUTION_PROFILE = "native"
 EXECUTION_PROFILES = ("native", "work", "personal", "custom")
 EXECUTION_PROVIDERS = ("claude", "codex", "gemini")
-DELEGATED_ROLES = ("planner", "explorer", "coder", "reviewer", "qa", "documenter")
+DELEGATED_ROLES = ("planner", "explorer", "researcher", "coder", "reviewer", "qa", "documenter")
 TIERS = ("fast", "mid", "top")
 TIER_ORDER = {"fast": 0, "mid": 1, "top": 2}
 COMPLEXITY_LEVELS = ("light", "standard", "complex")
@@ -219,14 +219,16 @@ DEFAULT_ROUTING_MATRIX: dict[str, dict] = {
                      "complex": {"tier": "mid", "effort": "medium"}},
     "explorer": {"light": {"tier": "fast", "effort": "medium"}, "standard": {"tier": "fast", "effort": "medium"},
                  "complex": {"tier": "mid", "effort": "high"}},
+    "researcher": {"light": {"tier": "fast", "effort": "medium"}, "standard": {"tier": "mid", "effort": "medium"},
+                   "complex": {"tier": "top", "effort": "high"}},
     "qa": {"light": {"tier": "mid", "effort": "medium"}, "standard": {"tier": "mid", "effort": "medium"},
            "complex": {"tier": "mid", "effort": "high"}},
     "documenter": {"light": {"tier": "fast", "effort": "medium"}, "standard": {"tier": "fast", "effort": "medium"},
                    "complex": {"tier": "fast", "effort": "medium"}},
 }
 # Provider preference order per local execution profile:
-# - work: primary Claude, secondary Gemini (used for review and docs), Codex only if both Claude and Gemini fail.
-# - personal: Codex + Gemini (Gemini for review and docs); never selects Claude.
+# - work: primary Claude; secondary Gemini (for review, docs and researcher); Codex only if both Claude and Gemini fail.
+# - personal: Codex primary, Gemini secondary (for review, docs and researcher); never selects Claude.
 PROFILE_PREFERENCES: dict[str, dict[str, list[str]]] = {
     "native": {r: ["chat"] for r in DELEGATED_ROLES},
     "work": {
@@ -234,6 +236,7 @@ PROFILE_PREFERENCES: dict[str, dict[str, list[str]]] = {
         "coder": ["claude", "gemini", "codex", "chat"],
         "reviewer": ["gemini", "claude", "codex", "chat"],
         "explorer": ["claude", "gemini", "codex", "chat"],
+        "researcher": ["gemini", "claude", "codex", "chat"],
         "qa": ["claude", "gemini", "codex", "chat"],
         "documenter": ["gemini", "claude", "codex", "chat"],
     },
@@ -242,6 +245,7 @@ PROFILE_PREFERENCES: dict[str, dict[str, list[str]]] = {
         "coder": ["codex", "gemini"],
         "reviewer": ["gemini", "codex"],
         "explorer": ["codex", "gemini"],
+        "researcher": ["gemini", "codex"],
         "qa": ["codex", "gemini"],
         "documenter": ["gemini", "codex"],
     },
@@ -278,6 +282,7 @@ DEFAULT_NAMES = {
     "orchestrator": "orchestrator",
     "planner": "planner",
     "explorer": "explorer",
+    "researcher": "researcher",
     "coder": "coder",
     "reviewer": "reviewer",
     "qa": "qa",
@@ -286,7 +291,7 @@ DEFAULT_NAMES = {
 
 # Demand artifact file-name prefixes (longest first: `plan-review-` and `test-plan-` before `plan-`).
 ARTIFACT_PREFIXES = ("plan-review-", "test-plan-", "test-script-", "test-env-", "summary-", "plan-", "exploration-",
-                     "task-", "triage-", "learnings-", "survey-", "coverage-", "security-", "points-")
+                     "research-", "task-", "triage-", "learnings-", "survey-", "coverage-", "security-", "points-")
 
 
 def artifact_kind(file_name: str) -> str | None:
@@ -340,6 +345,8 @@ DEFAULT_AGENTS: dict[str, dict] = {
     # Explorer: cheap code reading, with `file:line`, and the queries (ids, contracts, SELECT through the
     # context's validator) that belonged to api, in a report the plan and the code reuse.
     "explorer": {"enabled": True, "tier": "fast", "effort": "low", "skills": ["database-safe"]},
+    # Researcher: optional auxiliary to explorer when code/KB lack high confidence (docs, web, GitHub, videos).
+    "researcher": {"enabled": True, "tier": "mid", "effort": "medium", "skills": []},
     "coder": {"enabled": True, "tier": "mid", "effort": "high", "skills": ["prepare-worktree"]},
     # Reviewer: quality, bugs and security in a single pass (the code-review skill covers all three).
     "reviewer": {"enabled": True, "tier": "mid", "effort": "high",
@@ -364,6 +371,7 @@ PLACEHOLDER_RE = re.compile(r"\{\{agent:([\w-]+)\}\}")
 RUN_PROFILE = {
     "planner": {"claude_mode": "auto", "max_turns": 50, "write": "state", "network": False},
     "explorer": {"claude_mode": "auto", "max_turns": 40, "write": "state", "network": True},
+    "researcher": {"claude_mode": "auto", "max_turns": 40, "write": "state", "network": True},
     "coder": {"claude_mode": "auto", "max_turns": 80, "write": "projects", "network": True},
     "reviewer": {"claude_mode": "auto", "max_turns": 40, "write": "state", "network": False},
     "documenter": {"claude_mode": "auto", "max_turns": 40, "write": "projects", "network": False},
@@ -471,35 +479,38 @@ def load_provider_ruler(cfg: dict | None = None) -> dict[str, dict]:
     return ruler
 
 
-MODEL_VERSION_RE = re.compile(r"(?:^|-)(\d+(?:\.\d+)*)(?=-|$)")
+MODEL_VERSION_TOKEN_RE = re.compile(r"^\d+(?:\.\d+)*$")
+MODEL_VENDOR_PREFIXES = frozenset({"claude", "gpt", "gemini", "openai", "anthropic", "google"})
+FOREIGN_GEMINI_PREFIXES = ("claude-", "gpt-", "o1-", "o3-", "o4-")
 
 
 def parse_model_family(slug: str, known_families: set[str] | None = None) -> tuple[str, tuple[int, ...]]:
-    """Extracts (family, version_tuple) from a model slug:
-      `gpt-6.2-sol` → (`sol`, (6, 2)), `gemini-4-neon` → (`neon`, (4,)), `gpt-6.3-astra` → (`astra`, (6, 3)),
-      `gpt-reserve` → (`reserve`, ()), `opus` → (`opus`, ())."""
+    """Extracts (family, version_tuple) from a model slug regardless of whether the version precedes or follows
+    the family:
+      `claude-opus-5-5` → (`opus`, (5, 5)), `claude-sonnet-4-6` → (`sonnet`, (4, 6)),
+      `gpt-6.2-sol` → (`sol`, (6, 2)), `gemini-4-neon` → (`neon`, (4,)),
+      `gpt-6.3-astra` → (`astra`, (6, 3)), `gpt-reserve` → (`reserve`, ()), `opus` → (`opus`, ())."""
     s = slug.strip().lower()
     known = {k.lower() for k in (known_families or set())}
     if s in known:
         return s, ()
-    m = MODEL_VERSION_RE.search(s)
-    if m:
-        ver = tuple(int(x) for x in m.group(1).split("."))
-        after = s[m.end():].lstrip("-")
-        if after:
-            tokens = [tok for tok in after.split("-") if tok]
-            if known:
-                for tok in tokens:
-                    if tok in known:
-                        return tok, ver
-            return tokens[0], ver
-        return s, ver
     parts = [tok for tok in s.split("-") if tok]
+    ver_nums: list[int] = []
+    words: list[str] = []
+    for tok in parts:
+        if MODEL_VERSION_TOKEN_RE.match(tok):
+            ver_nums.extend(int(x) for x in tok.split("."))
+        else:
+            words.append(tok)
+    ver = tuple(ver_nums)
     if known:
-        for tok in reversed(parts):
+        for tok in reversed(words):
             if tok in known:
-                return tok, ()
-    return (parts[-1] if parts else s), ()
+                return tok, ver
+    non_vendor = [w for w in words if w not in MODEL_VENDOR_PREFIXES]
+    if non_vendor:
+        return non_vendor[0], ver
+    return s, ver
 
 
 def codex_cached_models() -> list[dict]:
@@ -642,7 +653,10 @@ def resolve_provider_models(provider: str, cfg: dict, catalog: dict, capabilitie
     known = set(tier_fams.values()) | chat_only
     by_family: dict[str, list[tuple[tuple[int, ...], dict]]] = {}
     for m in disc["models"]:
-        slug_tokens = set(m["slug"].strip().lower().split("-"))
+        slug_low = m["slug"].strip().lower()
+        if provider == "gemini" and slug_low.startswith(FOREIGN_GEMINI_PREFIXES):
+            continue
+        slug_tokens = set(slug_low.split("-"))
         hit_chat_only = next((c for c in ruler["chat_only"] if c in slug_tokens), None)
         if hit_chat_only:
             by_family.setdefault(hit_chat_only, []).append(((), m))
@@ -1848,7 +1862,7 @@ def classify_complexity(role: str, ctx_signals: dict, kind: str = "default", rou
 
     has_high_risk = any(s in HIGH_RISK_SIGNALS or s == "plan_complex" for s in signals)
 
-    if role == "explorer" and kind_norm in ("survey", "deep"):
+    if role in ("explorer", "researcher") and kind_norm in ("survey", "deep"):
         return "complex", reasons
     if has_high_risk:
         return "complex", reasons
@@ -2255,8 +2269,10 @@ def route_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
             prefs = " -> ".join(item["preferences"])
             s = item["standard"]
             c = item["complex"]
-            s_txt = f"{s['provider']} {s['model_id']} {s['effort']} ({s['method']})" if s.get("ok") else s.get("error", "?")
-            c_txt = f"{c['provider']} {c['model_id']} {c['effort']} ({c['method']})" if c.get("ok") else c.get("error", "?")
+            s_m = s["model"] if s.get("provider") == "claude" and s.get("method") == "native" else s.get("model_id")
+            c_m = c["model"] if c.get("provider") == "claude" and c.get("method") == "native" else c.get("model_id")
+            s_txt = f"{s['provider']} {s_m} {s['effort']} ({s['method']})" if s.get("ok") else s.get("error", "?")
+            c_txt = f"{c['provider']} {c_m} {c['effort']} ({c['method']})" if c.get("ok") else c.get("error", "?")
             print(f"  {item['role']:<12} {prefs:<26} {s_txt:<32} {c_txt}")
             for sk in s.get("skipped") or []:
                 print(f"               [warn] skipped {sk['provider']}: {sk['reason']}")
@@ -2283,8 +2299,9 @@ def route_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     elif not decision.get("ok"):
         print(f"[error] {decision['error']}")
     else:
+        shown = decision["model"] if decision["provider"] == "claude" and decision["method"] == "native" else decision["model_id"]
         print(f"Route [{decision['role']}] {decision['subagent_type']} -> "
-              f"{decision['provider']} {decision['model_id']} {decision['effort'] or '—'} ({decision['method']})")
+              f"{decision['provider']} {shown} {decision['effort'] or '—'} ({decision['method']})")
         if decision.get("method") == "t3":
             opt = (f", options={{{decision['effort_option']!r}: {decision['effort']!r}}}"
                    if decision.get("effort") else "")
@@ -2961,14 +2978,14 @@ def effort_table(resolved: dict, routing: dict, cfg: dict, ns: str = "") -> str:
         "execution profile and floor, resolves the provider's newest model for the tier and saves the decision to "
         "`routes.json`.", "",
         *rows, "",
-        "Pass the `model` and `effort` returned by `route` to the base agent (`6` agents total; no variant copies). "
+        f"Pass the `model` and `effort` returned by `route` to the base agent (`{len(roles)}` agents total; no variant copies). "
         "You may raise at most **one** level with `--raise-to <level> --reason \"<why>\"` and never go below the "
         "floor. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding "
         "kept, a test that failed, a result that made no sense)."])
 
 
 def variant_cells(resolved: dict) -> dict[str, list[str]]:
-    """{agent name: [allowed subagent_types, without namespace]}: the 6 base agents (plan v4)."""
+    """{agent name: [allowed subagent_types, without namespace]}: the 7 base agents (plan v4)."""
     return {a["name"]: [a["name"]] for r, a in resolved.items() if r != ORCHESTRATOR and a["enabled"]}
 
 
@@ -3029,12 +3046,12 @@ def cross_provider_delegation_section(global_mode: bool = False) -> str:
         "`<State dir>/t3-capabilities.json` so `aidw.py route` sees live cross-provider catalogs "
         "(Gemini/Antigravity, Codex, Claude).", "",
         "When `route` picks a provider **different from this chat** and `method` is `t3`:", "",
-        f"1. For read-only roles (`planner`, `explorer`, `reviewer`, `qa`, `documenter`), run "
+        f"1. For read-only roles (`planner`, `explorer`, `researcher`, `reviewer`, `qa`, `documenter`), run "
         f"`{cmd} guard snapshot --worktree <wt> --demand <demand dir>` before delegating.",
         "2. Call `delegate_task` (Claude: `mcp__t3-code__delegate_task`) with:",
         "   - `target`: `{ providerInstanceId: <route.t3_provider>, model: <route.model_id>, "
         "options: { <route.effort_option>: <route.effort> } }`",
-        "   - `role`: `review` (reviewer), `research` (explorer), `test` (qa) or `general` (planner, coder, documenter)",
+        "   - `role`: `review` (reviewer), `research` (explorer, researcher), `test` (qa) or `general` (planner, coder, documenter)",
         "   - `isolation`: `shared`, `mode`: `async`",
         "   - `task`: `You are the AiDW agent <name>. Your standing instructions are in <AiDW root>/.aidw/agents/<name>.md "
         "— read that file first and follow it; ignore any orchestrator instructions you may have inherited. "
@@ -3658,7 +3675,7 @@ def write_runtime(cfg: dict, b: dict, dry: bool, rep: Report) -> None:
                                                          ctx, servers)} if role in b["agents"] else {})}
                    for role, a in resolved.items()},
         "mcp": list(servers),
-        # for the Claude mods (delegation locks): the 6 base agents and route-based validation (plan v4)
+        # for the Claude mods (delegation locks): the 7 base agents and route-based validation (plan v4)
         "variants": variant_cells(resolved),
         "route_mode": True,
         "execution": {"profile": cfg["execution"]["profile"], "providers": execution_providers(cfg)},

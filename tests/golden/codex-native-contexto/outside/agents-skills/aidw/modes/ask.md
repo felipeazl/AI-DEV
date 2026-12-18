@@ -54,7 +54,9 @@ with only that question.
 1. **Understand** (`UNDERSTAND`) — the question in your words, the systems it touches and what an answer must prove,
    in `summary-<id>.md` (with the `## Knowledge` section, below). Then `demand set <id> --summary "<one line>"`.
 2. **Explore** (`EXPLORE`) — the explorer answers the numbered questions with `file:line`, read queries or logs in
-   `exploration-<topic>.md`. `exploration_complete` → `ANSWER`; `environment_blocked` → fix it yourself when you can,
+   `exploration-<topic>.md`. If the explorer leaves documented/external gaps below high confidence that code and KB
+   cannot settle, optionally delegate only those open questions to aidw-researcher (`research-<topic>.md`,
+   routed with `route --role researcher`). `exploration_complete` / `research_complete` → `ANSWER`; `environment_blocked` → fix it yourself when you can,
    otherwise take it to the user (never redo the task for it). A missing `state` is a failed result: delegate once
    more asking only for the missing JSON.
 3. **Answer** (`ANSWER`) — write `answer-<id>.md`: the short answer first (up to ~5 lines), then each point with its
@@ -95,6 +97,7 @@ whenever you stop for the user.
 | Agent | Display name | Role | Model | Default effort | Definition | Status |
 |---|---|---|---|---|---|---|
 | `aidw-explorer` | Explorer | explorer | GPT Luna (`gpt-luna`) | low | `<ROOT>/.aidw/agents/explorer.md` | enabled |
+| `aidw-researcher` | Researcher | researcher | GPT Terra (`gpt-terra`) | medium | `<ROOT>/.aidw/agents/researcher.md` | enabled |
 
 ## Agents and effort
 
@@ -103,8 +106,9 @@ Before **every** delegation, run `python "<ROOT>/aidw.py" route --role <role> --
 | Agent | Role | Light | Standard | Complex | Floor |
 |---|---|---|---|---|---|
 | `aidw-explorer` | `explorer` | `fast` medium | `fast` medium | `mid` high | — |
+| `aidw-researcher` | `researcher` | `fast` medium | `mid` medium | `top` high | — |
 
-Pass the `model` and `effort` returned by `route` to the base agent (`6` agents total; no variant copies). You may raise at most **one** level with `--raise-to <level> --reason "<why>"` and never go below the floor. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense).
+Pass the `model` and `effort` returned by `route` to the base agent (`2` agents total; no variant copies). You may raise at most **one** level with `--raise-to <level> --reason "<why>"` and never go below the floor. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense).
 
 ## MCP tools
 

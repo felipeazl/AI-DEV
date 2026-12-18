@@ -111,7 +111,7 @@ Before **every** delegation, run `python "<ROOT>/aidw.py" route --role <role> --
 | `aidw:explorer` | `explorer` | `fast` medium | `fast` medium | `mid` high | — |
 | `aidw:documenter` | `documenter` | `fast` medium | `fast` medium | `fast` medium | — |
 
-Pass the `model` and `effort` returned by `route` to the base agent (`6` agents total; no variant copies). You may raise at most **one** level with `--raise-to <level> --reason "<why>"` and never go below the floor. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense).
+Pass the `model` and `effort` returned by `route` to the base agent (`2` agents total; no variant copies). You may raise at most **one** level with `--raise-to <level> --reason "<why>"` and never go below the floor. Each agent runs **once per step**: a new round needs a named reason (the user's adjustment, a finding kept, a test that failed, a result that made no sense).
 
 ## MCP tools
 

@@ -2,7 +2,7 @@
 title: AiDW explain
 summary: Explains a demand or a flow end to end, to understand it or take it over, with the rules and the open questions. Read-only.
 args: <card(s) or flow> [light]
-roles: explorer
+roles: explorer, researcher
 ---
 
 **Explain:** this call explains one or more cards (often one the user will take over from someone else) or a flow of
@@ -62,7 +62,9 @@ question about one point of the code is `/aidw ask`; say so and go on only if th
      of the remote branch, no worktree, no checkout).
    - **Light** (`light` in the request): route with `route --role explorer --demand <dir> --kind light`; only where it lives, the main steps and the rules.
    `exploration_complete` → `ANSWER`; `environment_blocked` → fix it yourself when you can, otherwise take it to the
-   user. A missing `state` is a failed result: delegate once more asking only for the missing JSON.
+   user. If the explorer leaves external/documented behavior below high confidence, optionally delegate only those
+   questions to {{agent:researcher}} (`research-<topic>.md`, routed with `route --role researcher`; `research_complete`
+   → `ANSWER`). A missing `state` is a failed result: delegate once more asking only for the missing JSON.
 3. **Answer** (`ANSWER`) — write `explain-<topic>.md` per card or flow (format below) and, with more than one, a short
    index `explain-<id>.md` (one line per topic, and a `## Who answers` section with the question ids per person —
    no heading with the words "questions" or "doubts", which the panel would count twice). In chat: *In one sentence*, the

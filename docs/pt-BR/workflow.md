@@ -31,7 +31,7 @@ Entender → Explorar → Plano → Sua aprovação
 | Etapa | Quem | Saída | Você |
 |---|---|---|---|
 | **Entender** | orquestrador | `summary-<id>.md`: campos do card, critérios de aceite e regras de negócio (o texto do card), decisões dos comentários (autor e data), trabalho existente, as notas da base que importam | só se já houver trabalho (Tasks, PR, branch): continuação, correção ou retrabalho? |
-| **Explorar** | explorer | `exploration-<assunto>.md`: perguntas numeradas respondidas com `arquivo:linha`, contratos entre sistemas, ids e dados reais | — |
+| **Explorar** | explorer (opcional `researcher`) | `exploration-<assunto>.md`: perguntas numeradas respondidas com `arquivo:linha`, contratos entre sistemas, ids e dados reais; `research-<assunto>.md` opcional se restar lacuna externa/documental | — |
 | **Plano** | planner | `plan-<id>.md`: spec-driven, curto e autossuficiente — premissas verificadas, comportamento atual e desejado, os `CA`/`RN` do card, as entregas `E1…` com os arquivos e o build | — |
 | **Sua aprovação** | você + orquestrador | o orquestrador lê o plano e aponta o que não fecha; você aprova ou pede ajuste (planner em modo fix) | **sim: nada vai para o código sem o seu OK** |
 | **Implementar** | coder (um por entrega), documenter, qa | o código no worktree; `readme-<id>.md` (no card quando o contexto anexa) e uma Task por entrega no board; `test-script-<id>.md` com a massa | as escritas da massa, de uma vez |
@@ -61,7 +61,7 @@ nova precisa de um motivo nomeado.
 
 Cada etapa é roteada dinamicamente por delegação com o `aidw.py route`: níveis de complexidade (`light | standard | complex`)
 calculados a partir dos sinais `Complexity:` da entrega (`files`, `systems`, `signals` no `plan-<id>.md`), pisos
-opcionais, perfil `[execution]` local, revisão entre provedores e régua de famílias (`config/models.toml`). São apenas 6
+opcionais, perfil `[execution]` local, revisão entre provedores e régua de famílias (`config/models.toml`). São apenas 7
 agentes base, sem cópias de variantes; cada decisão vai para `<demanda>/routes.json`, e o `metrics.md` grava `Level` e
 `Signals` (`aidw.py route --report` consolida entre demandas). Veja [agents.md](agents.md#modelos-e-effort).
 
@@ -186,6 +186,7 @@ Tudo da demanda fica em `<pasta de estado>/<id>/`:
 | `demand.json` | etapa, status (`active`/`paused`/`done`/`dropped`), resumo, repositórios, Tasks, PRs, laço, histórico das etapas |
 | `summary-<id>.md` | o card resumido, para nenhum agente reler o card |
 | `exploration-<assunto>.md` | as respostas do explorer, reusadas pelo plano |
+| `research-<assunto>.md` | pesquisa com fontes (docs internas/oficiais, GitHub, web) quando o explorer deixou lacunas abaixo de confiança alta |
 | `plan-<id>.md` (e `plan-<id>-v<N>.md`) | o plano versionado: a fonte da verdade e a tarefa do coder |
 | `task-<agente>-<assunto>.md` | só quando há algo que não está em outro arquivo: as perguntas do explorer, os ajustes do plano, os achados mantidos |
 | `diff-<id>-<E>-r<N>.patch` · `review-<id>-r<N>.md` · `triage-<id>-r<N>.md` | cada rodada da revisão, com as suas decisões |

@@ -2,7 +2,7 @@
 title: AiDW survey
 summary: Survey before implementing: validates the card in the code and estimates effort, story points and complexity. Read-only.
 args: <card or text>
-roles: explorer
+roles: explorer, researcher
 inline: survey, levantamento, estimation-scale, regua-estimativa
 ---
 
@@ -42,7 +42,10 @@ question an answer of the user raised — and then the agent's default, with onl
 The survey stays in `FINAL_REVIEW` with status `active` while the user answers the open questions; it is never closed
 here. `DONE` comes only from `/aidw:done` or when `/aidw go <id>` takes the demand into implementation (decision, 03/11).
 The explorer ends with `"state"`: `exploration_complete` → `ESTIMATE`; `environment_blocked` → fix it yourself when you
-can, otherwise take it to the user (never redo the task for it). A missing `state` is a failed result: delegate once
+can, otherwise take it to the user (never redo the task for it). If the explorer leaves documented/external gaps
+below high confidence (APIs, SDKs, OS/runtime behavior) that code and KB do not answer, optionally delegate only those
+questions to {{agent:researcher}} (`research-<topic>.md`, routed with `route --role researcher`; `research_complete` →
+`ESTIMATE`). A missing `state` is a failed result: delegate once
 more asking only for the missing JSON.
 
 **After the estimate**, the user answers open questions in chat or

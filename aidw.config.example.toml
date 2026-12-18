@@ -15,8 +15,8 @@ project_dirs = []
 [execution]
 # The execution profile of THIS machine (local only; used by `aidw.py route`).
 #   native   — one tool: the chat's provider runs every step (default)
-#   work     — primary Claude, secondary Gemini (review and docs), Codex only if both fail
-#   personal — Codex primary, Gemini secondary (review and docs); never Claude
+#   work     — primary Claude, secondary Gemini (review, docs and researcher), Codex only if both fail
+#   personal — Codex primary, Gemini secondary (review, docs and researcher); never Claude
 #   custom   — another combination, set explicitly under [routing]
 # providers: the ones this machine may use (claude, codex, gemini); [] = the chat's provider.
 profile = "native"
@@ -35,8 +35,8 @@ providers = []
 # [routing]
 # reviewer = ["gemini", "claude", "chat"]
 
-# Optional: your own agent names (accents and spaces allowed). Roles: planner, explorer, coder, reviewer, qa,
-# documenter (and orchestrator).
+# Optional: your own agent names (accents and spaces allowed). Roles: planner, explorer, researcher, coder, reviewer,
+# qa, documenter (and orchestrator).
 # [agents.reviewer]
 # name = "Code Reviewer"
 

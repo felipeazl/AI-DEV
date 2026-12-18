@@ -2,7 +2,7 @@
 title: AiDW investigate
 summary: Root cause of an error, log or stuck record and, if it is a defect, the Bug or debt drafted. Read-only.
 args: <error, log or record>
-roles: explorer, documenter
+roles: explorer, researcher, documenter
 ---
 
 **Investigate:** this call is the investigation of a problem — an error message, a stack trace, a log excerpt, a
@@ -51,7 +51,9 @@ the user brought new evidence — and then with only that question.
    other records), since when (commit, deploy, data), and the systems and contracts it crosses. Read queries only, in
    the exploration environments of the Runtime; production only read-only and only when the policies allow.
    `exploration_complete` → `ANSWER`; `environment_blocked` → fix it yourself when you can, otherwise take it to the
-   user. A missing `state` is a failed result: delegate once more asking only for the missing JSON.
+   user. If code, logs and KB leave external/documented behavior below high confidence, optionally delegate only those
+   questions to {{agent:researcher}} (`research-<topic>.md`, routed with `route --role researcher`; `research_complete`
+   → `ANSWER`). A missing `state` is a failed result: delegate once more asking only for the missing JSON.
 3. **Answer** (`ANSWER`) — write `investigation-<id>.md`: the diagnosis first (cause proven or not, in up to ~5
    lines), the evidence, the impact (what else is affected, since when), the fix options with where each goes and
    its risk, a workaround when there is one, and what stays open. Give the user the diagnosis and **one question**:

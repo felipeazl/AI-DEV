@@ -111,7 +111,7 @@ finishes. The mod runs `aidw.py record` with the numbers Claude Code measured: t
 ## Delegation locks
 
 Before an AiDW `Agent` runs, the mod validates the call against `<demand>/routes.json` (recorded by `aidw.py route`)
-and the 6 base agents that `install` writes to `.aidw/runtime.json`. It also forwards the resolved `model` and `effort`
+and the 7 base agents that `install` writes to `.aidw/runtime.json`. It also forwards the resolved `model` and `effort`
 to `aidw.py record`. It refuses, with the reason (`AiDW (delegation lock): …`), when:
 
 | Rule | Refuses when |
