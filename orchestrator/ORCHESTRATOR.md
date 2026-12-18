@@ -157,8 +157,9 @@ worktrees T3 creates: they are the only ones its diff panel shows. Instead of `w
 - `already_here` — this thread is the demand's: `worktree adopt --demand <type-id>` (registers T3's worktrees,
   junctions and demand.json; `--pr <n>` in pr-review) and continue here.
 - `existing_thread` — the demand already has its thread: give the user the link and stop here.
-- `t3_migrate` — the demand has AiDW worktrees from before: offer `worktree t3-migrate --demand <type-id>` (it backs
-  up the uncommitted changes and untracked files in `state/migrations/`, frees the branch and returns the launch);
+- `t3_migrate` — the demand has AiDW worktrees from before: ask the user right away on resume, even when the
+  current step changes no code, and on yes run `worktree t3-migrate --demand <type-id>` (it backs up the
+  uncommitted changes and untracked files in `state/migrations/`, frees the branch and returns the launch);
   `adopt` in the new thread restores them and only then removes the old worktree.
 - otherwise follow any `[action] T3 Code:` it prints for the context project, call `mcp__t3-code__t3_thread_launch`
   with its `launch` JSON, give the user the returned `link` and stop working on the demand in this chat.

@@ -3007,9 +3007,9 @@ def t3_demand_steps(aidw: str) -> str:
         "`worktree create`) and act on its answer: `already_here` — this thread is the demand's: "
         f"`{aidw} worktree adopt --demand <id>` (again whenever T3 adds a repository) and continue here; "
         "`existing_thread` — the demand already has its thread: give the user that link and stop here; "
-        "`t3_migrate` — the demand has AiDW worktrees from before: offer "
-        f"`{aidw} worktree t3-migrate --demand <id>` (it backs up the uncommitted changes and frees the branch) and "
-        "launch its JSON instead; otherwise follow any `[action] T3 Code:` it prints for the context project, call "
+        "`t3_migrate` — the demand has AiDW worktrees from before: ask the user (even when the current step "
+        f"changes no code) and, on yes, run `{aidw} worktree t3-migrate --demand <id>` (it backs up the uncommitted "
+        "changes and frees the branch) and launch its JSON instead; otherwise follow any `[action] T3 Code:` it prints for the context project, call "
         "`t3_thread_launch` (Claude: `mcp__t3-code__t3_thread_launch`) with its `launch` JSON (the context "
         "project's id in `projectId`), give the user the returned `link` and stop working on the demand in this "
         "chat. A repository needed later: ask the user to add it in the thread's T3 panel (\"Other "
@@ -4010,8 +4010,19 @@ def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = 
         "had a survey (`survey-<id>.md` and no plan), called to implement: close the survey with "
         f"`{aidw} demand set <id> --step DONE` and start its workflow at `EXPLORE` (`--status active`), "
         "reusing the survey (section *Survey*)."
-        + " In T3 Code, a demand that already has its own T3 thread (`t3_thread.link` in `demand show <id>`) "
-          "continues there: give the user that link unless this is that thread.",
+        + (" In T3 Code, a demand that already has its own T3 thread (`t3_thread.link` in `demand show <id>`) "
+           "continues there: give the user that link unless this is that thread. In T3 Code, as soon as the "
+           f"demand is chosen check `{aidw} worktree list --json`; if the demand has AiDW worktrees from before "
+           "(not `layout: \"t3\"`), ask the user before anything else, even when the current step changes no code, "
+           f"whether to move the demand to its own T3 thread now (`{aidw} worktree t3-migrate --demand <id>`, "
+           "recommended: its worktrees then show in the thread's panel) or to continue in this chat without the panel."
+           if codex else
+           " In T3 Code, a demand that already has its own T3 thread (`t3_thread.link` in `demand show <id>`) "
+           "continues there: give the user that link unless this is that thread. In T3 Code, as soon as the "
+           f"demand is chosen run `{aidw} session bind --demand <id>`; if it reports `t3_migrate` (AiDW worktrees "
+           "from before), ask the user before anything else, even when the current step changes no code, whether "
+           f"to move the demand to its own T3 thread now (`{aidw} worktree t3-migrate --demand <id>`, recommended: "
+           "its worktrees then show in the thread's panel) or to continue in this chat without the panel."),
         f"4. **New:** `{aidw} demand set <id> --status active --step UNDERSTAND --title \"<title>\"` and follow "
         "the flow. A request to review someone else's PR (`pr <n>`, a PR link, \"review the PR\"): workflow "
         "`pr-review` (section *PR review*), with no plan or implementation. A survey or estimate request "
@@ -5940,8 +5951,9 @@ def worktree_command(cfg: dict, args: argparse.Namespace) -> int:
                   "give the user this link and stop here")
             return 0
         if result.get("t3_migrate"):
-            print(f"[info]  t3_migrate: demand {result['demand']} has AiDW worktrees from before; offer "
-                  f"`worktree t3-migrate --demand {result['demand']}` (backup, then a T3 thread on the same branch)")
+            print(f"[action] t3_migrate: demand {result['demand']} has AiDW worktrees from before; ask the user "
+                  f"(even if this step changes no code) whether to run `worktree t3-migrate --demand "
+                  f"{result['demand']}` (backup, then a T3 thread on the same branch)")
             return 0
         if result["project"].get("needs_mcp"):
             print(t3_project_action(result["project"]))
@@ -6240,7 +6252,8 @@ def session_command(cfg: dict, args: argparse.Namespace) -> int:
         elif result.get("in_workspace"):
             print("T3 Code: this thread is the demand's workspace; continue here")
         if result.get("t3_migrate"):
-            print(f"T3 Code: the demand has AiDW worktrees outside T3; offer `worktree t3-migrate --demand "
+            print(f"T3 Code: the demand has AiDW worktrees outside T3; ask the user now, before anything else "
+                  f"(even if this step changes no code), whether to run `worktree t3-migrate --demand "
                   f"{result['demand']}` (backup, then a T3 thread on the same branch)")
     return 0 if result["ok"] else 1
 
