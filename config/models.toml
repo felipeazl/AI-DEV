@@ -1,24 +1,49 @@
-# AiDW model catalog.
+# AiDW model catalog and family ruler (plan v4, section C).
 #
-# AiDW runs with ONE provider per installation — every agent is Claude or every agent is Codex
-# ([provider].name in aidw.config.toml). Each model belongs to one provider.
+# Each provider declares model FAMILIES per tier (Claude is the reference ruler: top=Opus, mid=Sonnet, fast=Haiku)
+# rather than hardcoded versions. `aidw.py` resolves each family to the newest version available in the environment's
+# catalog (`aidw.py models`). Chat-only families (`chat_only`, e.g. Fable and Astra) are never selected for agents.
 #
-# Fields:
+# [models.*] keeps the per-model metadata (efforts, aliases, CLI fallbacks when no live catalog is cached).
+#
+# Fields in [models.*]:
 #   name       human-readable name
-#   provider   claude | codex
+#   provider   claude | codex | gemini
 #   model_id   ID passed to the CLI (`claude --model` / `codex -m`). On Claude it is the alias (opus, sonnet…),
 #              which Claude Code resolves to the newest model of the family it knows; on Codex it is the
 #              exact ID, because Codex has no aliases.
 #   label      how the model shows in the header, the tables and the Runtime: the family, no version
-#   tiers      top | mid | fast — the wizard uses the tier to pick each agent's default
-#              (Opus/Sonnet/Haiku on Claude; the equivalents on Codex). Within a tier, the first model
-#              in this file that is available to the account wins.
+#   tiers      top | mid | fast — fallback tier membership when no live catalog is present
 #   efforts    accepted efforts; empty = the model takes no effort (delegate does not pass --effort)
 #   min_cli    minimum CLI version for the model (checked by `doctor`)
 #   alias      (Claude) alias in the native subagents' frontmatter: opus | sonnet | haiku | fable
 #
-# Effort does not belong to the model: each agent has a default effort in aidw.config.toml and the
-# orchestrator picks the effort of each task (orchestrator/config/routing.toml, [effort]).
+# Effort does not belong to the model: `aidw.py route` picks tier and effort per delegation from the role,
+# delivery complexity signals, floors and execution profile (orchestrator/config/routing.toml).
+
+# --- Provider family ruler -------------------------------------------------------------------
+
+[providers.claude]
+label = "Claude (Claude Code)"
+t3_provider = "claudeAgent"
+effort_option = "effort"
+self_resolving = true
+tiers = { top = "opus", mid = "sonnet", fast = "haiku" }
+chat_only = ["fable"]
+
+[providers.codex]
+label = "Codex (Codex CLI)"
+t3_provider = "codex"
+effort_option = "reasoningEffort"
+tiers = { top = "sol", mid = "terra", fast = "luna" }
+chat_only = ["astra"]
+
+[providers.gemini]
+label = "Gemini"
+t3_provider = "antigravity"
+effort_option = "thought_level"
+tiers = { top = "carbon", mid = "neon", fast = "hydrogen" }
+chat_only = ["orchestrator"]
 
 # --- Claude (Claude Code, subscription login) ------------------------------------------------
 

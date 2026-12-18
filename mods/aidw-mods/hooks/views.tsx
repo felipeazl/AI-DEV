@@ -48,7 +48,7 @@ export type View = 'general' | 'metrics' | 'decide'
  * The panels (panel v4): each one is its own pane, opened by the strip button or the command, never by itself. Inside
  * each one, the tabs of the kind; with two or more panels open, the app shows tabs between them.
  */
-/** The lean modes (`/aidw:ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`): the same tabs for each one. */
+/** The lean modes (`/aidw ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`): the same tabs for each one. */
 const lean = (tabs: [string, Key][]): Record<'ask' | 'investigate' | 'card' | 'kb-review' | 'refine' | 'explain', [string, Key][]> =>
   ({ ask: tabs, investigate: tabs, card: tabs, 'kb-review': tabs, refine: tabs, explain: tabs })
 
@@ -349,7 +349,7 @@ export type BandNav = {
   /** What waits for you on the decision screens (the orange count). */
   pending: number
   hasMetrics: boolean
-  /** Runs `/aidw:diff` (the diff panel goes to the demand's next repository); absent when the demand has no worktree. */
+  /** Runs `/aidw diff` (the diff panel goes to the demand's next repository); absent when the demand has no worktree. */
   diff?: () => void
 }
 

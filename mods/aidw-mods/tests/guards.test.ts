@@ -16,12 +16,12 @@ const RUNTIME: Runtime = {
   agents: ['planejador', 'codificador', 'revisor'],
   roles: { planejador: 'planner', codificador: 'coder', revisor: 'reviewer' },
 }
-const PROMPT = 'Tarefa: C:/d/us-1/plano-us-1.md, entrega E1. Pasta da demanda: C:/d/us-1.'
+const PROMPT = 'Tarefa: C:/d/us-1/plan-us-1.md, entrega E1. Pasta da demanda: C:/d/us-1.'
 const base = (over: Partial<DelegationCheck> = {}): DelegationCheck => ({
   subagentType: 'aidw:codificador',
   prompt: PROMPT,
   runtime: RUNTIME,
-  userPrompts: ['/aidw:go 1'],
+  userPrompts: ['/aidw go 1'],
   ...over,
 })
 
@@ -69,5 +69,55 @@ describe('travas da delegação', () => {
 
   test('sem limite de rodadas: a demanda itera até terminar (painel v4)', async () => {
     expect(checkDelegation(base({ subagentType: 'aidw:codificador-medium', prompt: PROMPT + ' Rodada 9 da revisão.' }))).toBe(null)
+  })
+})
+
+describe('travas da delegação pelo route (plano v4)', () => {
+  const V4_RUNTIME: Runtime = {
+    variants: { planejador: ['planejador'], codificador: ['codificador'], revisor: ['revisor'] },
+    agents: ['planejador', 'codificador', 'revisor'],
+    roles: { planejador: 'planner', codificador: 'coder', revisor: 'reviewer' },
+    defaults: {
+      planejador: { model: 'sonnet', effort: 'high' },
+      codificador: { model: 'sonnet', effort: 'high' },
+      revisor: { model: 'sonnet', effort: 'high' },
+    },
+    routeMode: true,
+  }
+  const v4 = (over: Partial<DelegationCheck> = {}): DelegationCheck => ({
+    subagentType: 'aidw:codificador',
+    prompt: PROMPT,
+    runtime: V4_RUNTIME,
+    userPrompts: ['/aidw go 1'],
+    ...over,
+  })
+
+  test('recusa delegação sem saída do route', async () => {
+    expect(checkDelegation(v4({ route: null }))).toContain('aidw.py route --role coder')
+  })
+
+  test('aceita quando modelo e effort batem com o route', async () => {
+    const route = { role: 'coder', agent: 'codificador', level: 'complex', model: 'opus', model_id: 'opus', effort: 'medium' }
+    expect(checkDelegation(v4({ route, model: 'opus', effort: 'medium' }))).toBe(null)
+    // when route matches the base agent's default, omitting model/effort also passes
+    const std = { role: 'coder', agent: 'codificador', level: 'standard', model: 'sonnet', model_id: 'sonnet', effort: 'high' }
+    expect(checkDelegation(v4({ route: std }))).toBe(null)
+  })
+
+  test('recusa modelo ou effort divergentes do route (inclusive omitir quando difere do padrão)', async () => {
+    const route = { role: 'coder', agent: 'codificador', level: 'complex', model: 'opus', model_id: 'opus', effort: 'medium' }
+    expect(checkDelegation(v4({ route, model: 'sonnet', effort: 'medium' }))).toContain('modelo `sonnet` diverge')
+    expect(checkDelegation(v4({ route, model: 'opus', effort: 'high' }))).toContain('effort `high` diverge')
+    expect(checkDelegation(v4({ route }))).toContain('modelo `sonnet` diverge')
+  })
+
+  test('pedido explícito de modelo pelo usuário libera a trava do route', async () => {
+    const route = { role: 'coder', agent: 'codificador', level: 'standard', model: 'sonnet', model_id: 'sonnet', effort: 'high' }
+    expect(checkDelegation(v4({ route, model: 'opus', effort: 'medium', userPrompts: ['use Opus no codificador'] }))).toBe(null)
+  })
+
+  test('variante antiga com sufixo é recusada no modo de 6 agentes', async () => {
+    const route = { role: 'coder', agent: 'codificador', level: 'light', model: 'sonnet', model_id: 'sonnet', effort: 'medium' }
+    expect(checkDelegation(v4({ subagentType: 'aidw:codificador-medium', route }))).toContain('não está na tabela')
   })
 })

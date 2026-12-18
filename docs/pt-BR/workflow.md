@@ -1,6 +1,6 @@
 # O fluxo
 
-O que acontece entre o `/aidw:go 1234` e a PR aberta: as etapas, quem faz cada uma, onde você decide, como o
+O que acontece entre o `/aidw go 1234` e a PR aberta: as etapas, quem faz cada uma, onde você decide, como o
 orquestrador escolhe o próximo passo e o que fica gravado.
 
 ## A ideia
@@ -31,7 +31,7 @@ Entender → Explorar → Plano → Sua aprovação
 | Etapa | Quem | Saída | Você |
 |---|---|---|---|
 | **Entender** | orquestrador | `summary-<id>.md`: campos do card, critérios de aceite e regras de negócio (o texto do card), decisões dos comentários (autor e data), trabalho existente, as notas da base que importam | só se já houver trabalho (Tasks, PR, branch): continuação, correção ou retrabalho? |
-| **Explorar** | explorer | `exploration-<assunto>.md`: perguntas numeradas respondidas com `arquivo:linha`, contratos entre sistemas, ids e dados reais | — |
+| **Explorar** | explorer (opcional `researcher`) | `exploration-<assunto>.md`: perguntas numeradas respondidas com `arquivo:linha`, contratos entre sistemas, ids e dados reais; `research-<assunto>.md` opcional se restar lacuna externa/documental | — |
 | **Plano** | planner | `plan-<id>.md`: spec-driven, curto e autossuficiente — premissas verificadas, comportamento atual e desejado, os `CA`/`RN` do card, as entregas `E1…` com os arquivos e o build | — |
 | **Sua aprovação** | você + orquestrador | o orquestrador lê o plano e aponta o que não fecha; você aprova ou pede ajuste (planner em modo fix) | **sim: nada vai para o código sem o seu OK** |
 | **Implementar** | coder (um por entrega), documenter, qa | o código no worktree; `readme-<id>.md` (no card quando o contexto anexa) e uma Task por entrega no board; `test-script-<id>.md` com a massa | as escritas da massa, de uma vez |
@@ -49,7 +49,8 @@ regressão. O contexto pode acrescentar etapas de fora (ex.: uma validação de 
 ## Como o próximo passo é escolhido
 
 Cada agente termina com `"state": "<chave>"`, e o `[rules]` do `orchestrator/config/routing.toml` dá a próxima ação
-(`plan_ready` → `PLAN_APPROVAL`, `review_findings` → `TRIAGE`, `tests_passed` → `PR`…). O orquestrador aplica a regra;
+(`plan_ready` → `PLAN_APPROVAL`, `review_findings` → `TRIAGE`, `tests_passed` → `PR`, `agent_wrote` →
+`HUMAN_APPROVAL`…). O orquestrador aplica a regra;
 os agentes não escolhem o próximo passo. Um `state` ausente ou desconhecido é falha: o orquestrador pede de novo só o
 JSON. O contexto pode sobrepor regras em `contexts/<nome>/routing.toml`.
 
@@ -58,8 +59,11 @@ nova precisa de um motivo nomeado.
 
 ## Agentes e effort
 
-Não há nível de demanda. Cada agente roda no seu modelo e effort padrão; o orquestrador só troca para uma **exceção**
-(uma variante com outro modelo ou effort) pelo motivo escrito ao lado dela. Padrões, exceções e como trocar: [agents.md](agents.md#modelos-e-effort).
+Cada etapa é roteada dinamicamente por delegação com o `aidw.py route`: níveis de complexidade (`light | standard | complex`)
+calculados a partir dos sinais `Complexity:` da entrega (`files`, `systems`, `signals` no `plan-<id>.md`), pisos
+opcionais, perfil `[execution]` local, revisão entre provedores e régua de famílias (`config/models.toml`). São apenas 7
+agentes base, sem cópias de variantes; cada decisão vai para `<demanda>/routes.json`, e o `metrics.md` grava `Level` e
+`Signals` (`aidw.py route --report` consolida entre demandas). Veja [agents.md](agents.md#modelos-e-effort).
 
 ## Revisão e triagem
 
@@ -99,7 +103,7 @@ comandos exatos e, com **um OK**, faz o commit, o push e abre a PR (pela skill d
 daí a demanda está com o time (`CODE_REVIEW`) e depois com a QA (`QA_TEST`); você avisa o orquestrador quando ela muda.
 
 **Depois da entrega** (um bug devolvido pela QA, um pedido de mudança na PR, um ajuste pequeno): o caminho curto
-(`/aidw:fix`), sem plano novo — o resumo do item, o explorer quando o item ainda não aponta a causa, o coder, a revisão
+(`/aidw fix`), sem plano novo — o resumo do item, o explorer quando o item ainda não aponta a causa, o coder, a revisão
 só da correção (os achados vão para você), o reteste dos passos afetados e uma linha em *Addenda* no fim do plano. O
 `demand set <id> --loop bug-<n>` numera as rodadas de revisão desse laço a partir de 1. Um bug devolvido pela QA ou um
 pedido de mudança da revisão do time é um **escape**: o reviewer também diz se o diff original já mostrava o problema
@@ -111,7 +115,7 @@ O orquestrador revisa a PR que outra pessoa abriu, sem plano nem correção: que
 publicado.
 
 ```text
-/aidw:go us-1234 pr 5678 5679      ← o card e as PRs (podem ser de repositórios diferentes)
+/aidw go us-1234 pr 5678 5679      ← o card e as PRs (podem ser de repositórios diferentes)
 ```
 
 1. **Entender:** `summary-<id>.md` com o card e, por PR, autor, descrição, destino, itens ligados e o que já foi
@@ -131,17 +135,17 @@ publicado.
 Entender e estimar um card **antes** de implementar. Só leitura: sem worktree, plano nem código.
 
 ```text
-/aidw:survey 1234                  ← o card (id ou link)
-/aidw:survey "<texto da demanda>"  ← sem card: a demanda é survey-<slug>
+/aidw survey 1234                  ← o card (id ou link)
+/aidw survey "<texto da demanda>"  ← sem card: a demanda é survey-<slug>
 ```
 
 O orquestrador numera o que o card pede em `points-<id>.md`; o explorer, na exceção do levantamento (Sonnet high),
 confirma cada ponto no código e mapeia o fluxo de ponta a ponta; o orquestrador estima pela régua da referência
 *survey* e grava `survey-<id>.md` com horas, story points, complexidade, confiança, riscos e as dúvidas. O comentário no
-card só sai com o seu OK. Se o card for implementado depois (`/aidw:go <id>`), o fluxo começa no `EXPLORE`,
+card só sai com o seu OK. Se o card for implementado depois (`/aidw go <id>`), o fluxo começa no `EXPLORE`,
 reaproveitando o levantamento.
 
-O `/aidw:survey` carrega um orquestrador enxuto (`orchestrator/SURVEY.md`): só o explorer, sem os workflows de
+O `/aidw survey` carrega um orquestrador enxuto (`orchestrator/SURVEY.md`): só o explorer, sem os workflows de
 desenvolvimento, com o procedimento e a régua já dentro, para cada turno do orquestrador reler um contexto menor.
 
 ## Correção, pergunta, investigação, card e revisão da base
@@ -153,13 +157,13 @@ decide; o `/aidw:done` fecha.
 
 | Comando | Demanda | Agentes | Resultado |
 |---|---|---|---|
-| `/aidw:fix us-1234 bug 5678` | a que já existe | o fluxo completo, pelo caminho curto | a correção, a revisão só da correção e o reteste dos passos afetados; sem plano nem Task nova |
-| `/aidw:ask <pergunta>` | `ask-<slug>` | explorer | `answer-<id>.md`: a resposta curta e a evidência (`arquivo:linha`, consulta); uma nota da base pode responder sem delegar |
-| `/aidw:investigate <evidência>` | `inv-<slug>` (ou `bug-<n>`) | explorer, documenter | `investigation-<id>.md`: a causa provada (ou a próxima hipótese), o impacto e as opções; depois você escolhe: Bug, dívida técnica, corrigir agora ou nada |
-| `/aidw:card <ideia>` | `card-<slug>` | explorer (quando o texto afirma algo do código), documenter | `workitem-<id>.md`: o rascunho e os campos; criado no board só com o seu OK |
-| `/aidw:kb-review [escopo]` | `kb-review-<data>` | explorer | `kb-review-<id>.md`: por nota, o que vale, o que mudou e o que sumiu; as notas mudam com o seu OK, depois `kb index` e `kb check` |
-| `/aidw:refine <cards ou sprint> [profundo]` | `ref-<card ou slug>` | explorer (padrão; a exceção do mapa do fluxo em `profundo`) | `refine-<card>.md` por card — em uma frase, prontidão, card × código, onde toca, riscos e as dúvidas por quem responde — e `refine-<id>.md`, o índice do lote; sem estimativa |
-| `/aidw:explain <card(s) ou fluxo> [leve]` | `exp-<card ou slug>` | explorer (a exceção do mapa do fluxo; o padrão em `leve`) | `explain-<tema>.md`: o contexto, o fluxo de ponta a ponta, as regras de negócio, o estado do trabalho, *Para assumir*, um glossário e as dúvidas |
+| `/aidw fix us-1234 bug 5678` | a que já existe | o fluxo completo, pelo caminho curto | a correção, a revisão só da correção e o reteste dos passos afetados; sem plano nem Task nova |
+| `/aidw ask <pergunta>` | `ask-<slug>` | explorer | `answer-<id>.md`: a resposta curta e a evidência (`arquivo:linha`, consulta); uma nota da base pode responder sem delegar |
+| `/aidw investigate <evidência>` | `inv-<slug>` (ou `bug-<n>`) | explorer, documenter | `investigation-<id>.md`: a causa provada (ou a próxima hipótese), o impacto e as opções; depois você escolhe: Bug, dívida técnica, corrigir agora ou nada |
+| `/aidw card <ideia>` | `card-<slug>` | explorer (quando o texto afirma algo do código), documenter | `workitem-<id>.md`: o rascunho e os campos; criado no board só com o seu OK |
+| `/aidw kb-review [escopo]` | `kb-review-<data>` | explorer | `kb-review-<id>.md`: por nota, o que vale, o que mudou e o que sumiu; as notas mudam com o seu OK, depois `kb index` e `kb check` |
+| `/aidw refine <cards ou sprint> [profundo]` | `ref-<card ou slug>` | explorer (padrão; a exceção do mapa do fluxo em `profundo`) | `refine-<card>.md` por card — em uma frase, prontidão, card × código, onde toca, riscos e as dúvidas por quem responde — e `refine-<id>.md`, o índice do lote; sem estimativa |
+| `/aidw explain <card(s) ou fluxo> [leve]` | `exp-<card ou slug>` | explorer (a exceção do mapa do fluxo; o padrão em `leve`) | `explain-<tema>.md`: o contexto, o fluxo de ponta a ponta, as regras de negócio, o estado do trabalho, *Para assumir*, um glossário e as dúvidas |
 
 Só leitura em código e ambientes; uma escrita que qualquer um deles precisasse volta como proposta, como dizem as
 policies.
@@ -182,6 +186,7 @@ Tudo da demanda fica em `<pasta de estado>/<id>/`:
 | `demand.json` | etapa, status (`active`/`paused`/`done`/`dropped`), resumo, repositórios, Tasks, PRs, laço, histórico das etapas |
 | `summary-<id>.md` | o card resumido, para nenhum agente reler o card |
 | `exploration-<assunto>.md` | as respostas do explorer, reusadas pelo plano |
+| `research-<assunto>.md` | pesquisa com fontes (docs internas/oficiais, GitHub, web) quando o explorer deixou lacunas abaixo de confiança alta |
 | `plan-<id>.md` (e `plan-<id>-v<N>.md`) | o plano versionado: a fonte da verdade e a tarefa do coder |
 | `task-<agente>-<assunto>.md` | só quando há algo que não está em outro arquivo: as perguntas do explorer, os ajustes do plano, os achados mantidos |
 | `diff-<id>-<E>-r<N>.patch` · `review-<id>-r<N>.md` · `triage-<id>-r<N>.md` | cada rodada da revisão, com as suas decisões |
@@ -192,8 +197,8 @@ Tudo da demanda fica em `<pasta de estado>/<id>/`:
 | `metrics.md` · `orchestrator-metrics.md` | uma linha por delegação (agente, modelo, effort, tokens, ferramentas, duração) e o consumo do chat principal |
 
 Os nomes de arquivo são sempre em inglês; o conteúdo segue o idioma do contexto
-([configuration.md](configuration.md#idioma)). Demandas criadas antes da troca para o inglês mantêm os nomes antigos
-(`resumo-`, `plano-`, `metricas.md`…) e continuam sendo lidas.
+([configuration.md](configuration.md#idioma)). Demandas criadas antes da troca para o inglês (`resumo-`,
+`plano-`, `metricas.md`…) são renomeadas uma vez pelo `python aidw.py migrate --apply`; os nomes antigos não são mais lidos.
 
 ### Métricas
 
@@ -203,7 +208,7 @@ plugin `aidw-mods` roda o `record` sozinho e soma o consumo do chat principal no
 
 ### Retomar
 
-`/aidw:exit` grava a etapa e o próximo passo (`paused`). Depois, `/aidw:go` sem argumento no worktree ou no repositório
+`/aidw exit` grava a etapa e o próximo passo (`paused`). Depois, `/aidw go` sem argumento no worktree ou no repositório
 acha a demanda e continua da etapa gravada; `python aidw.py open --demand <id>` faz o mesmo pelo terminal. Em esperas
 longas (o review do time, a QA), feche o chat e retome num novo: a pasta da demanda tem tudo.
 

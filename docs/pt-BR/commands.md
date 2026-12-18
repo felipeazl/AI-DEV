@@ -5,32 +5,40 @@ estado da demanda, worktrees, contextos e base de conhecimento).
 
 ## No chat
 
+Tudo passa por **uma entrada**, o `/aidw` (Codex: `$aidw`), mais dois comandos próprios, que rodam em outros momentos:
+`/aidw:list` e `/aidw:done`.
+
 | Claude | Codex | O que faz |
 |---|---|---|
-| `/aidw:go [demanda]` | `$aidw-go` | Assume o chat como orquestrador: detecta o projeto, abre ou retoma a demanda, cria o worktree e conduz o fluxo. `pr <n>` depois da demanda revisa a PR de outra pessoa. Só roda quando você chama |
-| `/aidw:survey <card ou texto>` | `$aidw-survey` | Levantamento antes de implementar (workflow `survey`, só leitura): valida cada ponto do card no código, mapeia o fluxo e grava `survey-<id>.md` com horas, story points, complexidade e dúvidas ([workflow.md](workflow.md#levantamento-survey)) |
-| `/aidw:fix <demanda> <o quê>` | `$aidw-fix` | Correção depois da entrega numa demanda que já tem código (caminho curto): `bug <n>` (um Bug que a QA devolveu), `pr` (os comentários na PR da demanda) ou o texto do ajuste; a correção, a revisão só da correção e o reteste dos passos afetados, sem plano nem Task nova |
-| `/aidw:ask <pergunta>` | `$aidw-ask` | Uma pergunta sobre o código, um contrato ou o ambiente, fora de uma demanda: o explorador responde com `arquivo:linha` em `answer-<id>.md` (demanda `ask-<slug>`); só leitura |
-| `/aidw:investigate <erro, log ou registro>` | `$aidw-investigate` | Investiga um problema antes de haver card: o explorador prova a causa-raiz, o `investigation-<id>.md` traz o diagnóstico e as opções e, se for defeito, o documentador redige o Bug ou a dívida técnica (demanda `inv-<slug>`); criar só com o seu OK |
-| `/aidw:card <ideia ou problema>` | `$aidw-card` | Redige uma User Story ou uma dívida técnica com base no código (`workitem-<id>.md`, demanda `card-<slug>`); criada no board só com o seu OK dos campos |
-| `/aidw:kb-review [sistema, nota ou número]` | `$aidw-kb-review` | Revisa a base de conhecimento contra o código: `kb check`, as notas mais antigas (ou as pedidas), cada fato confirmado ou corrigido com `arquivo:linha`; as notas só mudam com o seu OK (demanda `kb-review-<data>`) |
-| `/aidw:refine <card, cards ou sprint> [profundo]` | `$aidw-refine` | Prepara o refinamento de demandas futuras: explica cada card em linguagem simples, confere no código o que ele pressupõe, diz se está pronto e levanta as dúvidas para produto, Tech Lead ou outro time (`refine-<card>.md`, com um índice para um lote; demanda `ref-<card ou slug>`); leve por padrão, `profundo` mapeia o fluxo; sem estimativa, só leitura |
-| `/aidw:explain <card(s) ou fluxo> [leve]` | `$aidw-explain` | Explica uma demanda ou um fluxo — um card que você vai assumir de outra pessoa, um card para entender, como um fluxo funciona hoje: o fluxo de ponta a ponta com `arquivo:linha`, as regras de negócio, o trabalho já feito (Tasks, branch, PR), *Para assumir* e as dúvidas (`explain-<tema>.md`, demanda `exp-<card ou slug>`); só leitura |
+| `/aidw <texto>` | `$aidw <texto>` | A entrada: quando a 1ª palavra é um modo (abaixo), vai direto a ele; senão, sugere o modo mais provável para o texto (id de card → `go`, "estimar" → `survey`, link de PR → `pr-review`, uma pergunta → `ask`, um erro → `investigate`…) e pergunta, com a sugestão primeiro. Sem texto, o `go` retoma a demanda desta pasta |
+| `/aidw go [demanda]` | `$aidw go` | Assume o chat como orquestrador: detecta o projeto, abre ou retoma a demanda, cria o worktree e conduz o fluxo. `pr <n>` depois da demanda revisa a PR de outra pessoa. Só roda quando você chama |
+| `/aidw pr-review <link ou número da PR>` | `$aidw pr-review` | Revisa a PR de outra pessoa (workflow `pr-review`): sem plano nem implementação; você escolhe o que vai para a PR. O mesmo que `/aidw go <demanda> pr <n>` |
+| `/aidw survey <card ou texto>` | `$aidw survey` | Levantamento antes de implementar (workflow `survey`, só leitura): valida cada ponto do card no código, mapeia o fluxo e grava `survey-<id>.md` com horas, story points, complexidade e dúvidas ([workflow.md](workflow.md#levantamento-survey)) |
+| `/aidw fix <demanda> <o quê>` | `$aidw fix` | Correção depois da entrega numa demanda que já tem código (caminho curto): `bug <n>` (um Bug que a QA devolveu), `pr` (os comentários na PR da demanda) ou o texto do ajuste; a correção, a revisão só da correção e o reteste dos passos afetados, sem plano nem Task nova |
+| `/aidw ask <pergunta>` | `$aidw ask` | Uma pergunta sobre o código, um contrato ou o ambiente, fora de uma demanda: o explorador responde com `arquivo:linha` em `answer-<id>.md` (demanda `ask-<slug>`); só leitura |
+| `/aidw investigate <erro, log ou registro>` | `$aidw investigate` | Investiga um problema antes de haver card: o explorador prova a causa-raiz, o `investigation-<id>.md` traz o diagnóstico e as opções e, se for defeito, o documentador redige o Bug ou a dívida técnica (demanda `inv-<slug>`); criar só com o seu OK |
+| `/aidw card <ideia ou problema>` | `$aidw card` | Redige uma User Story ou uma dívida técnica com base no código (`workitem-<id>.md`, demanda `card-<slug>`); criada no board só com o seu OK dos campos |
+| `/aidw kb-review [sistema, nota ou número]` | `$aidw kb-review` | Revisa a base de conhecimento contra o código: `kb check`, as notas mais antigas (ou as pedidas), cada fato confirmado ou corrigido com `arquivo:linha`; as notas só mudam com o seu OK (demanda `kb-review-<data>`) |
+| `/aidw refine <card, cards ou sprint> [profundo]` | `$aidw refine` | Prepara o refinamento de demandas futuras: explica cada card em linguagem simples, confere no código o que ele pressupõe, diz se está pronto e levanta as dúvidas para produto, Tech Lead ou outro time (`refine-<card>.md`, com um índice para um lote; demanda `ref-<card ou slug>`); leve por padrão, `profundo` mapeia o fluxo; sem estimativa, só leitura |
+| `/aidw explain <card(s) ou fluxo> [leve]` | `$aidw explain` | Explica uma demanda ou um fluxo — um card que você vai assumir de outra pessoa, um card para entender, como um fluxo funciona hoje: o fluxo de ponta a ponta com `arquivo:linha`, as regras de negócio, o trabalho já feito (Tasks, branch, PR), *Para assumir* e as dúvidas (`explain-<tema>.md`, demanda `exp-<card ou slug>`); só leitura |
+| `/aidw exit` | `$aidw exit` | Grava a etapa e o próximo passo (`paused`) e devolve o chat ao normal |
+| `/aidw diff [repo\|exit]` | — | Leva a sessão para o worktree de um repositório da demanda; o painel de diff segue ([demands-and-worktrees.md](demands-and-worktrees.md#ver-o-diff-de-cada-repositório)) |
+| `/aidw knowledge [tema]` | `$aidw knowledge` | Consulta a base de conhecimento do contexto: a nota de um sistema, contrato, conceito ou demanda, com os links e quem a cita; corrige uma nota quando você pede ([contexts.md](contexts.md#base-de-conhecimento)) |
+| `/aidw context [list]` | `$aidw context` | Contextos, qual está ativo, repositório, sistemas, situação do plugin |
+| `/aidw context use <nome>` | `$aidw context use <nome>` | Valida e ativa um contexto e regenera o ambiente |
+| `/aidw context create` | `$aidw context create` | Cria um contexto novo (análise dos repositórios + no mínimo 10 perguntas) |
+| `/aidw <modo do contexto> …` | `$aidw <modo do contexto> …` | Um modo que o contexto ativo acrescenta: uma skill dele com `user-invocable: true` (ex.: um modo de chamado de suporte); o roteador lista junto com os outros ([skills.md](skills.md)) |
 | `/aidw:list [all\|<dias>\|drop <id>…]` | `$aidw-list` | As demandas abertas do contexto ativo (não fechadas pelo `/aidw:done` nem `dropped`), em grupos: sua vez, esperando fora do AiDW (code review, QA, UX), pausadas, paradas há mais de 14 dias; com as PRs e como retomar. Oferece fechar as abandonadas e os testes como `dropped`, só com o seu OK. Não entra no modo orquestrador |
-| `/aidw:exit` | `$aidw-exit` | Grava a etapa e o próximo passo (`paused`) e devolve o chat ao normal |
-| `/aidw:diff [repo\|exit]` | — | Leva a sessão para o worktree de um repositório da demanda; o painel de diff segue ([demands-and-worktrees.md](demands-and-worktrees.md#ver-o-diff-de-cada-repositório)) |
 | `/aidw:done` | `$aidw-done` | Fecha a tarefa: grava no contexto o que ela ensinou (a nota da demanda e as notas da base que ela tocou; build e ambiente no `context.toml`), valida, reinstala, faz commit e push só do repositório do contexto e marca a demanda como `done` |
-| `/aidw:knowledge [tema]` | `$aidw-knowledge` | Consulta a base de conhecimento do contexto: a nota de um sistema, contrato, conceito ou demanda, com os links e quem a cita; corrige uma nota quando você pede ([contexts.md](contexts.md#base-de-conhecimento)) |
-| `/aidw:context [list]` | `$aidw-context` | Contextos, qual está ativo, repositório, sistemas, situação do plugin |
-| `/aidw:context use <nome>` | `$aidw-context use <nome>` | Valida e ativa um contexto e regenera o ambiente |
-| `/aidw:context create` | `$aidw-context create` | Cria um contexto novo (análise dos repositórios + no mínimo 10 perguntas) |
 | `/strip` | — | Esconde ou mostra a faixa da demanda acima do prompt (mod, [mods.md](mods.md)) |
 | `/panel [aba]` | — | Abre o painel Geral, ou o painel que tem a aba pedida ([panel.md](panel.md)) |
 | `/metrics` | — | Abre o painel Métricas |
 | `/review-tests` | — | Abre o painel Testes e Review (Dúvidas no levantamento); só informativo |
 
-`/aidw:go`, `/aidw:survey`, `/aidw:fix`, `/aidw:ask`, `/aidw:investigate`, `/aidw:card`, `/aidw:kb-review`, `/aidw:refine`, `/aidw:explain`, `/aidw:list`, `/aidw:exit` e `/aidw:done` só rodam quando você chama. As skills que os agentes usam ficam
-fora do menu `/` no Claude (`user-invocable: false`); o Codex mostra toda skill `$aidw-*`.
+`/aidw`, `/aidw:list` e `/aidw:done` só rodam quando você chama, e são as únicas entradas do AiDW no menu `/` do
+Claude: as skills que os modos chamam (`knowledge`, `context`, as do contexto) e as que os agentes usam ficam ocultas
+(`user-invocable: false`); o Codex mostra toda skill `$aidw-*`. Antes da v4 cada modo era um comando próprio
+(`/aidw:go`, `/aidw:survey`, `/aidw:fix`…, no Codex `$aidw-go`…): agora `/aidw go`, `/aidw survey`, `/aidw fix`…
 
 ## Linha de comando (`python aidw.py …`)
 
@@ -40,27 +48,31 @@ Sem comando, o `aidw.py` roda o `setup`. Os comandos com `--json` imprimem a sa�
 
 | Comando | O que faz |
 |---|---|
-| `setup [--reconfigure] [--skip-tools]` | Pré-requisitos, wizard (só sem config, ou com `--reconfigure`), pastas, `apply`, registro dos MCPs, `doctor`. É o que o `setup.ps1`/`setup.sh` chamam |
-| `configure [--defaults [--provider claude\|codex] [--language <tag>]]` | Só o wizard; reescreve o `aidw.config.toml`. `--defaults` grava a configuração padrão sem perguntar |
-| `apply [--dry-run]` | Gera o modo projeto a partir da config (idempotente) |
-| `install [--provider claude\|codex\|all] [--dry-run] [--force] [--mcp]` | Claude (padrão): os plugins `aidw` e `aidw-mods` e as regras do AiDW no `~/.claude/settings.json`; `--mcp` também registra os MCPs do catálogo no escopo do usuário. Codex: **só** os agentes e as skills `aidw-*`. Sem `--provider`: o Claude, e o Codex quando ele já foi instalado. `--force` sobrescreve um arquivo gerado editado à mão |
-| `uninstall [--provider claude\|codex\|all] [--dry-run]` | Remove só o que o `install` acrescentou (padrão `all`) |
-| `doctor` | Núcleo, CLIs e login, contexto, variáveis, MCPs, pastas, instalação e ambiente gerado; termina com **READY** ou **NOT READY** |
-| `status [--json]` | Visão rápida, sem chamar os CLIs: contexto, instalação, demandas ativas com etapa e worktree, e o que pede atenção |
-| `show` | Nome, nome de exibição, papel, modelo, effort e tipo de cada agente, a pasta de estado e os idiomas |
+| `setup [--reconfigure] [--skip-tools]` | Pré-requisitos, wizard (só sem config, ou com `--reconfigure`), pastas, instalação do plugin, registro dos MCPs e `doctor`. É o que o `setup.ps1`/`setup.sh` chamam |
+| `configure [--defaults [--language <tag>]]` | Só o wizard; reescreve o `aidw.config.toml`. `--defaults` grava a configuração padrão sem perguntar |
+| `install [--provider claude\|codex\|gemini\|all] [--dry-run] [--force] [--mcp]` | Claude (padrão): os plugins `aidw` e `aidw-mods` e as regras do AiDW no `~/.claude/settings.json`; `--mcp` também registra os MCPs do catálogo no escopo do usuário. Codex: **só** os agentes e as skills `aidw-*`. Gemini: a extensão `~/.gemini/extensions/aidw/`. Sem `--provider`: o Claude, e o Codex/Gemini quando já foram instalados. `--force` sobrescreve um arquivo gerado editado à mão |
+| `uninstall [--provider claude\|codex\|gemini\|all] [--dry-run]` | Remove só o que o `install` acrescentou (padrão `all`) |
+| `apply [--dry-run]` | Valida o `aidw.config.toml`, o contexto e cada prompt, e grava só o estado de execução em `.aidw/` (`runtime.json`, as definições dos agentes para o `delegate`); também remove o que o antigo modo projeto gerou na raiz. Não gera ambiente de chat: o produto é o `install`, que também o roda |
+| `doctor` | Núcleo, CLIs e login, contexto (inclusive verificação de vazamento `[privacy] terms`), variáveis, MCPs, pastas, instalação, as linhas da config iguais ao padrão e o estado de execução; termina com **READY** ou **NOT READY** |
+| `status [--json]` | Visão rápida, sem chamar os CLIs: contexto, perfil de execução, instalação, demandas ativas com etapa e worktree, e o que pede atenção |
+| `status --agents` | Nome, nome de exibição, papel, modelo, effort e tipo de cada agente, a pasta de estado e os idiomas |
+| `migrate [--apply]` | Migração única dos nomes antigos (em português, de antes do fluxo v3) para os atuais no `aidw.config.toml`, em cada contexto (`context.toml`, arquivos de workflow) e nas pastas das demandas (etapas do `demand.json`, nomes dos artefatos e as referências a eles nos próprios artefatos da demanda, a coluna Level antiga do `metrics.md`), e as sobras do Codex de instalações antigas. Por padrão só simula: mostra cada mudança; `--apply` grava. Um conflito de nomes bloqueia toda escrita até ser resolvido. Antes de alterar o `aidw.config.toml`, cria uma cópia exclusiva `before-migrate`. Idempotente |
 
 ### Dia a dia
 
 | Comando | O que faz |
 |---|---|
 | `open [--provider claude\|codex] [--demand <id> [--repo <repo>] \| --path <pasta>] [--no-orchestrate] [--print] [--app]` | Abre o CLI no worktree da demanda (ou numa pasta), já chamando o orquestrador. `--print` só mostra o comando; `--app` (Codex) abre o app desktop do Codex |
-| `chat` | Abre o orquestrador no modo projeto (chat na raiz do AiDW) |
 | `project detect [--path <pasta>] [--json]` | Repositório, sistema do contexto e demanda de uma pasta |
 | `demand set <id> [--step S] [--status active\|paused\|done\|dropped] [--title t] [--note n] [--summary s] [--pr REPO=N] [--task TICKET=ID] [--loop ID\|-] [--extra-step STEP]` | Grava o estado da demanda (abaixo) |
 | `demand show <id>` · `demand list [--active] [--stale-days N]` | Consulta o estado; `--active` agrupa as não concluídas (sua vez, esperando fora do AiDW, pausadas, paradas há mais de N dias, padrão 14) |
-| `session bind [--demand <id>]` · `session unbind` | Põe esta sessão do Claude Code no (ou tira do) modo orquestrador e liga a demanda que ela conduz; `--session` substitui o `$CLAUDE_CODE_SESSION_ID` |
+| `session bind [--mode <modo>] [--request <texto>] [--demand <id>]` · `session unbind` | Põe esta sessão do Claude Code no (ou tira do) modo orquestrador e liga a demanda que ela conduz; o roteador do `/aidw` roda com o modo que escolheu (a sessão retoma nesse modo depois de uma compactação); `--session` substitui o `$CLAUDE_CODE_SESSION_ID` |
 | `worktree create --repo <pasta> --demand <id> [--slug s] [--base b] [--pr n]` | Worktree da demanda, branch e junctions (idempotente); `--pr` cria o worktree só leitura da PR de outra pessoa |
 | `worktree list` · `inspect <id ou pasta>` · `remove <id ou pasta>` · `cleanup` | Situação, remoção segura (`--repo` quando a demanda tem vários) e limpeza do registro |
+| `worktree t3-launch --demand <id> --repo <pasta> [--repo …] [--mode go\|fix\|pr-review] [--slug s] [--base b] [--base-for <repo>=<base>] [--pr n] [--project-id id]` | T3 Code: o JSON do `t3_thread_launch` que abre a demanda numa thread própria, em worktrees que o T3 cria (mesmas regras de branch e base do `create`) |
+| `worktree adopt --demand <id> [--pr n] [--path pasta]` | T3 Code, na thread da demanda: registra as worktrees do T3, as junctions e o `demand.json` (idempotente); `--pr` traz a PR como alterações pendentes em `review/pr-<n>` |
+| `worktree t3-migrate --demand <id> [--mode go\|fix]` | T3 Code: leva uma demanda em andamento para uma thread própria — guarda as alterações não commitadas em `state/migrations/` e libera a branch; o `adopt` as restaura |
+| `t3 project` | T3 Code: garante o projeto do contexto (repositórios e pasta de demandas como `trackedFolders`) e tira do projeto atual as worktrees que um AiDW antigo adicionou |
 
 Opções do `demand set`:
 
@@ -80,9 +92,9 @@ Opções do `demand set`:
 | Comando | O que faz |
 |---|---|
 | `context list` | Lista os contextos |
-| `context check <nome>` | Valida um contexto como se estivesse ativo: build completo, repositório Git próprio, ignorado pelo AiDW, pasta de estado exclusiva, base de conhecimento, upstream |
-| `context upstream [--no-fetch]` | Faz o fetch dos upstreams do contexto ativo e avisa quando as cópias (`synced`) ou o checkout local ficaram atrás do remoto; roda no início de todo workflow |
-| `context use [<nome>] [--skip-install]` | Ativa (nome vazio = nenhum), roda o `apply` e, se instalado, o `install` |
+| `context check [<nome>] [--no-fetch]` | Valida um contexto como se estivesse ativo (padrão: o ativo): build completo, repositório Git próprio, ignorado pelo AiDW, pasta de estado exclusiva, trava `[privacy] terms`, base de conhecimento, upstreams (com fetch antes, a não ser com `--no-fetch`) |
+| `context check --upstream [--no-fetch]` | Só os upstreams do contexto ativo: faz o fetch e avisa quando as cópias (`synced`) ou o checkout local ficaram atrás do remoto; em silêncio quando estão em dia; roda no início de todo workflow |
+| `context use [<nome>] [--skip-install]` | Ativa (nome vazio = nenhum) e, se instalado, atualiza o plugin |
 | `context create <nome> [--description d] [--mcp a,b] [--env A,B] [--language <tag>]` | Cria `contexts/<nome>/` com a estrutura mínima e repositório Git próprio |
 
 ### Base de conhecimento
@@ -95,19 +107,32 @@ Opções do `demand set`:
 | `kb index` | Regenera o `index.md`: as notas por tipo e o glossário dos conceitos |
 | `kb collect <demanda> [--json]` | Junta o que a demanda aprendeu (as seções *Knowledge base* dos relatórios, o `learnings-<id>.md`, as notas do resumo, as decisões do plano, as dúvidas respondidas do levantamento, do refinamento ou do entendimento) no `collect-<id>.md`, para o `/aidw:done` |
 
+### Roteamento, modelos e host (v4)
+
+| Comando | O que faz |
+|---|---|
+| `models [--capabilities <arquivo>] [--json]` | Mostra a régua de famílias (`config/models.toml`), os modelos mais novos resolvidos por provedor (`claude`, `codex`, `gemini`), famílias só de chat (`fable`, `astra`) e avisos de famílias desconhecidas |
+| `route --role <r> [--demand <d>] [--delivery E1] [--round N] [--kind k] [--signal s] [--raise-to lvl --reason r] [--dev-provider p] [--host h] [--chat-provider p] [--capabilities f] [--no-save] [--json]` | Resolve nível de complexidade, tier, effort, provedor, modelo e método (`native` \| `t3` \| `executor`) antes de delegar e grava `<demanda>/routes.json` |
+| `route --session [--json]` | Mostra a tabela de roteamento da sessão atual para os 6 papéis delegados |
+| `route --report [--json]` | Relatório de calibração entre demandas: nível × provedor × delegações × achados mantidos/descartados × custo |
+| `host [--json]` | Detecta o host atual (`t3-code`, `claude-code`, `codex`, `gemini`) e o provedor do chat |
+| `guard snapshot\|check --worktree <pasta> --demand <d> [--label x] [--json]` | Tira o retrato do worktree antes de um agente só-leitura de outro provedor e verifica se algo mudou (`state: "agent_wrote"` se modificou) |
+
 ### Usados pelo orquestrador e pelos mods
 
 | Comando | O que faz |
 |---|---|
-| `record --agent <nome> [--effort e] --label <x> --demand <pasta> [--state s] (--tokens N --tool-uses N --duration-ms N \| --codex-task <t>)` | Registra uma delegação nativa no `metrics.md` e imprime o cabeçalho e o resumo |
-| `record-orchestrator --demand <pasta> --session <id> …` | Soma um turno do chat principal no `orchestrator-metrics.md` (rodado pelo mod) |
-| `delegate --agent <a> --task <arquivo> --demand <pasta> [--effort e] [--model m] [--label x] [--max-turns n] [--timeout s]` | Roda um agente headless para uma tarefa (modo headless). `AIDW_DEBUG=1` grava um log de depuração na demanda |
+| `record --agent <nome> [--effort e] --label <x> --demand <pasta> [--state s] [--provider p] [--host h] [--t3-task id] [--model m] [--level l] [--signals s] (--tokens N --tool-uses N --duration-ms N \| --codex-task <t>)` | Registra uma delegação no `metrics.md` (com `Level` e `Signals`) e imprime o cabeçalho e o resumo |
+| `record --orchestrator --demand <pasta> --session <id> [--model m] [--step S] …` | Soma um turno do chat principal no `orchestrator-metrics.md` (rodado pelo mod) |
+| `delegate [--provider claude\|codex\|gemini] --agent <a> --task <arquivo> --demand <pasta> [--worktree <pasta>] [--effort e] [--model m] [--label x] [--max-turns n] [--timeout s]` | Executor entre provedores fora do T3 Code: roda o adaptador do provedor com `guard` automático de só leitura quando `--worktree` é passado. `AIDW_DEBUG=1` grava um log de depuração na demanda |
 
 ## Scripts e testes
 
 ```powershell
-.\setup.ps1          # ./setup.sh no Linux/macOS
-.\doctor.ps1         # ./doctor.sh — só verifica, não altera nada
-python tests/run.py                      # os testes, em paralelo (~1 min); uma classe: python tests/run.py WorktreeTest
-python tests/test_apply.py --update     # regrava as referências quando a mudança de saída é intencional
+.\setup.ps1                              # ./setup.sh no Linux/macOS
+.\doctor.ps1                             # ./doctor.sh — só verifica, não altera nada
+python tests/run.py                      # os testes Python, em paralelo (~1–2 min); uma classe: python tests/run.py WorktreeTest
+python tests/test_apply.py --update      # regrava as referências golden quando a mudança no prompt é intencional
+claude plugin validate mods/aidw-mods    # valida o manifesto do plugin de mods no Claude Code
+claude plugin test mods/aidw-mods        # roda os 115 testes do mod (rodar separado do tests/run.py)
 ```

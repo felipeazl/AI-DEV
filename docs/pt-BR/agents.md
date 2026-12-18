@@ -1,21 +1,24 @@
 # Agentes
 
-Um agente é um **papel** com uma definição (`agents/<papel>/AGENT.md`), um modelo, um effort, ferramentas e skills. O
-orquestrador é o chat principal; os outros são **subagentes nativos** do provedor (a ferramenta `Agent` no Claude,
-`spawn_agent` no Codex), cada um num contexto novo a cada delegação.
+Um agente é um **papel** com uma definição (`agents/<papel>/AGENT.md`), ferramentas e skills. O orquestrador é o chat
+principal; os outros são **7 agentes delegados base** (`explorer`, `researcher`, `planner`, `coder`, `reviewer`, `qa`,
+`documenter`),
+executados como subagente nativo do provedor do chat (`Agent` no Claude, `spawn_agent` no Codex, subagente no Gemini) ou
+entre provedores pelo T3 Code (`delegate_task`) ou `aidw.py delegate --provider`. Não há cópias de variantes.
 
-São sete: orchestrator, explorer, planner, coder, reviewer, qa e documenter.
+São oito papéis ao todo: orchestrator, explorer, researcher, planner, coder, reviewer, qa e documenter.
 
 ## Papel e nome
 
 O **papel** é fixo e é o que o AiDW usa internamente (`coder`, `reviewer`…). O **nome** é o que aparece para você e
-pode ser trocado no `aidw.config.toml` (por padrão é igual ao papel). No plugin do Claude os agentes se chamam
-`aidw:<nome>`; no Codex, `aidw-<nome>`.
+pode ser trocado no `aidw.config.toml` (por padrão é igual ao papel). No Claude Code os 7 agentes se chamam
+`aidw:<nome>`; no Codex, `aidw-<nome>`; no Gemini CLI, `aidw-<nome>`.
 
 | Papel | Ferramentas | Escreve código? |
 |---|---|---|
 | `orchestrator` | as do chat | não (só quando você pede, ou na manutenção do próprio AiDW) |
 | `explorer` | leitura, shell (SELECT pelo validador do contexto), grava o relatório | não |
+| `researcher` | leitura, busca/leitura web (`WebSearch`, `WebFetch`), `Context7`, grava o relatório | não |
 | `planner` | leitura, shell, grava o plano | não |
 | `coder` | leitura, edição, shell | **sim**, só no worktree |
 | `reviewer` | leitura, shell, grava a revisão | não |
@@ -36,7 +39,14 @@ usa o navegador: achar uma causa é trabalho do explorer, e o navegador é do qa
 X?") e responde com `arquivo:linha` ou com a consulta que prova: ids, enums, dado real pelo validador de SELECT do
 contexto, chamada de API que só lê. Não desenha a solução nem altera nada. O relatório `exploration-<assunto>.md` é
 reusado pelo plano. No **modo levantamento**, valida cada ponto do card e mapeia o fluxo de ponta a ponta. É também o agente por trás do
-`/aidw:ask`, `/aidw:investigate`, `/aidw:card`, `/aidw:kb-review`, `/aidw:refine` e `/aidw:explain`.
+`/aidw ask`, `/aidw investigate`, `/aidw card`, `/aidw kb-review`, `/aidw refine` e `/aidw explain`.
+
+**Researcher** — auxiliar opcional do explorer. Acionado só quando o código, as leituras de ambiente e a base de
+conhecimento deixam lacunas abaixo de confiança alta (APIs externas, versões de bibliotecas/frameworks, comportamento de
+runtime/SO, padrões/RFCs ou docs internas fora do repositório explorado). Pesquisa documentação interna, `Context7`,
+sites oficiais, repositórios e issues no GitHub, artigos técnicos e vídeos (sem vazar segredos nem nomes privados de
+contexto na busca externa), gravando `research-<assunto>.md` com fontes citadas. Nunca entra por padrão quando o explorer
+já tem confiança alta.
 
 **Planner** — escreve o `plan-<id>.md` (skill `to-spec`, pré-carregada): um plano **spec-driven, curto e
 autossuficiente** — premissas verificadas, comportamento atual e desejado, os critérios de aceite e as regras de negócio
@@ -74,99 +84,95 @@ entrega; o
 plano fica na pasta da demanda como a spec dos agentes. Depois dos testes, atualiza o README com o que foi feito e
 testado e escreve o `pr-<id>.md` (mensagem de commit, título, descrição, work items, pendências para a QA). Quem faz o
 commit, o push, abre a PR e troca o README no card é o orquestrador, com o seu OK. No modo **work item**
-(`/aidw:investigate`, `/aidw:card`), redige uma User Story ou dívida técnica, criada só com o seu OK dos campos.
+(`/aidw investigate`, `/aidw card`), redige uma User Story ou dívida técnica, criada só com o seu OK dos campos.
 
 ## Modelos e effort
 
-Não há nível de demanda. Cada agente tem um **padrão** de modelo e effort e só as **exceções** listadas para ele, cada
-uma com o motivo que a permite:
+O AiDW roteia **cada delegação dinamicamente** com `aidw.py route` antes de chamar o agente. Cada papel tem uma matriz
+de complexidade, pisos opcionais, uma régua de famílias por provedor e um perfil local de execução.
 
-| Agente | Padrão | Exceções (só pelo motivo) |
-|---|---|---|
-| orchestrator | o do chat (veja abaixo) | — |
-| explorer | Haiku low | Sonnet medium — refazer uma vez quando o resultado não fez sentido; Sonnet high — levantamento |
-| planner | Sonnet high | medium — ajuste do plano que você pediu na aprovação |
-| coder | Sonnet high | medium — correção pequena (achado mantido, teste que falhou, seu ajuste) ou ajuste temporário de teste; Opus medium — entrega que o plano marca como complexa (migração, concorrência, performance, contrato entre sistemas), ou correção que falhou duas vezes |
-| reviewer | Sonnet high | medium — re-revisão só das correções; low — re-revisão de uma correção trivial |
-| qa | Sonnet medium | high — refazer uma vez quando o resultado não fez sentido |
-| documenter | Haiku medium | — |
+| Papel | `light` (Leve) | `standard` (Padrão) | `complex` (Complexa) | Piso |
+|---|---|---|---|---|
+| `orchestrator` | modelo e effort do chat (nunca sobrescritos) | — | — | — |
+| `explorer` | `fast` · medium | `fast` · medium | `mid` · high | — |
+| `researcher` | `fast` · medium | `mid` · medium | `top` · high | — |
+| `planner` | `mid` · high | `mid` · high | `top` · high | `mid` · high |
+| `coder` | `mid` · medium | `mid` · high | `top` · medium | — |
+| `reviewer` | `mid` · high | `mid` · high | `top` · high | `mid` · high (r1) |
+| `reviewer` (fix / trivial) | `mid` · low | `mid` · medium | `mid` · medium | — |
+| `qa` | `mid` · medium | `mid` · medium | `mid` · high | — |
+| `documenter` | `fast` · medium | `fast` · medium | `fast` · medium | — |
 
-**O orquestrador roda com o modelo e o effort do chat em que é aberto — o valor da configuração é só a recomendação
-mostrada na seção Runtime.** (Recomendação padrão: Opus, medium.)
+### Como o `aidw.py route` decide
+
+1. **Nível de complexidade (`light | standard | complex`):** calculado a partir do bloco estruturado `- Complexity:
+   files=<N>, systems=<N>, signals=[...]` da entrega (escrito pelo `planner` no `plan-<id>.md`), tipo do card, SP do
+   levantamento e rodada. Sinais de risco (`contract`, `migration`, `sql_write`, `concurrency`, `performance`, `auth`,
+   `legacy_no_tests`) sobem o nível. O orquestrador pode subir **no máximo um nível** com `--raise-to` e um `--reason`
+   nomeado, mas nunca reduzir nem baixar do piso.
+2. **Perfil de execução e provedor:** lê `[execution] profile` e `providers` do `aidw.config.toml`:
+   - `native`: usa o provedor do chat para todo papel.
+   - `work`: principal **Claude** (`planner`, `coder`, `explorer`, `qa`), secundário **Gemini** (`reviewer`,
+     `documenter`, `researcher`), e **Codex** só como fallback se Claude e Gemini falharem. Mantém aderência de provedor na re-revisão.
+   - `personal`: **Codex** principal, **Gemini** (`reviewer`, `documenter`, `researcher`); **nunca seleciona Claude**.
+   - `custom`: usa listas explícitas por papel em `[routing]` do `aidw.config.toml`.
+3. **Régua de famílias (`config/models.toml` + `aidw.py models`):** resolve cada tier para a versão mais nova da família
+   disponível no catálogo ao vivo (ou `t3-capabilities.json`). Famílias só de chat (`fable`, `astra`) **nunca** são
+   escolhidas para agentes. O `aidw.py route` grava a decisão em `<demanda>/routes.json` (que o `aidw-mods` valida).
+
+**O orquestrador roda com o modelo e o effort do chat em que é aberto — `[agents.orchestrator]` muda só a recomendação
+mostrada na seção Runtime.**
 
 ### Onde ficam os padrões
 
 | O quê | Onde |
 |---|---|
-| O **tier** de modelo (`top`/`mid`/`fast`) e o effort padrão de cada papel | `DEFAULT_AGENTS` no `aidw.py` — orchestrator `top`/medium (só a recomendação), planner, coder e reviewer `mid`/high, qa `mid`/medium, explorer `fast`/low, documenter `fast`/medium |
-| Qual modelo é cada tier, e os efforts que ele aceita | `config/models.toml` — Claude: `top` = Opus, `mid` = Sonnet, `fast` = Haiku (o Haiku aceita só `low`, `medium` e `high`) |
-| As exceções | `[[effort.variants.<papel>]]` no `orchestrator/config/routing.toml` (`effort`, `model` opcional e `when`, o motivo) |
-| As suas sobreposições | `[agents.<papel>]` no `aidw.config.toml` |
-| As exceções de um time | `contexts/<nome>/routing.toml` (mesclado sobre o arquivo do núcleo) |
+| Matriz de complexidade (`light`/`standard`/`complex`), `floor` e `[rules]` | `[routing.matrix.<papel>]` no `orchestrator/config/routing.toml` |
+| Padrão dos papéis (`enabled`, tier `model`, `effort`) | `DEFAULT_AGENTS` no `aidw.py` |
+| Régua de famílias (`top`/`mid`/`fast`, `chat_only`) e catálogo | `[providers.<p>]` e `[models.*]` no `config/models.toml` |
+| Perfil local, ajustes da régua e nomes dos agentes | `[execution]`, `[routing]`, `[models.<p>]`, `[agents.<papel>]` no `aidw.config.toml` |
+| Sobreposições do time (regras e matriz de roteamento) | `contexts/<nome>/routing.toml` (mesclado sobre o arquivo do núcleo) |
 
-`python aidw.py show` mostra o nome, o modelo e o effort resolvidos de cada agente.
+`python aidw.py status --agents` lista os agentes base resolvidos, e `python aidw.py route --session` mostra a tabela de
+roteamento da sessão atual (provedor, modelo, tier e método por papel).
 
 ### Trocar modelo e effort
 
-**De vez** — no `aidw.config.toml`, depois `python aidw.py install` (e `apply` para o modo projeto) e um chat novo:
+**Pelo perfil (recomendado)** — defina `[execution]` no `aidw.config.toml` (`work`, `personal`, `native` ou `custom`),
+rode `python aidw.py install` e abra um chat novo.
+
+**Sobreposição por papel** — no `aidw.config.toml`, depois `python aidw.py install`:
 
 ```toml
 [agents.coder]
-model = "opus"            # chave do config/models.toml; sem ela, vale o tier do papel
-effort = "medium"         # um dos efforts do modelo: low, medium, high, xhigh, max
+model = "opus"            # chave do config/models.toml; sem ela, o `aidw.py route` escolhe pelo tier
+effort = "medium"         # sobrescreve o effort padrão
 
-[agents.reviewer]
-effort = "medium"
+[routing]
+reviewer = ["gemini", "claude", "codex", "chat"]   # prioridade de provedor personalizada para um papel
 ```
 
-Ou refaça o wizard (`python aidw.py configure`, passo 2). Um modelo do outro provedor vira o equivalente pelo tier.
+**Quando um provedor lança família nova** — o `aidw.py models` avisa e mostra como associá-la em `[models.<p>]` dentro do
+`aidw.config.toml` (`top = "<família>"`, `mid = ...`, `fast = ...`, ou `chat_only = [...]`).
 
-**O orquestrador** — escolha o modelo e o effort no próprio chat (o seletor de modelo do Claude Code ou `/model`). O
-`[agents.orchestrator] effort` só muda a recomendação impressa na seção Runtime dele.
+**O orquestrador** — escolha o modelo e o effort no próprio chat (seletor do Claude Code ou `/model`).
 
-**Numa tarefa** — peça ao orquestrador ("use Opus no coder neste ticket"). Ele passa `model` só naquela delegação,
-porque você pediu; a trava do `aidw-mods` recusa um `model` que ninguém pediu.
+**Numa tarefa** — peça ao orquestrador ("use Opus no coder neste ticket"). Ele passa `model` só naquela delegação
+porque você pediu; a trava do `aidw-mods` confere no `routes.json` e recusa um `model` não pedido.
 
-**Uma exceção nova** — uma entrada a mais no `routing.toml` (núcleo, por PR) ou no `routing.toml` do contexto:
+### Equivalência entre provedores
 
-```toml
-[[effort.variants.coder]]
-effort = "medium"
-when = "small fix (kept finding, failed test, user adjustment) or temporary test adjustment"
+O `config/models.toml` usa o Claude como régua de referência e mapeia cada tier para as famílias equivalentes:
 
-[[effort.variants.explorer]]
-model = "sonnet"          # chave do Claude; no Codex vale o equivalente pelo tier
-effort = "high"
-when = "survey: the end-to-end flow map is the deliverable"
-```
+| Tier | Claude (`claude`) | Gemini (`gemini`) | Codex (`codex`) |
+|---|---|---|---|
+| `top` | `opus` | `carbon` | `sol` |
+| `mid` | `sonnet` | `neon` | `terra` |
+| `fast` | `haiku` | `hydrogen` | `luna` |
+| `chat_only` (só orquestrador) | `fable` | — | `astra` |
 
-Toda exceção precisa de `when`. Rode os testes (`python tests/run.py`) ao mudar o arquivo do núcleo.
-
-### Variantes
-
-No Claude o modelo e o effort são fixados no arquivo do subagente, por isso cada exceção vira uma **variante**:
-
-```text
-aidw:coder                    ← o padrão (Sonnet high)
-aidw:coder-medium             ← mesmo modelo, effort medium
-aidw:explorer-sonnet-high     ← outro modelo: <nome>-<alias>-<effort>
-```
-
-A tabela *Agents and effort* do orquestrador traz o `subagent_type` de cada uma, e a trava do `aidw-mods` recusa uma
-variante fora dela. No Codex cada variante também é um papel (`aidw-coder-medium`): veja [claude-and-codex.md](claude-and-codex.md#agentes-e-effort).
-
-### Equivalência no Codex
-
-A mesma tabela serve aos dois provedores pelo **tier** de cada modelo (`config/models.toml`):
-
-| Claude | Tier | Codex |
-|---|---|---|
-| Opus | `top` | o modelo top liberado para a conta |
-| Sonnet | `mid` | o intermediário |
-| Haiku | `fast` | o leve |
-
-No Claude, o `model_id` é o **apelido** (`opus`, `sonnet`, `haiku`), que o Claude Code resolve para o modelo mais novo
-da família. No Codex é o ID exato, e o `metrics.md` grava o modelo que a sessão realmente usou.
+No Claude, `model_id` é o apelido auto-resolvido (`opus`, `sonnet`, `haiku`). No Codex e no Gemini, o `aidw.py models`
+escolhe a versão mais nova da família no `~/.codex/models_cache.json`, `~/.gemini/` ou `state/t3-capabilities.json`.
 
 ## Contrato de saída
 
@@ -190,15 +196,16 @@ bloqueia, com opções. `approvals`: ações travadas propostas (comando ou text
 | Agente | Estados |
 |---|---|
 | explorer | `exploration_complete`, `environment_blocked` |
+| researcher | `research_complete`, `environment_blocked` |
 | planner | `plan_ready`, `plan_has_open_questions`, `plan_needs_exploration` |
 | coder | `implementation_complete`, `implementation_failed`, `environment_blocked`, `implementation_has_open_questions`, `policy_requires_approval` |
-| reviewer | `review_findings`, `review_approved`, `pr_review_done` (modo PR) |
+| reviewer | `review_findings`, `review_approved`, `pr_review_done` (modo PR), `agent_wrote` (se um revisor só-leitura de outro provedor alterou algum arquivo) |
 | qa | `test_plan_ready`, `test_plan_has_open_questions` (plan); `tests_passed`, `tests_failed`, `manual_test_required`, `test_adjustment_needed`, `environment_blocked`, `policy_requires_approval` (test) |
 | documenter | `task_complete`, `pr_ready`, `environment_blocked`, `policy_requires_approval` |
 
 ## O que um agente recebe
 
-O `apply`/`install` monta a definição de cada agente em camadas:
+O `install` monta a definição de cada agente em camadas:
 
 1. `agents/<papel>/AGENT.md` do núcleo: ROLE, INPUT, PROCESS, OUTPUT e RULES.
 2. As políticas do núcleo (`orchestrator/policies/`) e as do contexto (`contexts/<nome>/policies/`).
@@ -227,7 +234,7 @@ aviso. Nomes que colidem com agentes do CLI (`plan`, `explore`, `default`, `gene
 1. `agents/<papel>/AGENT.md` com frontmatter `tools` e `description`, e as seções ROLE, INPUT, PROCESS, OUTPUT (com os
    valores de `state`) e RULES.
 2. Os estados novos em `[rules]` do `orchestrator/config/routing.toml`.
-3. O papel em `DEFAULT_AGENTS`, `DEFAULT_NAMES` e `RUN_PROFILE` do `aidw.py` (tier e effort, nome, perfil headless).
-4. As exceções, se houver, em `[[effort.variants.<papel>]]`.
+3. O papel em `DEFAULT_AGENTS`, `DEFAULT_NAMES`, `DELEGATED_ROLES`, `PROFILE_PREFERENCES` e `RUN_PROFILE` no `aidw.py`.
+4. A matriz de complexidade em `[routing.matrix.<papel>]` no `orchestrator/config/routing.toml`.
 5. `[agents.<papel>]` no `aidw.config.example.toml` e, se fizer sentido, os MCPs no `config/mcp.toml`.
 6. `python tests/run.py` e `python aidw.py install`.

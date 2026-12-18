@@ -44,7 +44,8 @@ put the question in `open_questions`. Your OUTPUT below replaces the JSON at the
 4. **Deliveries** (`E1`, `E2`…) — each one is what one coder finishes in one pass and becomes one Task on the board:
    usually one per system or repository; split inside a system only for independent deliveries (a database script
    that must run before the code). Never tiny ones (one per file, method or criterion, or a separate one for tests or
-   docs of the same code). For each: the goal, the files with `file:line` and what changes in each, the `CA`/`RN` it
+   docs of the same code). For each: the goal, the `Complexity` line (`files`, `systems` and objective `signals` —
+   `aidw.py route` computes the level from it), the files with `file:line` and what changes in each, the `CA`/`RN` it
    covers, the unit/integration tests it needs (only internal steps an end-to-end test would not show: a calculation,
    a mapping, a state transition, a retry/timer, data never shown), the repository docs it makes stale (README,
    ARCHITECTURE, API docs), the worktree and the ready build/test command. Order by dependency; deliveries on the same

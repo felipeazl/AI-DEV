@@ -24,7 +24,7 @@ describe('aba Geral', () => {
     const impl = nextStep(snap({ id: 'us-1', step: 'IMPLEMENT' }))
     expect(impl.you).toBe(false)
     expect(impl.text).toContain('implementando')
-    expect(nextStep(snap({ id: 'us-1', step: 'REVIEW', status: 'paused' })).text).toContain('/aidw:go us-1')
+    expect(nextStep(snap({ id: 'us-1', step: 'REVIEW', status: 'paused' })).text).toContain('/aidw go us-1')
     expect(nextStep(snap({ id: 'us-1', step: 'DONE' })).text).toContain('Concluída')
     const dropped = nextStep(snap({ id: 'us-1', step: 'PLAN', status: 'dropped' }))
     expect([dropped.you, dropped.text]).toEqual([false, expect.stringContaining('--status active')])
@@ -48,14 +48,14 @@ describe('aba Geral', () => {
 })
 
 describe('aba Métricas', () => {
-  test('custo em US$ quando o metricas.md traz', async () => {
+  test('custo em US$ quando o metrics.md traz', async () => {
     expect(usd('$0.42')).toBe(0.42)
     expect(usd('0,42')).toBe(0.42)
     expect(usd('1,234.50')).toBe(1234.5)
     expect(usd('—')).toBeNull()
     const rows = parseDelegations(
-      '| 2026-10-08 | codificador | padrao | gpt-5 | high | rota | ok | 5 | 9s | 1,000 | 200 | 0.15 | — |\n' +
-        '| 2026-10-08 | revisor | padrao | opus | high | r1 | ok | 5 | 9s | 117,050 | — | — | — |\n',
+      '| 2026-10-08 | codificador | gpt-5 | high | rota | ok | 5 | 9s | 1,000 | 200 | 0.15 | — |\n' +
+        '| 2026-10-08 | revisor | opus | high | r1 | ok | 5 | 9s | 117,050 | — | — | — |\n',
     )
     expect(rows.map(r => [r.tokens, r.cost])).toEqual([[1200, 0.15], [117050, null]])
   })

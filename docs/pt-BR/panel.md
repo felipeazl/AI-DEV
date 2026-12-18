@@ -37,7 +37,7 @@ AiDW us-1234 Revisão ● espera você        contexto ▰▰▰▱▱ 41% · 82
    tokens, e as janelas 7d e 5h.
 2. **Os agentes rodando**, um card por agente (nome, modelo e effort, tempo, label da tarefa, tokens da última
    resposta), com o ponto laranja. Quando os cards não cabem numa linha, viram uma lista. Sem agente, nada aparece.
-3. **Os botões**, numa linha só à direita: **Diff** (quando a demanda tem repositório: roda `/aidw:diff`, o diff do
+3. **Os botões**, numa linha só à direita: **Diff** (quando a demanda tem repositório: roda `/aidw diff`, o diff do
    app vai para o próximo repositório da demanda); **Geral**; **Métricas** (quando há delegação ou turno do orquestrador
    gravado); **Testes e Review** (quando a demanda tem revisão, roteiro ou comentários de PR; **Dúvidas** no
    levantamento), com o número do que ainda espera decisão.

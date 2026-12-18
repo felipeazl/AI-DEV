@@ -5,11 +5,10 @@ import type { Delegation as MetricsRow, OrchestratorRow, OrchestratorStep, Orche
 import { t } from './i18n'
 import { TERM, fam } from './names'
 
-export type Delegation = { demand: string; level: string | null; task: string | null }
+export type Delegation = { demand: string; task: string | null }
 
-// `Demand folder:`, `Level:`, `Task:` (and the old `Pasta da demanda:`, `Nível:`, `Tarefa:`)
+// `Demand folder:`, `Task:` (`Pasta da demanda:`, `Tarefa:` in a pt-BR prompt)
 const DEMAND = new RegExp(`${TERM.demandFolder}:\\s*\`?([A-Za-z]:[\\\\/][^\`\\s]*?|\\/[^\`\\s]*?)\`?\\.?(?=\\s|$)`)
-const LEVEL = new RegExp(`${TERM.level}:\\s*\`?([a-z]+)`)
 const TASK = new RegExp(`${TERM.taskLabel}:\\s*\`?([^\`\\s]+?\\.md)`)
 
 /** An AiDW delegation: the prompt carries the demand folder (without it, it is not AiDW's). */
@@ -18,7 +17,6 @@ export function parseDelegation(prompt: string): Delegation | null {
   if (!demand) return null
   return {
     demand: demand.replace(/\\/g, '/').replace(/\/+$/, ''),
-    level: LEVEL.exec(prompt)?.[1] ?? null,
     task: TASK.exec(prompt)?.[1] ?? null,
   }
 }
@@ -50,32 +48,23 @@ export function slug(text: string): string {
     .slice(0, 40)
 }
 
-/** Delegations, summed tokens and the level of the last line of the metrics file. */
 /**
- * Whether the metrics file has the old Level column (`| Date | Agent | Level | …`, before flow v3). New files
- * (`| Date | Agent | Model | …`) do not; a file without a header line is read as the old layout.
+ * Delegations and summed tokens of the metrics file (`| Date | Agent | Model | Effort | Label | State | Turns |
+ * Duration | Input | Output | Cost | Limits |`; an old file with a Level column is rewritten by `aidw.py migrate`).
  */
-export function metricsHasLevel(text: string): boolean {
-  const head = text.split(/\r?\n/).find(l => /^\|\s*(?:Date|Data)\s*\|/i.test(l))
-  return head ? /\|\s*(?:Level|N[ií]vel)\s*\|/i.test(head) : true
-}
-
-export function parseMetrics(text: string): { rows: number; tokens: number; level: string | null } {
+export function parseMetrics(text: string): { rows: number; tokens: number } {
   let rows = 0
   let tokens = 0
-  let level: string | null = null
-  const o = metricsHasLevel(text) ? 0 : -1 // the cells after Agent move one to the left without the Level column
   for (const line of text.split(/\r?\n/)) {
     const cells = line.split('|').map(c => c.trim())
-    if (cells.length < 12 + o || !/^\d{4}-\d{2}-\d{2}$/.test(cells[1] ?? '')) continue
+    if (cells.length < 11 || !/^\d{4}-\d{2}-\d{2}$/.test(cells[1] ?? '')) continue
     rows += 1
-    if (o === 0) level = cells[3] || level
-    const n = Number((cells[10 + o] ?? '').replace(/[.,\s]/g, ''))
+    const n = Number((cells[9] ?? '').replace(/[.,\s]/g, ''))
     if (Number.isFinite(n)) tokens += n
-    const out = Number((cells[11 + o] ?? '').replace(/[.,\s]/g, ''))
+    const out = Number((cells[10] ?? '').replace(/[.,\s]/g, ''))
     if (Number.isFinite(out)) tokens += out
   }
-  return { rows, tokens, level }
+  return { rows, tokens }
 }
 
 /** "$0.42", "0,42", "1,234.50" → number; "—" or empty → null. */
@@ -94,22 +83,22 @@ export function parseDelegations(text: string): MetricsRow[] {
     return Number.isFinite(n) ? n : 0
   }
   const out: MetricsRow[] = []
-  const o = metricsHasLevel(text) ? 0 : -1 // new files have no Level column
   for (const line of text.split(/\r?\n/)) {
     const c = line.split('|').map(x => x.trim())
-    if (c.length < 12 + o || !/^\d{4}-\d{2}-\d{2}$/.test(c[1] ?? '')) continue
+    if (c.length < 11 || !/^\d{4}-\d{2}-\d{2}$/.test(c[1] ?? '')) continue
     out.push({
       date: c[1] ?? '',
       agent: c[2] ?? '',
-      level: o === 0 ? (c[3] ?? '') : '',
-      model: c[4 + o] ?? '',
-      effort: c[5 + o] ?? '',
-      label: c[6 + o] ?? '',
-      state: c[7 + o] ?? '',
-      tools: num(c[8 + o]),
-      seconds: num((c[9 + o] ?? '').replace(/s$/, '')),
-      tokens: num(c[10 + o]) + num(c[11 + o]),
-      cost: usd(c[12 + o]),
+      model: c[3] ?? '',
+      effort: c[4] ?? '',
+      label: c[5] ?? '',
+      state: c[6] ?? '',
+      tools: num(c[7]),
+      seconds: num((c[8] ?? '').replace(/s$/, '')),
+      tokens: num(c[9]) + num(c[10]),
+      cost: usd(c[11]),
+      ...(c[13] && c[13] !== '—' ? { level: c[13] } : {}),
+      ...(c[14] && c[14] !== '—' ? { signals: c[14] } : {}),
     })
   }
   return out
@@ -123,7 +112,7 @@ export function parseDelegations(text: string): MetricsRow[] {
 export const IDLE_MS = 50 * 60_000
 export const IDLE_MIN = 100_000
 
-/** The lines of the orchestrator metrics file (`aidw.py record-orchestrator`): the main chat per session and model. */
+/** The lines of the orchestrator metrics file (`aidw.py record --orchestrator`): the main chat per session and model. */
 export function parseOrchestrator(text: string): OrchestratorUsage {
   const num = (s: string | undefined) => {
     const n = Number((s ?? '').replace(/[.,\s]|s$/g, ''))
@@ -180,7 +169,7 @@ export function budgetFor(level: string | null): number {
   return BUDGET[level ?? 'padrao'] ?? BUDGET.padrao ?? 2_000_000
 }
 
-const PLAN_STEPS = new Set(['PLAN', 'SPEC', 'TEST_PLAN', 'PLAN_REVIEW', 'PLAN_FIX', 'EXPLORE'])
+const PLAN_STEPS = new Set(['PLAN', 'TEST_PLAN', 'PLAN_FIX', 'EXPLORE'])
 
 /**
  * The round that matters at the step: the plan review's or the code review's. With a loop (`demand set --loop
@@ -251,12 +240,16 @@ export type AgentDef = { name: string; display?: string; model?: string; effort?
  * The name, model and effort of a variant (`busca`, `busca-sonnet-medium`, `dev-medium`): what the name does not say
  * comes from the base agent in runtime.json; a model swapped without effort in the name has no effort.
  */
-export function agentSpec(variant: string, agents: AgentDef[]): { display: string; model: string; effort: string } {
+export function agentSpec(
+  variant: string,
+  agents: AgentDef[],
+  override?: { model?: string; effort?: string },
+): { display: string; model: string; effort: string } {
   const v = variant.split(':').pop() ?? variant
   const base = agents
     .filter(a => v === a.name || v.startsWith(`${a.name}-`))
     .sort((a, b) => b.name.length - a.name.length)[0]
-  if (!base) return { display: v, model: '', effort: '' }
+  if (!base) return { display: v, model: cap(override?.model ?? ''), effort: override?.effort ?? '' }
   let model = base.model ?? ''
   let effort = base.effort ?? ''
   const rest = v.slice(base.name.length).split('-').filter(Boolean)
@@ -266,5 +259,7 @@ export function agentSpec(variant: string, agents: AgentDef[]): { display: strin
     effort = ''
   }
   effort = rest.find(x => EFFORTS.has(x)) ?? effort
+  if (override?.model) model = override.model
+  if (override?.effort) effort = override.effort
   return { display: base.display || cap(base.name), model: cap(model), effort }
 }

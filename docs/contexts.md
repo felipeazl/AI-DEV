@@ -58,8 +58,9 @@ Every section is optional except the identity. At a glance:
 | [`[agents.<role>]`](#what-each-agent-gets) | what each agent always reads, reads on demand, may use or may not use |
 | [`[knowledge]`](#knowledge-base) | the knowledge base folder |
 | [`[upstream.<name>]`](#upstream) | an outside repository the context summarizes, to detect when it changed |
+| [`[privacy]`](#privacy-guard) | sensitive context terms that must never appear in versioned AiDW files |
 
-After editing `context.toml` (or any file of the context), run `python aidw.py apply` and open a new chat.
+After editing `context.toml` (or any file of the context), run `python aidw.py install` and open a new chat.
 
 ### Identity, language and folders
 
@@ -134,8 +135,7 @@ deny = []                                    # always blocked
 
 - Precedence: **deny > ask > allow**.
 - `git_ask` generates the rules for `git <sub>` and `git -C <dir> <sub>`, in Bash and PowerShell.
-- The syntax is Claude Code's and the rules apply on Claude Code. On Codex, only project mode (`apply` with
-  `provider = "codex"`) turns them into `.codex/rules/aidw.rules`; the global Codex install carries no rules.
+- The syntax is Claude Code's and the rules apply on Claude Code. Codex keeps its own permission and sandbox rules.
 
 ### Systems
 
@@ -156,7 +156,7 @@ notes = [
 - `<repo>` is replaced by the demand's worktree.
 - **Ready build and test commands with filtered output** are among the biggest savings: the agent does not hunt for a
   build tool or read a thousand lines of log.
-- `depends_on` must name other keys of `[systems]`; `apply` warns otherwise.
+- `depends_on` must name other keys of `[systems]`; `install` warns otherwise.
 - `worktree_link`: see [neighbor folders](demands-and-worktrees.md#neighbor-folders-worktree_link).
 - `notes` are for what **every** agent needs whenever it touches the system. How the system works, contracts and code
   traps go to the [knowledge base](#knowledge-base), which the agent reads when the system is in the task.
@@ -185,7 +185,7 @@ who = "UX"                        # shown as "with UX" on the status label
 when = "when a demand goes through it and what happens before and after"   # goes to the orchestrator (required)
 ```
 
-- `apply` validates the declaration (a new step name, a valid `before`, `name` and `when` filled in) and puts the step
+- `install` validates the declaration (a new step name, a valid `before`, `name` and `when` filled in) and puts the step
   in the orchestrator's *Workflows* section and in `runtime.json`.
 - As with `CODE_REVIEW` and `QA_TEST`, only you move a demand into or out of it. A change requested there is handled as
   a fix (the short path: no new plan, a review of only the change).
@@ -220,14 +220,14 @@ reference = [                                              # read ONLY when the 
 ]
 
 [agents.orchestrator]
-include = ["agents/orchestrator.md"]                       # goes into the go skill and CLAUDE.md/AGENTS.md
+include = ["agents/orchestrator.md"]                       # goes into the orchestrator (the `aidw` skill)
 reference = [
     { path = "reference/ux-validation.md", when = "the plan says `UX validation: yes`" },
 ]
 ```
 
 The roles are `orchestrator`, `explorer`, `planner`, `coder`, `reviewer`, `qa` and `documenter`. A missing `include`
-or `reference` file is an error in `apply`.
+or `reference` file is an error in `install`.
 
 `systems`: `full` is the whole `[systems]` table with build, test and notes; `short` is one line per system (repos,
 depends on, knowledge note); `none` leaves it out. The default is `full` for the explorer, planner and coder and `short`
@@ -264,13 +264,26 @@ covers = ["reference/guide/", "shared/team-guide.md"]
 branch = "main"                       # optional: compared as origin/<branch>; default: the checkout's tracking branch
 ```
 
-`python aidw.py context upstream` fetches each upstream and warns when:
+`python aidw.py context check --upstream` fetches each upstream and warns when:
 
 - the remote has commits after `synced`: the context's copies are behind. Recheck what `covers` lists and update
   `synced`.
 - the local checkout is behind the remote: agents reading its files read old rules. Pull it.
 
 The orchestrator runs it at the start of every workflow; `doctor` and `context check` run the same check.
+
+### Privacy guard
+
+```toml
+[privacy]
+terms = ["CompanyName", "InternalApp"]   # sensitive words/identifiers that belong only to this context
+ignore = []                              # optional: tracked AiDW relative paths exempt from the scan
+```
+
+Whenever a context defines `[privacy] terms`, `python aidw.py doctor`, `python aidw.py context check`, and
+`python tests/run.py` scan every tracked file in AiDW (outside `contexts/`) and fail if any declared term appears.
+Short alphanumeric terms (up to 4 characters) match on token boundaries to avoid false positives; longer terms match
+case-insensitively anywhere in the line.
 
 ## Policies
 
@@ -316,7 +329,7 @@ fixed (in Portuguese):
 
 | Folder | `tipo` | One note per |
 |---|---|---|
-| `sistemas/` | `sistema` | system of `context.toml` — the file name is the key (`[systems.portal]` → `sistemas/portal.md`) |
+| `sistemas/` | `sistema` | system of `context.toml` — the file name is the key (`[systems.payments-api]` → `sistemas/payments-api.md`) |
 | `componentes/` | `componente` | shared library or project |
 | `integracoes/` | `integracao` | contract between two sides: endpoint, SOAP, enum, event, shared config, external service |
 | `conceitos/` | `conceito` | domain term; `evitar:` lists terms not to use (becomes the index glossary) |
@@ -335,7 +348,7 @@ The folder's `README.md` holds the team's conventions; `index.md` is generated (
 - The orchestrator queries the base at the start, passes the paths in the tasks and keeps in `learnings-<id>.md` what
   was verified during the demand ([workflow.md](workflow.md#the-knowledge-base-in-the-flow)).
 - `/aidw:done` creates the demand's note and updates the notes it touched, without duplicating.
-- `/aidw:knowledge <topic>` answers what the base knows, outside a demand.
+- `/aidw knowledge <topic>` answers what the base knows, outside a demand.
 - `kb check` (also run by `context check`) reports broken links, repeated names, missing frontmatter, unknown systems,
   systems without a note, orphan notes and text that looks like a secret or a personal document number; it warns on
   notes over 150 lines and notes unchecked for more than 6 months.
@@ -350,7 +363,7 @@ the demand state from the graph), not each machine's layout.
 ## Create a context
 
 ```text
-/aidw:context create
+/aidw context create
 ```
 
 1. Asks for the name, the description, the language and the repositories.
@@ -367,9 +380,9 @@ From the command line, only the skeleton:
 ## Activate, validate, list
 
 ```text
-/aidw:context use <name>                ← validates, writes [context] active, regenerates; open a new chat
+/aidw context use <name>                ← validates, writes [context] active, regenerates; open a new chat
 python aidw.py context check <name>     ← full build with the context, own repository, exclusive state folder, kb check
-python aidw.py context list             ← (or /aidw:context list)
+python aidw.py context list             ← (or /aidw context list)
 ```
 
 Only one context is active at a time. Each context's state folder is exclusive: two contexts never share demands.

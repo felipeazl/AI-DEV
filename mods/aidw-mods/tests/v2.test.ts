@@ -33,9 +33,8 @@ describe('progresso do Mapa da demanda', () => {
       'Entendimento', 'Plano', 'Sua aprovação', 'Implementação', 'Revisão', 'Sua revisão', 'Testes', 'PR', 'Code review', 'Testes QA', 'Concluída',
     ])
     expect(p.stages.map(s => s.state)).toEqual([...Array(7).fill('done'), 'current', 'pending', 'pending', 'pending'])
-    // old steps fall into the equivalent phase (demands opened before flow v3)
     expect(progress('development', steps('FINAL_REVIEW')).current).toBe('PR')
-    expect(progress('development', steps('TICKETS')).current).toBe('Sua aprovação')
+    expect(progress('development', steps('PLAN_APPROVAL')).current).toBe('Sua aprovação')
   })
 
   test('com o time e de volta do Code review', async () => {
@@ -87,7 +86,7 @@ describe('critérios, regras e cenários', () => {
     ].join('\n')
     const build = (step: string, extra: Record<string, string> = {}) => {
       const all: Record<string, string> = {
-        'demand.json': JSON.stringify({ id: 'us-1', step, summary: 'Resumo' }), 'plano-us-1.md': plan, ...extra,
+        'demand.json': JSON.stringify({ id: 'us-1', step, summary: 'Resumo' }), 'plan-us-1.md': plan, ...extra,
       }
       return buildSnapshot({ dir: 'C:/x/us-1', demand: JSON.parse(all['demand.json'] ?? '{}'), files: Object.keys(all), texts: all })
     }
@@ -99,11 +98,11 @@ describe('critérios, regras e cenários', () => {
     // a test script step with ✅ covers its criterion
     const roteiro = '## Login\n| Passo | Critério | Como | O que fazer | Esperado | Evidência | Resultado |\n|---|---|---|---|---|---|---|\n' +
       '| P01 | CA1 | auto-browser | abrir | abre | print | ✅ abriu |\n| P02 | CA2 | manual | fechar | fecha | print | |\n'
-    const tested = build('MANUAL_TEST', { 'roteiro-testes-us-1.md': roteiro })
+    const tested = build('MANUAL_TEST', { 'test-script-us-1.md': roteiro })
     expect(status(tested)).toEqual(['CA1:covered', 'CA2:missing', 'RN1:implemented'])
     expect(tested.manual.map(m => `${m.id}:${m.criteria.join(',')}:${m.how}`)).toEqual(['P01:CA1:auto-browser', 'P02:CA2:manual'])
     // demanda antiga: o cobertura-<id>.md continua valendo
-    const old = build('REVIEW', { 'cobertura-us-1.md': '| CA1 | coberto | e2e |\n| RN1 | implementado | — |' })
+    const old = build('REVIEW', { 'coverage-us-1.md': '| CA1 | coberto | e2e |\n| RN1 | implementado | — |' })
     expect(status(old)).toEqual(['CA1:covered', 'CA2:missing', 'RN1:implemented'])
   })
 })
@@ -145,7 +144,7 @@ describe('revisão V2', () => {
       'review-it-9-r1.md': '### R1-01 — IMPORTANTE — `a.cs:1`\n**O quê:** falta summary\n',
       'review-it-9-r2.md': '### R1-01 — IMPORTANTE — status: fixed\n',
       'review-otimizacao-it-9-r1.md': '### R1-01 — SUGESTAO — `b.cs:2`\n**O quê:** duplicado\n',
-      'triagem-it-9-r1.md': '| ID | Sev. | Decisão |\n|---|---|---|\n| R1-01 | IMPORTANTE | Corrigir |\n',
+      'triage-it-9-r1.md': '| ID | Sev. | Decisão |\n|---|---|---|\n| R1-01 | IMPORTANTE | Corrigir |\n',
     }
     const s = buildSnapshot({ dir: 'C:/x/it-9', demand: JSON.parse(all['demand.json'] ?? '{}'), files: Object.keys(all), texts: all })
     expect(reviewRounds(s).map(r => r.label)).toEqual(['Código r1', 'Código r2', 'Otimização r1'])
@@ -187,44 +186,44 @@ describe('teste manual V2', () => {
 describe('levantamento V2', () => {
   const lev = [
     '## 1. O que o card pede × o que existe',
-    '**Card:** integrar o App ao Portal. **Sem critérios de aceite.**',
+    '**Card:** integrar o App ao WebApp. **Sem critérios de aceite.**',
     '',
     '| Hoje no código | Efeito para a demanda |',
     '|---|---|',
-    '| Nuvem só pelo SafeID | Nenhum outro PSC entra |',
+    '| Nuvem só pelo PayGate | Nenhum outro PSP entra |',
     '| Cadastro em si | **Não mudam**: a origem é que muda. |',
-    '| Plurio só como tipo | Nada a reaproveitar. |',
+    '| OldPay só como tipo | Nada a reaproveitar. |',
     '',
     '## 3. Esforço e story points',
     '| Bloco | Dev (dias) |',
     '|---|---|',
-    '| PoC no Hub | 1–2 |',
+    '| PoC no Gateway | 1–2 |',
     '| Banco | 0,5–1 |',
     '| **Total dev** | **≈ 12–18 dias** |',
-    '| QA integrado (por PSC) | 3–5 |',
+    '| QA integrado (por PSP) | 3–5 |',
     '',
     '- **Como está, o card é 21 SP ou mais**, grande demais.',
     '| # | Item | SP |',
     '|---|---|---|',
-    '| 1 | Spike do Hub | 3 |',
+    '| 1 | Spike do Gateway | 3 |',
     '| 2 | Back | 13 |',
     '  Total **≈ 29 SP**.',
     '- **Nível AiDW: complexa** (externo).',
     '## 4. Dúvidas sobre o card',
     '**Escopo e produto**',
-    '- **D1. Qual é o produto?** O título fala em A3,',
-    '  e a Feature em SafeID. *Para:* PO',
-    '- **D3. SafeID passa pelo Hub?** Migrar padroniza. *Muda a estimativa:* +3 SP se migrar',
+    '- **D1. Qual é o produto?** O título fala em V1,',
+    '  e a Feature em PayGate. *Para:* PO',
+    '- **D3. PayGate passa pelo Gateway?** Migrar padroniza. *Muda a estimativa:* +3 SP se migrar',
     '**Regras**',
     '- **D14. Critérios de aceite:** o card não tem nenhum.',
     '## 5. Riscos',
   ].join('\n')
 
   test('card × código, esforço, quebra e números', async () => {
-    expect(parseCardAsk(lev)).toBe('integrar o App ao Portal. Sem critérios de aceite.')
+    expect(parseCardAsk(lev)).toBe('integrar o App ao WebApp. Sem critérios de aceite.')
     expect(parseCardPoints(lev).map(p => p.situation)).toEqual(['precisa mudar', 'não muda', 'nada a reaproveitar'])
     expect(parseEffort(lev)).toEqual([
-      { name: 'PoC no Hub', min: 1, max: 2, label: '1–2' },
+      { name: 'PoC no Gateway', min: 1, max: 2, label: '1–2' },
       { name: 'Banco', min: 0.5, max: 1, label: '0,5–1' },
     ])
     expect(parseSplit(lev).map(i => [i.n, i.sp])).toEqual([['1', '3'], ['2', '13']])
@@ -237,7 +236,7 @@ describe('levantamento V2', () => {
       '## Card × código',
       '| Hoje no código | Para a demanda | Situação |',
       '|---|---|---|',
-      '| Usa sempre `Certificados[0]` | O Hub usa slot_alias | precisa mudar |',
+      '| Usa sempre `Accounts[0]` | O Gateway usa account_alias | precisa mudar |',
       '## Estimativa',
       '| Bloco | Dev (h) |',
       '|---|---|',
@@ -247,7 +246,7 @@ describe('levantamento V2', () => {
       '- **Story points:** 8 — dois sistemas',
       '- **Nível AiDW:** padrao · **Passadas extras:** segurança',
     ].join('\n')
-    expect(parseCardPoints(ref)).toEqual([{ today: 'Usa sempre `Certificados[0]`', effect: 'O Hub usa slot_alias', situation: 'precisa mudar' }])
+    expect(parseCardPoints(ref)).toEqual([{ today: 'Usa sempre `Accounts[0]`', effect: 'O Gateway usa account_alias', situation: 'precisa mudar' }])
     expect(parseEffort(ref)).toEqual([{ name: 'Back', min: 16, max: 24, label: '16–24' }])
     const e = parseEstimate(ref)
     expect([e.sp, e.devDays, e.qaDays, e.level, e.passes]).toEqual(['8', '24–40 h', '8–12 h', 'padrao', 'segurança'])
@@ -260,7 +259,7 @@ describe('levantamento V2', () => {
       ['D3', 'Escopo e produto', '', '+3 SP se migrar'],
       ['D14', 'Regras', '', ''],
     ])
-    expect(d[0]?.why).toBe('O título fala em A3, e a Feature em SafeID.')
+    expect(d[0]?.why).toBe('O título fala em V1, e a Feature em PayGate.')
   })
 
   test('pergunta que quebra de linha e respondida só com o número em negrito', async () => {
@@ -307,7 +306,7 @@ describe('painel v3', () => {
         '| C1 | R1-01 + B1-01 | IMPORTANTE | 8197 | `x.cs:5183` | publicar |', '| C5 | R1 pendências | pendências QA | 8197 | geral | publicar |', '',
         '## Publicado', '- C1: PR 8197, thread 23720, `/x.cs:5183`.',
       ].join('\n'),
-      'triagem-us-1-r1.md',
+      'triage-us-1-r1.md',
       1,
     )
     expect(t?.comments.map(c => [c.id, c.pr, c.severity, c.where, c.origins.join(','), c.published])).toEqual([

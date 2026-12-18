@@ -19,26 +19,23 @@ tudo, não altera nada e termina com **READY** ou **NOT READY** e a lista do que
 | `doctor`: `could not confirm the login` | O `claude auth status` não respondeu (é aviso, não erro) | Se um chat abre normalmente, nada a fazer; senão rode `claude` e faça login |
 | `doctor`: `allowed folder … does not exist` | Um caminho do `[workspace] project_dirs` (ou do contexto) não existe | Clone os repositórios ou corrija o caminho no `aidw.config.toml` |
 | `doctor`: `the worktree root (…) is inside a Git repository` | O `[worktree] root` aponta para dentro de um repositório | Use uma pasta curta fora de qualquer repositório, ex.: `C:/wt` |
-| `doctor`: `environment not generated yet` ou `file(s) out of date` | O `apply` não rodou desde a última mudança | `python aidw.py apply` e um chat novo |
-| `install`: `the plugin install is Claude's` | `[provider] name = "codex"` | `python aidw.py install --provider codex` ([claude-and-codex.md](claude-and-codex.md)) |
-| `install`: `the global install uses native subagents` | `[delegation] mode = "headless"` | Ponha `mode = "native"`; o headless só funciona no modo projeto |
 | `install`: `settings.json is not valid JSON` | O `~/.claude/settings.json` quebrou numa edição manual | Corrija o JSON e rode o `install` de novo |
-| `/aidw:go` não aparece, ou o `doctor` diz que o plugin falta ou está desatualizado | Plugin não instalado, ou o chat (ou o app desktop) aberto antes do install | `python aidw.py install` e um chat novo |
+| `/aidw go` não aparece, ou o `doctor` diz que o plugin falta ou está desatualizado | Plugin não instalado, ou o chat (ou o app desktop) aberto antes do install | `python aidw.py install` e um chat novo |
 
 ## Dia a dia
 
 | Sintoma | Causa provável | Solução |
 |---|---|---|
-| Mudei a config e nada mudou | O chat carrega as definições ao abrir | `python aidw.py install` (e `apply` para o modo projeto), e um chat novo |
+| Mudei a config e nada mudou | O chat carrega as definições ao abrir | `python aidw.py install` e um chat novo |
 | O chat responde no idioma errado | `[ui] language` sem valor, ou chat aberto antes da mudança | Defina `[ui] language` no `aidw.config.toml`, `install`, chat novo ([configuration.md](configuration.md#idioma)) |
 | O Claude pede aprovação para um comando do `aidw.py` | O caminho foi escrito numa forma não liberada | Use `python "<raiz>/aidw.py" …`; rode o `install` se as regras sumiram |
-| O painel de diff está vazio numa demanda com vários repositórios | O chat está na pasta da demanda, que não é um repositório | `/aidw:diff` para ir a um repositório |
+| O painel de diff está vazio numa demanda com vários repositórios | O chat está na pasta da demanda, que não é um repositório | `/aidw diff` para ir a um repositório |
 | Uma delegação volta recusada com `AiDW (trava da delegação)` (em inglês, `AiDW (delegation lock)`) | O `Agent` quebrou uma regra (célula da tabela, `model`, formato do prompt, insumo colado) | O motivo diz o que corrigir ([mods.md](mods.md#travas-da-delegação)) |
-| A faixa do AiDW não aparece acima do prompt | Sessão fora do modo orquestrador, demanda em `DONE`, faixa escondida ou `aidw-mods` não instalado | `/aidw:go`; `/strip`; `python aidw.py install` e um chat novo ([mods.md](mods.md)) |
+| A faixa do AiDW não aparece acima do prompt | Sessão fora do modo orquestrador, demanda em `DONE`, faixa escondida ou `aidw-mods` não instalado | `/aidw go`; `/strip`; `python aidw.py install` e um chat novo ([mods.md](mods.md)) |
 | Um botão da faixa não abre o painel, ou a faixa está sem botões | A janela está estreita demais para o painel, ou o contexto tem `[mods] panel = false` | Alargue a janela (`/panel`, `/metrics` e `/review-tests` dizem o motivo); tire a linha do `context.toml` e rode o `install` ([panel.md](panel.md)) |
-| O agente segue as regras do orquestrador | O `CLAUDE.md` do modo projeto carregado no agente | Já tratado com `omitClaudeMd`/`claudeMdExcludes`; reinstale |
-| Chat na pasta de estado da demanda recebe as regras do orquestrador duas vezes | A pasta fica dentro da raiz do AiDW: o `CLAUDE.md` do modo projeto entrava junto com a skill `go` | O `demand set` grava `.claude/settings.json` com `claudeMdExcludes` na pasta da demanda; vale no próximo chat aberto nela |
 | Nome de agente inválido ou reservado | Colide com agente do CLI (`plan`, `explore`, `default`…) | Escolha outro `name` |
+| A delegação voltou recusada ou pedindo aprovação para `agent_wrote` | Um agente só-leitura de outro provedor (`explorer`, `planner`, `reviewer`, `qa`) editou um arquivo no worktree | Inspecione `git -C <worktree> diff` e descarte ou aprove explicitamente antes de seguir |
+| `doctor` ou `context check`: `privacy: <arquivo>:<linha> contains sensitive context term` | Um termo listado em `[privacy] terms` do `context.toml` apareceu em arquivo versionado do AiDW | Troque por um nome genérico (ou inclua o caminho em `[privacy] ignore` se for intencional) e rode `doctor` de novo |
 | O `worktree remove` recusa | Alteração local ou commit não publicado | Faça commit e push (com o seu OK) ou descarte, e tente de novo |
 | O build falha no worktree e funciona no working copy | Uma dependência fora do Git não veio | No `context.toml`: `[worktree] link` (pastas ligadas em todo worktree; padrão `packages`, `node_modules`) ou o `worktree_link` do sistema |
 | O `install` para dizendo que um arquivo `was changed outside AiDW` | Um arquivo gerado foi editado à mão | Leve a mudança para a fonte (config, contexto, núcleo) ou use `--force` |

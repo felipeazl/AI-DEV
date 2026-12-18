@@ -1,15 +1,12 @@
-# Orchestrator decision rules (flow v3, 2026-10-23).
+# Orchestrator decision rules and per-delegation routing matrix (plan v4, sections B and C).
 #
-# [rules]   state returned by the agent → next action (deterministic).
-# [effort]  no demand levels: each agent runs on the default model and effort of aidw.config.toml. The variants
-#           below are the only exceptions, each with the reason that allows it.
+# [rules]           state returned by the agent → next action (deterministic).
+# [routing.matrix]  tier (top | mid | fast) and effort per role and complexity level (light | standard | complex),
+#                   with optional floor (the orchestrator may raise one level with a named reason, never go below
+#                   the floor). `aidw.py route` evaluates this matrix before every delegation.
 #
 # Each agent ends with `"state": "<state>"` using the keys of [rules] (see the OUTPUT of each AGENT.md); the
 # orchestrator applies the rule. Agents do not choose the next action.
-#
-# Escalation (claude.dev, "Which Claude model should you build with?", 2026-11): when a result is not good enough,
-# first make the agent verify its own work (build, test), then raise the effort one level, then move to the next
-# model up starting at a LOWER effort. Never past `high`: one more level costs about as much as the bigger model.
 #
 # Context: contexts/<name>/routing.toml, when it exists, goes on top of this file (tables merge, values
 # replace).
@@ -18,6 +15,7 @@
 # Understand and plan
 existing_work_found = "HUMAN_APPROVAL"          # Tasks, PR or branch already exist: continuation, fix or redo?
 exploration_complete = "RETURN"                 # the explorer goes back to the step that called it
+research_complete = "RETURN"                    # the researcher goes back to the step that called it
 plan_needs_exploration = "EXPLORE"              # the planner needs code it does not know
 plan_has_open_questions = "HUMAN_APPROVAL"      # a real doubt or more than one valid path
 plan_ready = "PLAN_APPROVAL"                    # the orchestrator reads the plan and the user approves; adjustment → PLAN_FIX
@@ -47,44 +45,52 @@ pr_ready = "PR"                                 # pr-<id>.md ready: with the use
 pr_review_done = "FINAL_REVIEW"                 # someone else's PR: the user chooses what to publish
 final_review_approved = "DONE"
 policy_requires_approval = "HUMAN_APPROVAL"     # locked action (commit, push, write SQL...)
+agent_wrote = "HUMAN_APPROVAL"                  # a read-only cross-provider agent modified the worktree: show the diff to the user
 
 # ---------------------------------------------------------------------------------------------
-# Effort: exceptions to each agent's default (aidw.config.toml). Each one becomes a variant with its model and
-# effort pinned (a Claude subagent `<name>-<effort>`, a Codex role `aidw-<name>-<effort>`), spawned by name, and is
-# valid only for the reason in its `when`. Without `model`, it is the
-# agent's; a model of another provider becomes the equivalent by tier (opus → top, sonnet → mid, haiku → fast).
+# Per-delegation technical profile (tier + effort) by complexity level (light | standard | complex).
+# `aidw.py route` computes the level from the delivery's Complexity block, card type, survey SP and round,
+# applies the local execution profile (native | work | personal | custom), enforces the floor and resolves
+# the provider's newest model for that tier (config/models.toml).
 
-[[effort.variants.planner]]
-effort = "medium"
-when = "plan adjustment the user asked for at approval"
+[routing.matrix.planner]
+light = { tier = "mid", effort = "high" }
+standard = { tier = "mid", effort = "high" }
+complex = { tier = "top", effort = "high" }
+floor = { tier = "mid", effort = "high" }
 
-[[effort.variants.explorer]]
-model = "sonnet"
-effort = "medium"
-when = "redo once when the default's result made no sense (say why)"
+[routing.matrix.coder]
+light = { tier = "mid", effort = "medium" }
+standard = { tier = "mid", effort = "high" }
+complex = { tier = "top", effort = "medium" }
 
-[[effort.variants.explorer]]
-model = "sonnet"
-effort = "high"
-when = "survey, explain (deep, the default) or refine deep: the end-to-end flow map is the deliverable"
+[routing.matrix.reviewer]
+light = { tier = "mid", effort = "high" }
+standard = { tier = "mid", effort = "high" }
+complex = { tier = "top", effort = "high" }
+floor = { tier = "mid", effort = "high" }
 
-[[effort.variants.coder]]
-effort = "medium"
-when = "small fix (kept finding, failed test, user adjustment) or temporary test adjustment"
+[routing.matrix.reviewer_fix]
+light = { tier = "mid", effort = "low" }
+standard = { tier = "mid", effort = "medium" }
+complex = { tier = "mid", effort = "medium" }
 
-[[effort.variants.coder]]
-model = "opus"
-effort = "medium"
-when = "delivery the plan marks as complex (migration, concurrency, performance, contract between systems), or a fix that failed twice (say which)"
+[routing.matrix.explorer]
+light = { tier = "fast", effort = "medium" }
+standard = { tier = "fast", effort = "medium" }
+complex = { tier = "mid", effort = "high" }
 
-[[effort.variants.reviewer]]
-effort = "medium"
-when = "re-review of only the fixes"
+[routing.matrix.researcher]
+light = { tier = "fast", effort = "medium" }
+standard = { tier = "mid", effort = "medium" }
+complex = { tier = "top", effort = "high" }
 
-[[effort.variants.reviewer]]
-effort = "low"
-when = "re-review of a trivial fix (text, one line, rename)"
+[routing.matrix.qa]
+light = { tier = "mid", effort = "medium" }
+standard = { tier = "mid", effort = "medium" }
+complex = { tier = "mid", effort = "high" }
 
-[[effort.variants.qa]]
-effort = "high"
-when = "redo once when the result made no sense (say why)"
+[routing.matrix.documenter]
+light = { tier = "fast", effort = "medium" }
+standard = { tier = "fast", effort = "medium" }
+complex = { tier = "fast", effort = "medium" }

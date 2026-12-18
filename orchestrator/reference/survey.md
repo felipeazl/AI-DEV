@@ -11,14 +11,14 @@ environment or to the board without the user's OK.
 ## 0. The flow
 
 - **Understand:** `summary-<id>.md`, then every point the card asks or asserts, numbered, in `points-<id>.md`.
-- **Explore** (`EXPLORE`): one {{agent:explorer}} task in survey mode with the survey exception of
-  *Agents and effort*: it validates each point, maps the flow end to end and returns the size signals in
+- **Explore** (`EXPLORE`): one {{agent:explorer}} task in survey mode routed with `route --role explorer --demand <dir> --kind survey`
+  (*Agents and effort*): it validates each point, maps the flow end to end and returns the size signals in
   `exploration-survey.md`.
 - **Estimate** (`ESTIMATE`): apply the rubric and write `survey-<id>.md` in the reference's model exactly (the
   panel reads its tables).
 - **End:** show the estimate and the open questions, offer the card comment (a locked action), then `FINAL_REVIEW`
   with status `active`: the demand waits there while questions are open. It goes to `DONE` only by `/aidw:done` or
-  when `/aidw:go` takes it into implementation. Never change the card's state or fields. A demand whose folder has
+  when `/aidw go` takes it into implementation. Never change the card's state or fields. A demand whose folder has
   `survey-<id>.md` and no plan starts its development from `EXPLORE`, reusing the summary, the points and the
   exploration; ask the explorer only what the plan still needs.
 
@@ -40,8 +40,8 @@ does not answer becomes an open question.
 
 ## 2. The explorer's task
 
-`task-explorer-survey.md`, for the {{agent:explorer}} on the survey exception of *Agents and effort*
-(Sonnet high: the exploration of the whole flow is the deliverable). It carries:
+`task-explorer-survey.md`, for the {{agent:explorer}} routed with `route --role explorer --demand <dir> --kind survey`
+(`mid` high: the exploration of the whole flow is the deliverable). It carries:
 
 - the paths of `summary-<id>.md` and `points-<id>.md` (do not paste the content);
 - the likely systems and the repositories from *Systems* (and the ones they consume, from *Depends on*); if you do not
@@ -202,8 +202,8 @@ these tables and markers: keep the headings, the columns and the labels `**Risks
    context's standard. Publishing is a locked action: only with the user's explicit OK, with the text they approved.
    Never change the card's state or fields (story points included) unless they ask.
 3. `demand set <id> --step FINAL_REVIEW --status active --note "survey: <SP> SP, <min>–<max> h with AiDW"`. The demand
-   stays in that step while there are open questions; `DONE` only by `/aidw:done` or when `/aidw:go` takes it into
+   stays in that step while there are open questions; `DONE` only by `/aidw:done` or when `/aidw go` takes it into
    implementation (decision, 03/11).
 
-If the demand is implemented later, `/aidw:go` reuses `summary-<id>.md`, `points-<id>.md` and
+If the demand is implemented later, `/aidw go` reuses `summary-<id>.md`, `points-<id>.md` and
 `exploration-survey.md` (*Survey* section).

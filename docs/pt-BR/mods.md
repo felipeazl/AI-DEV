@@ -4,7 +4,7 @@ Mods são plugins de *function hooks* do Claude Code: código que roda dentro da
 prompt, painéis, status) e reage a eventos (uma ferramenta chamada, uma mensagem enviada, um subagente que terminou). O
 AiDW traz os dele no plugin **`aidw-mods`**, que o `install` instala junto com o plugin `aidw`.
 
-**Só existem no Claude Code.** O Codex não tem mods ([claude-and-codex.md](claude-and-codex.md)).
+**Só existem no Claude Code.** Codex e Gemini não têm mods ([claude-and-codex.md](claude-and-codex.md)).
 
 Os mods falam o `[ui] language` do `aidw.config.toml` (uma tag `pt*` mostra em português, o resto em inglês;
 [configuration.md](configuration.md#idioma)).
@@ -13,14 +13,15 @@ Os mods falam o `[ui] language` do `aidw.config.toml` (uma tag `pt*` mostra em p
 
 Os mods do AiDW ficam ligados **só no modo orquestrador**:
 
-- **Ligar:** `/aidw:go`, `/aidw:survey`, `/aidw:fix`, `/aidw:ask`, `/aidw:investigate`, `/aidw:card`,
-  `/aidw:kb-review`, `/aidw:refine` ou `/aidw:explain` registram a sessão em `state/sessions.json`, e o `aidw-mods` confere esse registro a cada mensagem.
-  Quem grava é a skill, com `aidw.py session bind` (lê `CLAUDE_CODE_SESSION_ID`), e o hook do guard, onde o cliente
-  manda o comando de barra para ele (o app desktop manda, o terminal não).
+- **Ligar:** quando o `/aidw` escolhe um modo do orquestrador (`go`, `fix`, `survey`, `ask`, `investigate`, `card`,
+  `kb-review`, `refine`, `explain`), o roteador registra a sessão em `state/sessions.json` com
+  `aidw.py session bind --mode <modo>` (lê `CLAUDE_CODE_SESSION_ID`), e o `aidw-mods` confere esse registro a cada
+  mensagem. O `/aidw exit` e o `/aidw:done` tiram a sessão do modo (`session unbind`, e o hook do guard onde o cliente
+  manda o comando de barra para ele).
 - **Qual demanda:** o registro guarda o contexto, o id e a pasta da demanda (`session bind --demand <id>`, e todo
   `demand set` numa sessão registrada). O mod lê a pasta dali, sem deduzir a demanda do texto, então qualquer id
   funciona. Sem demanda no registro, vale a pasta do chat quando ele abriu na demanda ou num worktree dela.
-- **Desligar:** `/aidw:exit` ou `/aidw:done` tiram a sessão do registro, e os painéis fecham.
+- **Desligar:** `/aidw exit` ou `/aidw:done` tiram a sessão do registro, e os painéis fecham.
 
 Fora do modo orquestrador eles não travam, não gravam, não filtram nem mostram nada.
 
@@ -64,7 +65,7 @@ AiDW us-1234 Revisão ● espera você        contexto ▰▰▰▱▱ 41% · 82
    janelas de uso do plano (7d e 5h), cada um com uma barra fina.
 2. **Os agentes rodando**, um card por agente: nome, modelo e effort, tempo, label e os tokens da última resposta. Sem
    agente, a linha não aparece. Quando os cards não cabem numa linha, viram uma lista.
-3. **Os botões** **Diff** (roda `/aidw:diff`, quando a demanda tem repositório), **Geral**, **Métricas** e **Testes e
+3. **Os botões** **Diff** (roda `/aidw diff`, quando a demanda tem repositório), **Geral**, **Métricas** e **Testes e
    Review** (**Dúvidas** no levantamento), com o número do que espera decisão.
 
 As barras ficam amarelas a partir de 75% e vermelhas a partir de 90%; a partir de 75%, o 7d e o 5h mostram a hora local
@@ -101,20 +102,20 @@ o `state` lido do JSON final do agente.
 - **Custo:** o mod soma o uso de todas as respostas do subagente (entrada, cache escrito, cache lido, saída) e o `record`
   grava o equivalente em preço de API na coluna *Cost (USD)*.
 - **O orquestrador:** no fim de cada turno do chat principal, o mod soma o uso do turno no `orchestrator-metrics.md` da
-  demanda pelo `aidw.py record-orchestrator`: uma linha por sessão e modelo, com o custo equivalente, e uma seção por
+  demanda pelo `aidw.py record --orchestrator`: uma linha por sessão e modelo, com o custo equivalente, e uma seção por
   etapa. É o que o `metrics.md` não mostra e costuma ser a maior parte do gasto.
 
 ## Travas da delegação
 
-Antes de um agente do AiDW rodar, o mod confere a chamada pela tabela *Agents and effort*, que o `apply`/`install` grava
-em `.aidw/runtime.json`. Ele recusa, com o motivo (`AiDW (trava da delegação): …` em português,
-`AiDW (delegation lock): …` em inglês), quando:
+Antes de um `Agent` do AiDW rodar, o mod confere a chamada pelo `<demanda>/routes.json` (gravado por `aidw.py route`) e
+pelos 7 agentes base que o `install` grava em `.aidw/runtime.json`, repassando `model` e `effort` ao `aidw.py record`.
+Ele recusa, com o motivo (`AiDW (trava da delegação): …` em português, `AiDW (delegation lock): …` em inglês), quando:
 
 | Regra | Recusa quando |
 |---|---|
-| Modelo | a chamada passa `model` e você não falou de modelo nas mensagens recentes |
+| Modelo | a chamada passa `model` sem rota ativa em `routes.json` e você não falou de modelo nas mensagens recentes |
 | Formato | falta `Demand folder:` no prompt |
-| Tabela | o `subagent_type` não é o padrão nem uma exceção do agente, ou o agente está desligado |
+| Agente | o `subagent_type` não é um dos 7 agentes base cadastrados ou o agente está desligado |
 | Insumo colado | o prompt passa de 6.000 caracteres (diff, plano e revisão vão por caminho) |
 
 Não há trava de rodadas: a demanda itera até terminar.
@@ -180,7 +181,7 @@ Claude Code: `aidwRoot` (a pasta do `aidw.py`) e `python` (o comando do Python, 
 | `hooks/guards.ts` | as travas da delegação |
 | `hooks/secrets.ts` | o filtro de segredos |
 | `hooks/i18n.ts` | todo texto visível ao usuário, em inglês e português |
-| `hooks/names.ts` | os nomes novos e antigos (em português) de artefato que o mod aceita |
+| `hooks/names.ts` | os nomes de arquivo de artefato que o mod lê (só os atuais: o `aidw.py migrate` renomeia os antigos) e as palavras em inglês e português que ele lê no texto dos artefatos |
 | `hooks/aidw.ts` | prompt da delegação, `metrics.md`, `orchestrator-metrics.md`, `routing.toml`, limites do contexto |
 | `types/index.d.ts` | o contrato do estado (`PluginState['aidw-mods']`) e os tipos do retrato |
 

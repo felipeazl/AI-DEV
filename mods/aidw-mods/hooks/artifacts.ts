@@ -41,7 +41,7 @@ export type DemandFile = { id?: string; title?: string; step?: string; status?: 
   /** Steps outside the context the demand goes through (`demand set --extra-step`). */
   extra_steps?: string[] }
 
-/** The lean modes (`/aidw:ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`) open their demand with their own id prefix. */
+/** The lean modes (`/aidw ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`) open their demand with their own id prefix. */
 const LEAN_PREFIX: [string, DemandKind][] = [['ask-', 'ask'], ['inv-', 'investigate'], ['card-', 'card'],
   ['kb-review-', 'kb-review'], ['ref-', 'refine'], ['exp-', 'explain']]
 
@@ -83,21 +83,20 @@ const LEAN_PHASES: Phase[] = [
 ]
 
 const PHASES: Record<DemandKind, Phase[]> = {
-  // flow v3 (2026-10-23); older steps sit in the equivalent phase, for demands opened before it
+  // flow v3 (2026-10-23); the steps of the old flow are rewritten by `aidw.py migrate`
   development: [
     { name: 'phase.understanding', steps: ['UNDERSTAND', 'EXPLORE'] },
-    { name: 'phase.plan', steps: ['PLAN', 'SPEC', 'PLAN_FIX', 'PLAN_REVIEW'] },
-    { name: 'phase.yourApproval', steps: ['PLAN_APPROVAL', 'TICKETS'] },
+    { name: 'phase.plan', steps: ['PLAN', 'PLAN_FIX'] },
+    { name: 'phase.yourApproval', steps: ['PLAN_APPROVAL'] },
     { name: 'phase.implementation', steps: ['IMPLEMENT', 'TEST_PLAN'] },
-    { name: 'phase.review', steps: ['REVIEW', 'TRIAGE', 'CODER_FIX', 'PREPARE_REVIEW'] },
+    { name: 'phase.review', steps: ['REVIEW', 'TRIAGE', 'CODER_FIX'] },
     { name: 'phase.yourReview', steps: ['USER_REVIEW'] },
-    { name: 'phase.tests', steps: ['TEST', 'TEST_ADJUST', 'MANUAL_TEST', 'ORCHESTRATOR_TEST'] },
-    { name: 'phase.pr', steps: ['PR', 'DOCS', 'FINAL_REVIEW'] },
+    { name: 'phase.tests', steps: ['TEST', 'TEST_ADJUST', 'MANUAL_TEST'] },
+    { name: 'phase.pr', steps: ['PR', 'FINAL_REVIEW'] },
     { name: 'phase.done', steps: ['DONE'] },
   ],
   'pr-review': [
     { name: 'phase.understanding', steps: ['UNDERSTAND'] },
-    { name: 'phase.preparation', steps: ['PREPARE_REVIEW'] },
     { name: 'phase.review', steps: ['REVIEW'] },
     { name: 'phase.finalReview', steps: ['FINAL_REVIEW'] },
     { name: 'phase.done', steps: ['DONE'] },

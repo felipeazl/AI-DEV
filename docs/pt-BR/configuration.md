@@ -9,7 +9,7 @@ idioma e perfis prontos.
 |---|---|---|---|---|
 | **Núcleo** | este repositório | sim | quem mantém o AiDW | agentes, skills, fluxo, regras de `state`, exceções de effort, catálogos de modelos e MCPs, políticas genéricas |
 | **Contexto** | `contexts/<nome>/` | sim, repositório do time | o time | sistemas, regras por agente, políticas, permissões, MCPs obrigatórios, prefixo de branch, o idioma do contexto ([contexts.md](contexts.md)) |
-| **Máquina** | `aidw.config.toml` | **não** | você | provedor, pastas, contexto ativo, MCPs ligados, bloqueios extras, idioma da interface, nome, modelo, effort e status de cada agente |
+| **Máquina** | `aidw.config.toml` | **não** | você | pastas dos projetos, perfil de execução, idioma da interface e nomes opcionais dos agentes |
 
 Regra prática: o que é só seu vai no `aidw.config.toml`; o que o time inteiro deve seguir vai no contexto; o que vale
 para qualquer time vai no núcleo.
@@ -18,39 +18,60 @@ Depois de mudar qualquer camada:
 
 ```powershell
 python aidw.py install    # o plugin global do Claude (e o Codex, se você instalou)
-python aidw.py apply      # o modo projeto (chat aberto na raiz do AiDW)
 ```
 
 E abra um chat novo. Para refazer o arquivo pelo wizard: `python aidw.py configure` (reescreve o arquivo; comentários
-próprios se perdem). `python aidw.py configure --defaults [--provider codex] [--language pt-BR]` grava a configuração
-padrão sem perguntar.
+próprios se perdem). `python aidw.py configure --defaults [--language pt-BR]` grava a configuração padrão sem perguntar.
 
 ## `aidw.config.toml` campo a campo
 
-O modelo é o `aidw.config.example.toml`; o `setup` cria o seu pelo wizard. Na primeira instalação o wizard oferece a configuração recomendada (Claude Code, modelos e agentes padrão) e pergunta só os passos 4 a 7: pastas dos projetos, MCPs, idioma e contexto; o `configure` sempre roda todos os passos.
+O modelo é o `aidw.config.example.toml`; o `setup` cria o seu pelo wizard, que pergunta o perfil de execução e os
+provedores dele, as pastas dos projetos, o idioma, os nomes dos agentes (opcional) e o contexto. O arquivo tem só
+estas chaves:
 
-### `[provider]`
+| Chave | Padrão |
+|---|---|
+| `[ui] language` | `"en"` |
+| `[workspace] project_dirs` | `[]` |
+| `[execution] profile` e `providers` | `"native"`, `[]` (o provedor do chat) |
+| `[agents.<papel>] name` (opcional) | o papel |
+
+Todo o resto tem o padrão no código. As seções marcadas **avançado** abaixo continuam sendo lidas, então uma config
+antiga segue funcionando sem mudança; o `python aidw.py doctor` (e o `apply --dry-run`) lista as linhas iguais ao
+padrão, que podem sair. O **contexto ativo** não fica neste arquivo: o `python aidw.py context use <nome>` grava em
+`state/config.json` (o `[context] active` de uma config antiga é lido até lá).
+
+### Perfil de execução
 
 ```toml
-[provider]
-name = "claude"           # "claude" = tudo no Claude Code · "codex" = tudo no Codex CLI
+[execution]
+profile = "native"              # native | work | personal | custom
+providers = ["claude"]          # os provedores que esta máquina pode usar: claude, codex, gemini ([] = o do chat)
 ```
 
-`claude` é o padrão e o recomendado. Com `codex`, o AiDW é só agentes e skills ([claude-and-codex.md](claude-and-codex.md)).
-O plugin do Claude e a instalação do Codex podem coexistir (`install --provider all`); depois disso, o `install` sem
-`--provider` atualiza os dois.
+| Perfil | Quando usar |
+|---|---|
+| `native` | Uma ferramenta só: o provedor do chat roda todas as etapas (padrão). |
+| `work` | Principal **Claude** (`planner`, `coder`, `explorer`, `qa`), secundário **Gemini** (`reviewer`, `documenter`) e **Codex** só se ambos falharem. |
+| `personal` | **Codex** principal, **Gemini** secundário (`reviewer`, `documenter`); nunca seleciona Claude. |
+| `custom` | Ordem explícita por papel em `[routing]`. |
 
-### `[delegation]`
+O perfil fica **só na config local** (`aidw.config.toml` não é versionado; o modelo só traz comentários e exemplos). Ele
+descreve esta máquina, nunca um time ou uma pessoa. Perfil ou provedor desconhecido é erro. O `aidw.py route` aplica o
+perfil junto com os sinais `Complexity:` da entrega, os pisos e a régua de famílias (`aidw.py models`). No T3 Code,
+os provedores e modelos disponíveis vêm de `state/t3-capabilities.json` (gravado a partir de `orchestrator_capabilities`).
+
+Sobreposições opcionais desta máquina no `aidw.config.toml`:
 
 ```toml
-[delegation]
-mode = "native"           # subagentes do provedor (recomendado) · "headless" = um processo por tarefa
+[models.codex]
+top = "sol"                     # sobrescreve a família de um tier na régua (`aidw.py models` avisa família nova)
+
+[routing]
+reviewer = ["gemini", "claude", "codex", "chat"]   # ordem personalizada para um papel (ou profile = "custom")
 ```
 
-O plugin (`install`) exige `native`. O `headless` roda cada agente com `aidw.py delegate` (`claude -p` ou `codex exec`),
-só no modo projeto — útil para automação.
-
-### `[workspace]` e `[worktree]`
+### `[workspace]`, e `[worktree]` (avançado)
 
 ```toml
 [workspace]
@@ -63,12 +84,9 @@ root = "C:/wt"            # <root>/<demanda>/<repo>; curta e fora de qualquer re
 A raiz padrão é `C:/wt` no Windows e `~/wt` nos outros sistemas. Um caminho curto evita o limite de 260 caracteres do
 Windows em projetos .NET e Node.
 
-### `[context]` e `[mcp]`
+### `[mcp]` (avançado)
 
 ```toml
-[context]
-active = "meu-time"       # pasta em contexts/ ("" = nenhum). Troque com /aidw:context use <nome>
-
 [mcp]
 enabled = ["playwright", "chrome-devtools", "figma", "context7"]   # chaves do config/mcp.toml (este é o padrão)
 ```
@@ -92,12 +110,12 @@ Duas configurações, uma herdando da outra:
 | `language` | no topo do `contexts/<nome>/context.toml` | o `[ui] language` | o conteúdo do contexto e dos artefatos da demanda (planos, relatórios, revisões, tarefas) |
 
 - **Os nomes de arquivo são sempre em inglês** (`plan-<id>.md`, `metrics.md`…), qualquer que seja o idioma.
-- O wizard pergunta o idioma da interface (passo 6, antes do contexto, para que um contexto criado ali herde);
+- O wizard pergunta o idioma da interface (passo 3, antes do contexto, para que um contexto criado ali herde);
   `python aidw.py context create <nome> --language <tag>` define o idioma de um contexto.
-- `python aidw.py show` mostra os dois, por exemplo ``Language: UI Portuguese (Brazil) (`pt-BR`); demand artifacts Portuguese (Brazil) (`pt-BR`) (inherited from the UI)``.
-- Depois de mudar qualquer um: `install` (e `apply`) e um chat novo.
+- `python aidw.py status --agents` mostra os dois, por exemplo ``Language: UI Portuguese (Brazil) (`pt-BR`); demand artifacts Portuguese (Brazil) (`pt-BR`) (inherited from the UI)``.
+- Depois de mudar qualquer um: `install` e um chat novo.
 
-### `[policies]`
+### `[policies]` (avançado)
 
 ```toml
 [policies]
@@ -114,35 +132,39 @@ arquivos `.env`, no Bash e no PowerShell. Definir `deny` **substitui** essa list
 ```toml
 [agents.reviewer]
 name = "revisor"          # nome que aparece no chat (aceita acento e espaço); sem ele, o papel
+# avançado — só para diferir do padrão na matriz de roteamento:
 enabled = true            # false = o orquestrador nunca delega a ele
-model = "sonnet"          # chave do config/models.toml; sem ela, o tier padrão do papel
-effort = "high"           # effort padrão; as exceções ficam em [effort.variants] do routing.toml
+model = "sonnet"          # chave do config/models.toml; sem ela, o `aidw.py route` escolhe pela complexidade
+effort = "high"           # sobrepõe o effort quando o roteador não é usado
 skills = ["code-review", "verify-premise"]
 preload = ["code-review"]
 ```
 
-| Papel | Tier padrão (modelo no Claude) | Effort padrão |
+| Papel | Tier padrão (`light` / `standard` / `complex`) | Effort padrão |
 |---|---|---|
-| `orchestrator` | `top` (Opus) — só recomendação: valem o modelo e o effort do chat | medium |
-| `planner` | `mid` (Sonnet) | high |
-| `explorer` | `fast` (Haiku) | low |
-| `coder` | `mid` (Sonnet) | high |
-| `reviewer` | `mid` (Sonnet) | high |
-| `qa` | `mid` (Sonnet) | medium |
-| `documenter` | `fast` (Haiku) | medium |
+| `orchestrator` | o modelo do chat — nunca é sobrescrito pela configuração de agente | o effort do chat |
+| `planner` | `mid` / `mid` / `top` (**piso:** `mid high`) | `high` |
+| `explorer` | `fast` / `fast` / `mid` | `medium` / `medium` / `high` |
+| `coder` | `mid` / `mid` / `top` | `medium` / `high` / `medium` |
+| `reviewer` | `mid` / `mid` / `top` (**piso:** `mid high` r1) | `high` (rodada de correção: `mid low`/`medium`) |
+| `qa` | `mid` / `mid` / `mid` | `medium` / `medium` / `high` |
+| `documenter` | `fast` / `fast` / `fast` | `medium` |
 
-Vêm do `DEFAULT_AGENTS` do `aidw.py` e do `config/models.toml` ([agents.md](agents.md#onde-ficam-os-padrões)).
+Vêm da `[routing.matrix]` do `orchestrator/config/routing.toml` e da régua de famílias do `config/models.toml`
+([agents.md](agents.md#onde-ficam-os-padrões)).
 
-- Uma config sem o papel `planner` ou `explorer` (criados depois) recebe o papel com o padrão; um papel que saiu (`api-db`, `bug-hunter`, `security`)
-  é ignorado com aviso.
-- Os nomes antigos das skills do núcleo (`verificar-premissa`, `preparar-worktree`) continuam aceitos e viram os novos.
+- Cada `[agents.<papel>]` vai por cima do padrão daquele papel: uma config que nomeia um agente mantém todos os outros
+  com o padrão. Um papel que saiu (`api-db`, `bug-hunter`, `security`) é erro: o `python aidw.py migrate --apply` o
+  remove uma vez.
+- Os nomes antigos das skills do núcleo (`verificar-premissa`, `preparar-worktree`) não são mais lidos: o `python aidw.py migrate --apply` os reescreve uma vez.
 - Nomes que colidem com agentes do CLI (`plan`, `explore`, `default`…) são recusados.
 
 ## Perfis
 
 ### Padrão
 
-O que o wizard grava. Nada a mudar: o padrão de cada agente e as exceções já equilibram custo e qualidade.
+O que o wizard grava (`profile = "native"`), ou `work` (principal Claude, secundário Gemini para revisão e docs,
+Codex só se ambos falharem). O `aidw.py route` equilibra custo e qualidade por delegação sem config extra.
 
 ### Economizar a sessão (plano menor)
 
@@ -156,21 +178,6 @@ effort = "medium"
 
 E no dia a dia: "essa correção é pequena, use o coder medium". O `metrics.md` e o `orchestrator-metrics.md` mostram
 onde o consumo está — em geral no chat do orquestrador; um modelo mais barato no chat é a maior economia.
-
-### Só Codex
-
-```toml
-[provider]
-name = "codex"
-```
-
-```powershell
-python aidw.py install --provider codex              # agentes e skills aidw-*
-python aidw.py open --provider codex --demand 1234   # liga o multi_agent_v2 (o spawn_agent precisa dele)
-```
-
-Só agentes e skills: sem regras de permissão, hooks, guard, perfil, MCP por agente, painel de diff, pastas da sessão nem
-mods ([claude-and-codex.md](claude-and-codex.md)).
 
 ### Front-end
 
@@ -202,10 +209,10 @@ Mudanças aqui valem para todos que usam o AiDW: faça por PR.
 
 | Arquivo | O que define |
 |---|---|
-| `config/models.toml` | Catálogo de modelos por provedor: `model_id` (no Claude, o apelido), `label`, `tiers` (`top`/`mid`/`fast`), `efforts` aceitos, `min_cli`, `alias` |
-| `orchestrator/config/routing.toml` | `[rules]` (`state` → ação) e `[[effort.variants.<papel>]]` (as exceções: `effort`, `model` opcional, `when`) |
+| `config/models.toml` | Catálogo de modelos e **régua de famílias**: `[providers.<p>]` (famílias `top`/`mid`/`fast`, `chat_only`), `[models.*]` (`model_id`, `label`, `tiers`, `efforts`, `min_cli`, `alias`) |
+| `orchestrator/config/routing.toml` | `[rules]` (`state` → ação, inclusive `agent_wrote`) e `[routing.matrix.<papel>]` (`light`, `standard`, `complex` e `floor` opcional) |
 | `config/mcp.toml` | Catálogo de MCPs: comando ou URL, `auth`, `allow`, os papéis que podem usar (`agents`), `use_when` e `triggers` |
-| `orchestrator/ORCHESTRATOR.md` · `SURVEY.md` · `ASK.md` · `INVESTIGATE.md` · `CARD.md` · `KB_REVIEW.md` · `REFINE.md` · `EXPLAIN.md` | O núcleo do orquestrador e os orquestradores enxutos do `/aidw:survey`, `ask`, `investigate`, `card`, `kb-review`, `refine` e `explain` |
+| `orchestrator/ORCHESTRATOR.md` · `FIX.md` · `SURVEY.md` · `ASK.md` · `INVESTIGATE.md` · `CARD.md` · `KB_REVIEW.md` · `REFINE.md` · `EXPLAIN.md` | Um por modo do `/aidw` (`MODE_SOURCES` no `aidw.py`): o núcleo do orquestrador (`go`), o caminho curto (`fix`) e os orquestradores enxutos do `survey`, `ask`, `investigate`, `card`, `kb-review`, `refine` e `explain`. O frontmatter traz o título, o resumo e o uso da tabela do roteador, os papéis para os quais um modo enxuto delega e as referências que ele inclui; o texto antes do 1º título é a introdução do modo. O `install` gera cada um como `skills/aidw/modes/<modo>.md`, e a parte comum (runtime, delegação, skills, sistemas, policies) uma vez só no `skills/aidw/SKILL.md` |
 | `orchestrator/reference/` | O que o orquestrador lê sob demanda (`short-path`, `testing`, `pr-review`, `pr-triage`, `survey`) |
 | `orchestrator/policies/` | Políticas genéricas: git, banco, produção, segredos, permissões |
 | `agents/`, `skills/`, `workflows/` | Agentes, skills e workflows |

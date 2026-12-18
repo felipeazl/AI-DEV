@@ -1,6 +1,7 @@
 ---
 name: context
-description: Manages the AiDW work contexts (contexts/<name>, each one a private Git repository) — `list` shows the contexts and which one is active; `use <name>` validates, activates and regenerates the environment and the aidw plugin; `create` builds a new context from an analysis of the repositories and at least 10 questions to the user. Use when the user asks to list, switch, activate or create a context, or calls /context.
+description: Manages the AiDW work contexts (contexts/<name>, each one a private Git repository) — `list` shows the contexts and which one is active; `use <name>` validates, activates and regenerates the environment and the aidw plugin; `create` builds a new context from an analysis of the repositories and at least 10 questions to the user. Use when the user asks to list, switch, activate or create a context, or calls `/aidw context`.
+argument-hint: "[list | use <name> | create]"
 aidw: admin
 ---
 

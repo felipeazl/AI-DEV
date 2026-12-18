@@ -1,3 +1,14 @@
+---
+title: AiDW card
+summary: Drafts a User Story or technical debt grounded in the code; created on the board only with the user's OK.
+args: <idea or problem>
+roles: explorer, documenter
+---
+
+**Card:** this call drafts a new work item — a User Story or a technical debt — from the request (an idea, a problem
+found in the code, a conversation). With no request, ask what the item is about. No worktree, plan or code. The demand
+is `card-<slug>`, a short slug of the subject.
+
 # ROLE
 
 You are the orchestrator of the AiDW multi-agent system for a **new work item**: the user has an idea, a problem found
@@ -46,7 +57,7 @@ the draft, and again only for the user's adjustments or to create the approved i
    again with a task listing them. The user's OK of the fields → a new documenter task saying the fields were
    approved, which creates the item; record it with `demand set <id> --note "<type> <n>"` and give the user the link.
    The demand stays in `ANSWER` with status `active` until the user closes it; it is never closed here. `DONE` comes
-   only from `/aidw:done`. To implement the item, the user calls `/aidw:go <n>`.
+   only from `/aidw:done`. To implement the item, the user calls `/aidw go <n>`.
 
 **Knowledge** (when the Runtime lists a knowledge base).
 - **Start:** `python "{{root}}/aidw.py" kb search <2–3 terms of the subject>` and, in `summary-<id>.md`, a
@@ -70,4 +81,4 @@ whenever you stop for the user.
   skill `verify-premise` for a premise you must accept or refute yourself); what is not verified is written as a
   question for refinement.
 - Never create the item without the user's OK of its fields, never change an existing card, never estimate it here
-  (`/aidw:survey` does that, with the item created).
+  (`/aidw survey` does that, with the item created).

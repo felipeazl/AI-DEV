@@ -8,8 +8,9 @@ a passo em toda demanda, sem depender de o modelo lembrar.
 
 | Tipo | Como se reconhece | Quem chama | Exemplos |
 |---|---|---|---|
-| **Administração (uso direto)** | frontmatter `aidw: admin` | você, a qualquer momento, também fora de uma demanda | `context`, `done`, `knowledge` |
-| **Gerada pelo plugin** | escrita pelo `install` | você | `go`, `survey`, `fix`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`, `diff` |
+| **Administração (uso direto)** | frontmatter `aidw: admin` | você, a qualquer momento, também fora de uma demanda: um modo do `/aidw` (`/aidw knowledge`), ou um comando próprio quando também tem `disable-model-invocation: true` (`/aidw:done`) | `context`, `done`, `knowledge` |
+| **Modo do contexto** | frontmatter `user-invocable: true` (num contexto) | você, pelo `/aidw <nome>`; o roteador lista junto com os outros modos | um modo de chamado de suporte |
+| **Gerada pelo plugin** | escrita pelo `install` | você | a entrada `/aidw` (roteador e um arquivo por modo: `go`, `survey`, `fix`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`, `diff`) e o `/aidw:list` |
 | **De fluxo** | as demais (`user-invocable: false` no plugin: fora do menu `/`) | o orquestrador ou um agente, quando a etapa pede | `to-spec`, `code-review` |
 
 Uma skill de fluxo **só vale dentro de uma demanda** conduzida pelo orquestrador; a descrição dela começa com
@@ -49,7 +50,7 @@ Uma skill de fluxo **só vale dentro de uma demanda** conduzida pelo orquestrado
 | `code-review` | reviewer (pré-carregada) | Revisão contra o plano numa passada — qualidade, bugs com cenário de falha, segurança com caminho de ataque —, achados com IDs estáveis, severidade, categoria e a recomendação de manter ou descartar. Roda só os itens do checklist do contexto cujo gatilho aparece no diff; na correção de um escape (um bug devolvido pela QA), redige um candidato ao checklist |
 | `database-safe` | explorer, qa | Classifica cada operação de banco: leitura só pelo validador; escrita sempre proposta com a query exata, o `SELECT` de conferência e como reverter |
 
-Os nomes antigos (`verificar-premissa`, `preparar-worktree`) numa config ou num contexto continuam virando os novos.
+Os nomes antigos (`verificar-premissa`, `preparar-worktree`) numa config ou num contexto são reescritos uma vez pelo `python aidw.py migrate --apply`.
 
 ## `skills` × `preload`
 
@@ -93,9 +94,11 @@ Boas práticas:
 - **Passos curtos e verificáveis**, com comandos exatos. Nada de "analise com cuidado".
 - **Pare na primeira resposta suficiente:** procedimentos em camadas (leia o campo, só depois as relações, só depois os
   anexos) economizam tokens.
-- Para uso direto, fora de uma demanda, acrescente `aidw: admin` ao frontmatter.
+- Para uso direto, fora de uma demanda, acrescente `aidw: admin` ao frontmatter; para um modo do `/aidw` num contexto,
+  `user-invocable: true` (e `argument-hint`, que a tabela do roteador mostra). Só o `disable-model-invocation: true`
+  mantém uma skill como comando próprio no menu `/`.
 
 Para ativar:
 1. Grave em `skills/<nome>/SKILL.md` (núcleo) ou `contexts/<ctx>/skills/<nome>/SKILL.md` (contexto).
 2. Acrescente o nome em `skills = [...]` do agente (e em `preload`, se ele usa sempre).
-3. `python aidw.py install` (e `apply` para o modo projeto), e um chat novo.
+3. `python aidw.py install` e um chat novo.

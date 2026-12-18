@@ -58,6 +58,7 @@ Worktrees criados antes da pasta por demanda, em `<root>/<repo>/<demanda>`, cont
 | Vários repositórios, app desktop | a pasta da demanda |
 | Sem worktree (só leitura, ou repositórios usados no lugar, como numa demanda importada), app desktop | a pasta de estado da demanda (`<state_dir>/<id>`), que toda demanda tem |
 | Terminal do Claude | `EnterWorktree` com o id da demanda |
+| T3 Code | a thread própria da demanda (seção *T3 Code*) |
 | Codex | não muda de pasta: todo comando e toda tarefa usam o caminho absoluto do worktree |
 | Chat já na pasta da demanda ou num worktree dela | fica onde está |
 | Chat aberto na raiz do AiDW | entra no worktree da demanda (com vários, no primeiro criado) |
@@ -70,14 +71,37 @@ a **pasta do contexto ativo** (e a pasta de estado, quando ela fica fora do cont
 uma vez por sessão, para que o plano, o roteiro de testes e os relatórios abram no app. O `aidw open --demand` faz o
 mesmo com `--add-dir`.
 
+## T3 Code: uma thread por demanda
+
+O painel de diff do T3 só mostra as worktrees que o próprio T3 cria para uma thread; por isso, no T3, uma demanda de
+código (go, fix, pr-review) roda numa thread própria:
+
+- **Projeto do contexto** (`aidw.py t3 project`, também rodado quando preciso): um projeto do T3 por contexto, com raiz
+  na pasta simples `<raiz dos worktrees>/.t3-<contexto>` e os repositórios do contexto e a pasta de demandas
+  (`demandas`) como pastas rastreadas. Todo `.md` que o orquestrador cita pelo caminho absoluto abre no T3. A raiz do
+  repositório do contexto nunca é pasta rastreada (clicar nela faria o T3 criar um worktree do contexto).
+- **Lançar:** `worktree t3-launch` imprime o JSON do `t3_thread_launch` (branch e base como no `worktree create`); o
+  orquestrador lança, entrega o link da thread e para no chat original. `demand list` e `session bind` mostram
+  `continue in <link>`.
+- **Adotar:** na nova thread, `worktree adopt` registra as worktrees do T3 (layout `t3`), cria as junctions e grava o
+  `demand.json`. Um repositório com outra base é reapontado enquanto está limpo. No pr-review, a PR entra como
+  alterações pendentes em `review/pr-<n>` (commit e push bloqueados); com conflito, vale o worktree destacado da PR.
+- **Demandas de antes:** `worktree t3-migrate` guarda as alterações não commitadas e os arquivos não rastreados de cada
+  worktree antigo em `state/migrations/<id>/` (mantido, nunca apagado sozinho), libera a branch e devolve o
+  lançamento; o `adopt` restaura, confere que os mesmos arquivos mudaram e só então remove o worktree antigo.
+- **Remoção:** `worktree remove` tira primeiro as junctions, depois o worktree e por fim as pastas vazias da tarefa.
+
+Recomendado: aponte o *Worktree location* do T3 para a raiz de worktrees do AiDW, para as junctions de
+`worktree_link` ficarem dentro dela.
+
 ## Ver o diff de cada repositório
 
 O painel de diff do app mostra o repositório da pasta atual da sessão. Numa demanda com vários repositórios:
 
 ```text
-/aidw:diff            ← vai para o próximo repositório da demanda, em círculo
-/aidw:diff front      ← vai direto para um (pelo nome da pasta; um pedaço do nome basta)
-/aidw:diff exit       ← volta para a pasta da demanda
+/aidw diff            ← vai para o próximo repositório da demanda, em círculo
+/aidw diff front      ← vai direto para um (pelo nome da pasta; um pedaço do nome basta)
+/aidw diff exit       ← volta para a pasta da demanda
 ```
 
 O chat, o contexto da conversa e o modo orquestrador continuam: você aponta algo no front, troca para o back, aponta
@@ -85,22 +109,23 @@ outra coisa, tudo na mesma sessão. O orquestrador também troca quando você pe
 
 - **App desktop:** usa o `change_directory` do app, e o painel segue.
 - **Terminal:** `ExitWorktree` e `EnterWorktree` com `<demanda>/<pasta>`; `exit` volta para onde a sessão abriu.
+- **T3 Code:** não precisa — a thread da demanda mostra no painel de diff todos os repositórios da pasta da tarefa.
 - **Codex:** não disponível (não há como mudar a pasta da sessão).
 
-Sem worktrees (repositórios usados no lugar), o `/aidw:diff` percorre os `repos` do `demand.json` e o `exit` volta para
+Sem worktrees (repositórios usados no lugar), o `/aidw diff` percorre os `repos` do `demand.json` e o `exit` volta para
 a pasta de estado da demanda. As pastas extras do app (o botão de pasta com +) liberam acesso a outra pasta, mas o
-painel de diff não as mostra: use o `/aidw:diff`.
+painel de diff não as mostra: use o `/aidw diff`.
 
 ## Abrir e retomar
 
 ```powershell
-python aidw.py open --demand 1234                    # abre o Claude na demanda já chamando /aidw:go
+python aidw.py open --demand 1234                    # abre o Claude na demanda já chamando /aidw go
 python aidw.py open --demand 1234 --repo App.Front   # num repositório; os outros entram por --add-dir
 python aidw.py open --provider codex --demand 1234   # o Codex no worktree, com multi_agent_v2 e a pasta do AiDW
 python aidw.py open --demand 1234 --no-orchestrate   # só abre, sem chamar o orquestrador
 ```
 
-`1234` acha `us-1234`. No chat, `/aidw:go` sem argumento numa pasta de worktree acha a demanda e continua da etapa
+`1234` acha `us-1234`. No chat, `/aidw go` sem argumento numa pasta de worktree acha a demanda e continua da etapa
 gravada.
 
 ## Consultar e limpar

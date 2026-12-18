@@ -4,7 +4,7 @@ Mods are Claude Code *function-hook* plugins: code that runs inside the session,
 prompt, panels, status) and reacts to events (a tool call, a message sent, a subagent that finished). AiDW ships its
 own in the **`aidw-mods`** plugin, which `install` installs together with the `aidw` plugin.
 
-**They exist only on Claude Code.** Codex has no mods ([claude-and-codex.md](claude-and-codex.md)).
+**They exist only on Claude Code.** Codex and Gemini have no mods ([claude-and-codex.md](claude-and-codex.md)).
 
 The mods speak the `[ui] language` of `aidw.config.toml` (a `pt*` tag shows them in Portuguese, anything else in
 English; [configuration.md](configuration.md#language)).
@@ -13,17 +13,17 @@ English; [configuration.md](configuration.md#language)).
 
 The AiDW mods are on **only in orchestrator mode**:
 
-- **On:** `/aidw:go`, `/aidw:survey`, `/aidw:fix`, `/aidw:ask`, `/aidw:investigate`, `/aidw:card`, `/aidw:kb-review`, `/aidw:refine` or `/aidw:explain`
-  register the session in `state/sessions.json`, and `aidw-mods` checks that registry on every message and, while the
-  session is off, every 5 s (so a `session bind` in the middle of a turn, as in a session started by another one, turns
-  the strip on without a new message). The skill
-  writes it with `aidw.py session bind` (reads `CLAUDE_CODE_SESSION_ID`), and so does the guard hook where the client
-  sends it the slash command (the desktop app does, the terminal does not).
+- **On:** once `/aidw` has chosen an orchestrator mode (`go`, `fix`, `survey`, `ask`, `investigate`, `card`,
+  `kb-review`, `refine`, `explain`), its router registers the session in `state/sessions.json` with
+  `aidw.py session bind --mode <mode>` (reads `CLAUDE_CODE_SESSION_ID`), and `aidw-mods` checks that registry on every
+  message and, while the session is off, every 5 s (so a `session bind` in the middle of a turn, as in a session
+  started by another one, turns the strip on without a new message). `/aidw exit` and `/aidw:done` take it out
+  (`session unbind`, and the guard hook where the client sends it the slash command).
 - **Which demand:** the registry keeps the context, the id and the demand folder (`session bind --demand <id>`, and
   every `demand set` in a registered session). The mod reads the folder from there, without guessing the demand from
   the text, so any id works. With no demand in the registry, the chat's folder counts when it opened in the demand or
   one of its worktrees.
-- **Off:** `/aidw:exit` or `/aidw:done` remove the session from the registry, and the panels close.
+- **Off:** `/aidw exit` or `/aidw:done` remove the session from the registry, and the panels close.
 
 Outside orchestrator mode they do not block, record, filter or show anything.
 
@@ -67,7 +67,7 @@ AiDW us-1234 Review ● waits for you        context ▰▰▰▱▱ 41% · 82k 
    and the plan's usage windows (7d and 5h), each with a thin bar.
 2. **Running agents**, one card each: name, model and effort, elapsed time, label and the tokens of its latest
    response. With no agent, the line does not appear. When the cards do not fit in one line, they become a list.
-3. **The buttons** **Diff** (runs `/aidw:diff`, when the demand has a repository), **General**, **Metrics** and
+3. **The buttons** **Diff** (runs `/aidw diff`, when the demand has a repository), **General**, **Metrics** and
    **Tests and Review** (**Questions** in a survey), with the number of items waiting for a decision.
 
 Bars turn yellow from 75% and red from 90%; from 75% the 7d and 5h windows show the local time they renew. The usage
@@ -105,19 +105,20 @@ finishes. The mod runs `aidw.py record` with the numbers Claude Code measured: t
 - **Cost:** the mod adds up the usage of all the subagent's responses (input, cache written, cache read, output) and
   `record` writes the API-price equivalent in the *Cost (USD)* column.
 - **The orchestrator:** at the end of each main-chat turn, the mod adds the turn's usage to the demand's
-  `orchestrator-metrics.md` through `aidw.py record-orchestrator`: one line per session and model, with the equivalent
+  `orchestrator-metrics.md` through `aidw.py record --orchestrator`: one line per session and model, with the equivalent
   cost, and a *By step* section. It is what `metrics.md` does not show and is usually most of the spending.
 
 ## Delegation locks
 
-Before an AiDW agent runs, the mod checks the call against the *Agents and effort* table, which `apply`/`install`
-write to `.aidw/runtime.json`. It refuses, with the reason (`AiDW (delegation lock): …`), when:
+Before an AiDW `Agent` runs, the mod validates the call against `<demand>/routes.json` (recorded by `aidw.py route`)
+and the 7 base agents that `install` writes to `.aidw/runtime.json`. It also forwards the resolved `model` and `effort`
+to `aidw.py record`. It refuses, with the reason (`AiDW (delegation lock): …`), when:
 
 | Rule | Refuses when |
 |---|---|
-| Model | the call passes `model` and you did not mention a model in your recent messages |
+| Model | the call passes `model` without an active route in `routes.json` and you did not mention a model in your recent messages |
 | Format | the prompt lacks `Demand folder:` |
-| Table | the `subagent_type` is neither the agent's default nor one of its exceptions, or the agent is off |
+| Agent | the `subagent_type` is not one of the 6 registered base agents or the agent is off |
 | Pasted input | the prompt is over 6,000 characters (diff, plan and review go by path) |
 
 There is no round lock: a demand iterates until it is done.
@@ -182,7 +183,7 @@ findings, and a reminder to reread the skill and the artifacts.
 | `hooks/guards.ts` | the delegation locks |
 | `hooks/secrets.ts` | the secret filter |
 | `hooks/i18n.ts` | every user-visible string, in English and Portuguese |
-| `hooks/names.ts` | the new and old (Portuguese) artifact names the mod accepts |
+| `hooks/names.ts` | the artifact file names the mod reads (current names only: `aidw.py migrate` renames old ones) and the English and Portuguese words it parses from artifact text |
 | `hooks/aidw.ts` | delegation prompt, `metrics.md`, `orchestrator-metrics.md`, `routing.toml`, context limits |
 | `types/index.d.ts` | the state contract (`PluginState['aidw-mods']`) and the snapshot types |
 

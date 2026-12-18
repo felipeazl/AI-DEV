@@ -91,6 +91,6 @@ Ask **at least 10 questions**, in blocks of up to 4 (question tool), each with o
 
 Show the user: what was created (files), the systems and commands, the policies, what became a reference and the
 `check` warnings. Propose, without running:
-- activate: `/aidw:context use <name>` (`context use <name>`);
+- activate: `/aidw context use <name>` (`context use <name>`);
 - a commit in the context's repository and, if there is a private remote, `git remote add origin <url>` and the push —
   **commit and push need an OK**; confirm that the remote is **private** before the push.

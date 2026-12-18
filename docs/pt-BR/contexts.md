@@ -58,8 +58,9 @@ Toda seção é opcional, menos a identificação. Num relance:
 | [`[agents.<papel>]`](#o-que-cada-agente-recebe) | o que cada agente sempre lê, lê sob demanda, pode ou não pode usar |
 | [`[knowledge]`](#base-de-conhecimento) | a pasta da base de conhecimento |
 | [`[upstream.<nome>]`](#upstream) | um repositório de fora que o contexto resume, para saber quando ele mudou |
+| [`[privacy]`](#trava-de-privacidade) | termos sensíveis do contexto que nunca devem aparecer em arquivos versionados do AiDW |
 
-Depois de editar o `context.toml` (ou qualquer arquivo do contexto), rode `python aidw.py apply` e abra um chat novo.
+Depois de editar o `context.toml` (ou qualquer arquivo do contexto), rode `python aidw.py install` e abra um chat novo.
 
 ### Identificação, idioma e pastas
 
@@ -134,8 +135,7 @@ deny = []                                    # bloqueados sempre
 
 - Precedência: **deny > ask > allow**.
 - O `git_ask` gera as regras para `git <sub>` e `git -C <pasta> <sub>`, no Bash e no PowerShell.
-- A sintaxe é a do Claude Code e as regras valem no Claude Code. No Codex, só o modo projeto (`apply` com
-  `provider = "codex"`) as converte em `.codex/rules/aidw.rules`; a instalação global no Codex não leva regras.
+- A sintaxe é a do Claude Code e as regras valem no Claude Code. O Codex mantém as próprias permissões e regras de sandbox.
 
 ### Sistemas
 
@@ -156,7 +156,7 @@ notes = [
 - `<repo>` é trocado pelo worktree da demanda.
 - **Comandos de build e teste prontos e com saída filtrada** estão entre as maiores economias: o agente não procura
   ferramenta de build nem lê mil linhas de log.
-- O `depends_on` precisa citar outras chaves de `[systems]`; senão o `apply` avisa.
+- O `depends_on` precisa citar outras chaves de `[systems]`; senão o `install` avisa.
 - `worktree_link`: veja [pastas vizinhas](demands-and-worktrees.md#pastas-vizinhas-worktree_link).
 - `notes` ficam para o que **todo** agente precisa sempre que mexe no sistema. Como o sistema funciona, contratos e
   armadilhas do código vão para a [base de conhecimento](#base-de-conhecimento), que o agente lê quando o sistema entra
@@ -187,7 +187,7 @@ who = "UX"                        # aparece como "com UX" na etiqueta de situaç
 when = "quando a demanda passa por ela e o que acontece antes e depois"   # vai para o orquestrador (obrigatório)
 ```
 
-- O `apply` confere a declaração (nome de etapa novo, `before` válido, `name` e `when` preenchidos) e põe a etapa na
+- O `install` confere a declaração (nome de etapa novo, `before` válido, `name` e `when` preenchidos) e põe a etapa na
   seção *Workflows* do orquestrador e no `runtime.json`.
 - Como `CODE_REVIEW` e `QA_TEST`, só você move a demanda para dentro ou para fora dela. Um ajuste pedido ali é tratado
   como correção (o caminho curto: sem plano novo, revisão só da mudança).
@@ -222,14 +222,14 @@ reference = [                                              # lidas SÓ quando o 
 ]
 
 [agents.orchestrator]
-include = ["agents/orchestrator.md"]                       # entra na skill go e no CLAUDE.md/AGENTS.md
+include = ["agents/orchestrator.md"]                       # entra no orquestrador (a skill `aidw`)
 reference = [
     { path = "reference/validacao-ux.md", when = "o plano diz `Validação UX: sim`" },
 ]
 ```
 
 Os papéis são `orchestrator`, `explorer`, `planner`, `coder`, `reviewer`, `qa` e `documenter`. Um arquivo de `include`
-ou `reference` que não existe é erro no `apply`.
+ou `reference` que não existe é erro no `install`.
 
 `systems`: `full` é a tabela `[systems]` inteira, com build, teste e notas; `short` é uma linha por sistema (repos,
 depende de, nota de conhecimento); `none` tira a seção. O padrão é `full` no explorador, no planejador e no codificador
@@ -266,13 +266,26 @@ covers = ["reference/guia/", "shared/guia-time.md"]
 branch = "main"                       # opcional: compara com origin/<branch>; padrão: a branch rastreada do checkout
 ```
 
-O `python aidw.py context upstream` faz o fetch de cada upstream e avisa quando:
+O `python aidw.py context check --upstream` faz o fetch de cada upstream e avisa quando:
 
 - o remoto tem commits depois do `synced`: as cópias do contexto ficaram para trás. Reconfira o que o `covers` lista e
   atualize o `synced`.
 - o checkout local está atrás do remoto: quem lê os arquivos dele lê regra velha. Faça o pull.
 
 O orquestrador roda no início de todo workflow; o `doctor` e o `context check` fazem a mesma conferência.
+
+### Trava de privacidade
+
+```toml
+[privacy]
+terms = ["NomeDaEmpresa", "SistemaInterno"]   # palavras ou identificadores restritos a este contexto
+ignore = []                                   # opcional: caminhos relativos no AiDW isentos da varredura
+```
+
+Quando o contexto define `[privacy] terms`, `python aidw.py doctor`, `python aidw.py context check` e
+`python tests/run.py` varrem todos os arquivos versionados do AiDW (fora de `contexts/`) e falham se algum termo
+aparecer. Termos alfanuméricos curtos (até 4 caracteres) casam em limites de palavra para evitar falsos positivos;
+termos maiores casam em qualquer trecho (sem diferenciar maiúsculas/minúsculas).
 
 ## Políticas
 
@@ -319,7 +332,7 @@ fixos:
 
 | Pasta | `tipo` | Uma nota por |
 |---|---|---|
-| `sistemas/` | `sistema` | sistema do `context.toml` — o nome do arquivo é a chave (`[systems.portal]` → `sistemas/portal.md`) |
+| `sistemas/` | `sistema` | sistema do `context.toml` — o nome do arquivo é a chave (`[systems.payments-api]` → `sistemas/payments-api.md`) |
 | `componentes/` | `componente` | biblioteca ou projeto compartilhado |
 | `integracoes/` | `integracao` | contrato entre dois lados: endpoint, SOAP, enum, evento, configuração compartilhada, serviço externo |
 | `conceitos/` | `conceito` | termo do domínio; `evitar:` lista os termos que não se usam (vira o glossário do índice) |
@@ -338,7 +351,7 @@ O `README.md` da pasta traz as convenções do time; o `index.md` é gerado (`py
 - O orquestrador consulta a base no começo, passa os caminhos nas tarefas e guarda no `learnings-<id>.md` o que foi
   verificado durante a demanda ([workflow.md](workflow.md#a-base-de-conhecimento-no-fluxo)).
 - O `/aidw:done` cria a nota da demanda e atualiza as notas que ela tocou, sem duplicar.
-- O `/aidw:knowledge <tema>` responde o que a base sabe, fora de uma demanda.
+- O `/aidw knowledge <tema>` responde o que a base sabe, fora de uma demanda.
 - O `kb check` (que o `context check` também roda) aponta link quebrado, nome repetido, frontmatter faltando, sistema
   desconhecido, sistema sem nota, nota órfã e texto com cara de segredo ou de documento pessoal; avisa nota com mais de
   150 linhas e nota sem conferência há mais de 6 meses.
@@ -353,7 +366,7 @@ estado das demandas), não o layout de cada máquina.
 ## Criar um contexto
 
 ```text
-/aidw:context create
+/aidw context create
 ```
 
 1. Pergunta o nome, a descrição, o idioma e os repositórios.
@@ -370,9 +383,9 @@ Pela linha de comando, só o esqueleto:
 ## Ativar, validar, listar
 
 ```text
-/aidw:context use <nome>                ← valida, grava [context] active, regenera; abra um chat novo
+/aidw context use <nome>                ← valida, grava [context] active, regenera; abra um chat novo
 python aidw.py context check <nome>     ← build completo com o contexto, repositório próprio, pasta de estado exclusiva, kb check
-python aidw.py context list             ← (ou /aidw:context list)
+python aidw.py context list             ← (ou /aidw context list)
 ```
 
 Só um contexto fica ativo por vez. A pasta de estado de cada contexto é exclusiva: dois contextos nunca dividem demandas.

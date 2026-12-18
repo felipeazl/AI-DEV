@@ -34,7 +34,7 @@ import { isFixedStatus, isPlanFile } from './artifacts'
 import { t, tk } from './i18n'
 import { FILE_NAME, FILE_PREFIX, fam, pick, re as R } from './names'
 
-// File families: the English names and the old Portuguese ones (names.ts).
+// File families (names.ts).
 const rx = (source: string) => new RegExp(source)
 const REVIEW = /^review-.*-r(\d+)\.md$/
 const PLAN_REVIEW = rx(`^${fam('planReview')}-.*-r(\\d+)\\.md$`)
@@ -65,14 +65,8 @@ function testPlanFile(files: string[]): string | null {
   return all.find(f => !/-v\d+(\.\d+)?\.md$/.test(f)) ?? latest(all, /-v(\d+)(?:\.\d+)?\.md$/)?.file ?? null
 }
 
-/** A file that starts with the English prefix of its family (`summary-`, not `resumo-`). */
-const ENGLISH = rx(`^(?:${Object.values(FILE_PREFIX).map(v => v[0]).join('|')})-`)
-
-/** The last file of a family by name; when both exist (`summary-…` and `resumo-…`), the English one. */
-const first = (files: string[], re: RegExp) => {
-  const all = files.filter(f => re.test(f)).sort()
-  return all.filter(f => ENGLISH.test(f)).at(-1) ?? all.at(-1) ?? null
-}
+/** The last file of a family by name. */
+const first = (files: string[], re: RegExp) => files.filter(f => re.test(f)).sort().at(-1) ?? null
 
 /** The files `buildSnapshot` needs to read. */
 export function wanted(files: string[]): string[] {
@@ -123,7 +117,7 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
   const orchestratorFile = pick(files, FILE_NAME.orchestratorMetrics)
   const delegations = parseDelegations(text(metricsFile))
   const plan = parsePlanMeta(text(planFile(files)))
-  const level = plan.level ?? delegations.at(-1)?.level ?? null
+  const level = plan.level ?? null
   const { round, kind: roundKind } = roundFor(step, files, demand.loop)
 
   // findings: every round, with each round's triage
@@ -263,7 +257,7 @@ function questionsOf(files: string[], text: (f: string) => string): Doubt[] {
 /** The steps at which the delivery is already implemented (the code exists, even if not tested yet). */
 const IMPLEMENTED_STEPS = new Set([
   'REVIEW', 'TRIAGE', 'CODER_FIX', 'USER_REVIEW', 'TEST', 'TEST_ADJUST', 'MANUAL_TEST', 'PR', 'CODE_REVIEW', 'QA_TEST',
-  'UX_VALIDATION', 'DONE', 'PREPARE_REVIEW', 'ORCHESTRATOR_TEST', 'DOCS', 'FINAL_REVIEW',
+  'UX_VALIDATION', 'DONE', 'FINAL_REVIEW',
 ])
 
 /**
@@ -296,16 +290,13 @@ export function phaseOf(s: Snapshot): string {
 const DOING: string[][] = [
   ['UNDERSTAND'],
   ['EXPLORE'],
-  ['PLAN', 'SPEC'],
-  ['PLAN_REVIEW'],
+  ['PLAN'],
   ['PLAN_FIX'],
-  ['TICKETS'],
   ['IMPLEMENT', 'TEST_PLAN'],
   ['TEST_ADJUST'],
-  ['TEST', 'ORCHESTRATOR_TEST'],
-  ['REVIEW', 'PREPARE_REVIEW'],
+  ['TEST'],
+  ['REVIEW'],
   ['CODER_FIX'],
-  ['DOCS'],
   ['ESTIMATE'],
   ['RETURN'],
 ]

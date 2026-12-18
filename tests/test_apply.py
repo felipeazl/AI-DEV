@@ -1,7 +1,8 @@
-"""Reference tests of `aidw.py apply` (F0 of plan v3).
+"""Reference tests of what AiDW generates (F0 of plan v3; plan v4 F2: the installed plugin, not a project mode).
 
-Each scenario copies the AiDW sources into a temporary folder, writes an aidw.config.toml, runs `apply` and compares
-the generated files with tests/golden/<scenario>/. The reference only changes on purpose:
+Each scenario copies the AiDW sources into a temporary folder, writes an aidw.config.toml, runs `install` (the Claude
+plugin, the Codex global install) or, for the headless executor, `apply`, and compares the generated files with
+tests/golden/<scenario>/. The reference only changes on purpose:
 
     python -m unittest discover -s tests -v          # runs
     python tests/test_apply.py --update              # rewrites the references (review the diff in git)
@@ -11,6 +12,7 @@ reference tests are skipped.
 """
 from __future__ import annotations
 
+import argparse
 import contextlib
 import difflib
 import hashlib
@@ -34,11 +36,16 @@ TESTS = REPO / "tests"
 GOLDEN = TESTS / "golden"
 FIXTURE_CONTEXT = TESTS / "fixtures" / "contexts" / "exemplo"
 SOURCES = ["aidw.py", "aidw_guard.py", "config", "agents", "skills", "orchestrator", "workflows", "mods"]
-# Everything apply generates, relative to the root.
+# Everything apply/install may generate under the root. The old project mode's files stay listed so the reference
+# proves they are no longer written.
 GENERATED = ["CLAUDE.md", "AGENTS.md", ".mcp.json", ".aidw", ".claude", ".codex", ".agents"]
+# What install writes outside the root (the sandbox's homes, next to it), per scenario command.
+OUTSIDE = {"claude": ["claude-home/settings.json"], "codex": ["codex-home/agents", "agents-skills"]}
+# The mods plugin is copied as is from mods/ (its own tests cover it): only its place in the marketplace counts.
+SKIPPED = (".aidw/marketplace/plugins/aidw-mods/",)
 UPDATE = os.environ.get("AIDW_UPDATE_GOLDEN") == "1"
 
-# name: (provider, delegation, context)
+# name: (provider, delegation, context). Native → `install`; headless → `apply` (the executor's inputs).
 SCENARIOS = {
     "claude-native-contexto": ("claude", "native", "exemplo"),
     "claude-headless-sem-contexto": ("claude", "headless", ""),
@@ -70,13 +77,24 @@ def make_sandbox(tmp: Path, provider: str, mode: str, context: str, copy_context
     cfg["context"]["active"] = context
     cfg["worktree"]["root"] = (tmp / "wt").as_posix()  # never the machine's real root
     (root / "aidw.config.toml").write_text(aidw.render_config(cfg), encoding="utf-8", newline="\n")
+    aidw.save_config_state(cfg)  # the active context lives in state/config.json
     return root
 
 
 def run_aidw(root: Path, *args: str, env_extra: dict | None = None) -> subprocess.CompletedProcess:
     env = {**os.environ, "CODEX_HOME": str(root.parent / "codex-home"), "PYTHONIOENCODING": "utf-8",
            "CLAUDE_CONFIG_DIR": str(root.parent / "claude-home"),  # never the real ~/.claude
-           "AIDW_CODEX_SKILLS_DIR": str(root.parent / "agents-skills"), **(env_extra or {})}  # nor ~/.agents
+           "AIDW_CODEX_SKILLS_DIR": str(root.parent / "agents-skills"),
+           "GEMINI_HOME": str(root.parent / "gemini-home"),
+           "AIDW_GEMINI_EXTENSIONS_DIR": str(root.parent / "gemini-extensions")}
+    for k in ("T3_ACP_MCP_CALL", "T3_ACP_MCP_NODE", "T3_ACP_MCP_ENTRYPOINT", "T3_ACP_MCP_ENDPOINT",
+              "T3_ACP_MCP_AUTHORIZATION"):
+        env.pop(k, None)
+    for k, v in (env_extra or {}).items():
+        if v is None:
+            env.pop(k, None)
+        else:
+            env[k] = v
     return subprocess.run([sys.executable, str(root / "aidw.py"), *args], cwd=root, env=env,
                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
 
@@ -86,8 +104,9 @@ def normalize(text: str, root: Path) -> str:
     lives, with <TMP>) in every spelling apply uses."""
     for path, mark in ((root.resolve(), "<ROOT>"), (root.resolve().parent, "<TMP>")):
         win = str(path)
+        gitbash = "/" + win[0].lower() + win[2:].replace("\\", "/")  # C:\x → /c/x (install's Git Bash forms)
         for form in (json.dumps(win)[1:-1], win, win.replace("\\", "/"), json.dumps(win.lower())[1:-1],
-                     win.lower(), win.lower().replace("\\", "/")):
+                     win.lower(), win.lower().replace("\\", "/"), gitbash):
             text = text.replace(form, mark)
     return text
 
@@ -96,25 +115,39 @@ def is_link(p: Path) -> bool:
     return p.is_symlink() or (hasattr(os.path, "isjunction") and os.path.isjunction(p))
 
 
-def snapshot(root: Path) -> dict[str, str]:
-    """{relative path: normalized content}. Links become `-> <relative target>`."""
+def snapshot(root: Path, outside: tuple[str, ...] = ()) -> dict[str, str]:
+    """{relative path: normalized content}. Links become `-> <relative target>`. `outside`: paths relative to the
+    folder above the root (the sandbox's homes), keyed `outside/<path>`. The manifest's hashes and the plugin versions
+    (content hashes over paths of this machine) become placeholders."""
     files: dict[str, str] = {}
 
-    def add(p: Path) -> None:
-        key = p.relative_to(root).as_posix()
+    def add(p: Path, key: str) -> None:
         if is_link(p):
             target = Path(os.path.realpath(p)).resolve()
             files[key + ".link"] = "-> " + target.relative_to(root.resolve()).as_posix() + "\n"
         elif p.is_dir():
             for child in sorted(p.iterdir()):
-                add(child)
-        else:
+                add(child, f"{key}/{child.name}")
+        elif not key.startswith(SKIPPED):
             files[key] = normalize(p.read_text(encoding="utf-8"), root)
 
     for name in GENERATED:
         if (root / name).exists() or is_link(root / name):
-            add(root / name)
-    return files
+            add(root / name, name)
+    for name in outside:
+        if (root.parent / name).exists():
+            add(root.parent / name, f"outside/{name}")
+    manifest = ".aidw/install-manifest.json"
+    if manifest in files:
+        data = json.loads(files[manifest])
+        data["files"] = {k: "<sha>" for k in data.get("files", {}) if not k.startswith("plugins/aidw-mods/")}
+        if "mods_version" in data:
+            data["mods_version"] = "<version>"
+        if "codex" in data:
+            data["codex"]["files"] = {k: "<sha>" for k in data["codex"].get("files", {})}
+        files[manifest] = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    version = re.compile(r"\b(\d+\.\d+\.\d+)-[0-9a-f]{10}\b")
+    return {k: version.sub(r"\1-<hash>", v) for k, v in files.items()}
 
 
 def read_golden(name: str) -> dict[str, str]:
@@ -162,17 +195,25 @@ class ApplyGoldenTest(unittest.TestCase):
             self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
             self.assertEqual(snapshot(root), {}, "dry-run must not write anything")
 
-            first = run_aidw(root, "apply")
+            if mode == "headless":  # the plugin is native-only: apply writes the headless executor's inputs
+                command, outside = ("apply",), ()
+            elif provider == "codex":
+                command, outside = ("install", "--provider", "codex"), tuple(OUTSIDE["codex"])
+            else:
+                command, outside = ("install", "--skip-cli"), tuple(OUTSIDE["claude"])
+            first = run_aidw(root, *command)
             self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
-            actual = snapshot(root)
+            actual = snapshot(root, outside)
             state = "contexts/exemplo/demandas" if context else "state"
-            self.assertTrue((root / state).is_dir(), f"apply should create {state}/")
+            self.assertTrue((root / state).is_dir(), f"{command[0]} should create {state}/")
+            for old in ("CLAUDE.md", "AGENTS.md", ".mcp.json", ".claude", ".codex", ".agents"):
+                self.assertFalse((root / old).exists(), f"no project mode: {old} is not generated")
 
-            second = run_aidw(root, "apply")
+            second = run_aidw(root, *command)
             self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
-            self.assertEqual(snapshot(root), actual, "apply is not idempotent")
+            self.assertEqual(snapshot(root, outside), actual, f"{command[0]} is not idempotent")
             for word in ("created", "updated", "removed", "linked"):
-                self.assertNotIn(f"[ok]    {word}", second.stdout, "the 2nd apply should change nothing")
+                self.assertNotIn(f"[ok]    {word}", second.stdout, f"the 2nd {command[0]} should change nothing")
 
         if UPDATE:
             write_golden(name, actual)
@@ -180,7 +221,7 @@ class ApplyGoldenTest(unittest.TestCase):
         expected = read_golden(name)
         self.assertTrue(expected, f"no reference for {name}: run `python tests/test_apply.py --update`")
         if expected != actual:
-            self.fail(f"apply output changed in {name}:\n{diff_report(expected, actual)}\n\n"
+            self.fail(f"generated output changed in {name}:\n{diff_report(expected, actual)}\n\n"
                       "If the change is intentional: python tests/test_apply.py --update")
 
     def test_claude_native_context(self) -> None:
@@ -227,38 +268,29 @@ class OrchestratorReferenceTest(unittest.TestCase):
             self.assertTrue(any("reference name 'etapa'" in e for e in rep.errors), rep.errors)
 
     def test_agents_and_variants(self) -> None:
-        """Flow v3 (decision, 2026-10-23): no levels; each agent on its default and only the routing.toml
-        exceptions (go down on a re-review, go up when the result made no sense, the survey's explorer); nothing above
-        high; the api, bugs and security agents are gone; on Codex, each model's equivalent by tier."""
-        expected = {  # role: {variant: model/effort}
-            "planner": {"planner": "sonnet/high", "planner-medium": "sonnet/medium"},
-            "explorer": {"explorer": "haiku/low", "explorer-sonnet-medium": "sonnet/medium",
-                         "explorer-sonnet-high": "sonnet/high"},
-            "coder": {"coder": "sonnet/high", "coder-medium": "sonnet/medium", "coder-opus-medium": "opus/medium"},
-            "reviewer": {"reviewer": "sonnet/high", "reviewer-medium": "sonnet/medium", "reviewer-low": "sonnet/low"},
-            "qa": {"qa": "sonnet/medium", "qa-high": "sonnet/high"},
-            "documenter": {"documenter": "haiku/medium"},
-        }
+        """Plan v4 (F4): 6 base agents (no variant duplicate files); per-delegation tier/effort matrix with floors
+        in routing.toml; on Codex, three distinct tiers."""
+        expected_roles = {"planner", "explorer", "researcher", "coder", "reviewer", "qa", "documenter"}
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
             root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             aidw = load_aidw(root)
             rep = aidw.Report(quiet=True)
             b = aidw.build(aidw.load_config(), aidw.load_catalog(), rep)
             self.assertEqual(rep.errors, [])
-            self.assertEqual(set(b["resolved"]) - {"orchestrator"}, set(expected), "api, bugs and security are gone")
-            for role, variants in expected.items():
-                got = {n: f"{v['model']['key']}/{v['effort']}" for n, v in b["resolved"][role]["variants"].items()}
-                self.assertEqual(got, variants, role)
-                for n, v in b["resolved"][role]["variants"].items():
-                    if n != b["resolved"][role]["name"]:
-                        self.assertTrue(v["when"], f"{n}: the exception says when it applies")
-            efforts = {v["effort"] for a in b["resolved"].values() for v in a.get("variants", {}).values()}
-            self.assertFalse(efforts & {"xhigh", "max"}, "nothing above high")
+            self.assertEqual(set(b["resolved"]) - {"orchestrator"}, expected_roles, "api, bugs and security are gone")
+            self.assertEqual(aidw.variant_cells(b["resolved"]), {r: [r] for r in expected_roles},
+                             "only the 7 base agents exist")
+            plug = aidw.build_plugin(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))
+            agent_files = [k for k in plug["files"] if "/agents/" in k]
+            self.assertEqual(len(agent_files), 7, f"7 agent files in plugin, not 14: {agent_files}")
+            codex_inst = aidw.build_codex_install(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))
+            codex_roles = [p.name for p in codex_inst["files"] if p.suffix == ".toml"]
+            self.assertEqual(len(codex_roles), 7, f"7 Codex role files, not 14: {codex_roles}")
             orq = b["orchestrator_md"]
             self.assertIn("## Agents and effort", orq)
-            self.assertIn("`reviewer-medium` — re-review of only the fixes", orq)
-            self.assertNotIn("Effort per task", orq)
-            self.assertNotIn("Level:", orq)
+            self.assertIn("route --role <role>", orq)
+            self.assertIn("`top` medium", orq)
+            self.assertIn("`mid` high", orq)
             cat = aidw.load_catalog()
             tiers = {t: aidw.tier_model(cat, "codex", t) for t in ("top", "mid", "fast")}
             self.assertEqual(len(set(tiers.values())), 3, f"three tiers on Codex: {tiers}")
@@ -292,21 +324,6 @@ class OrchestratorReferenceTest(unittest.TestCase):
         self.assertEqual(aidw.systems_mode({"agents": {"qa": {"systems": "full"}}}, "qa"), "full")
         self.assertEqual(aidw.systems_mode({"agents": {"coder": {"systems": "none"}}}, "coder"), "none")
 
-    def test_config_with_removed_agents(self) -> None:
-        """A config from before flow v3 with [agents.api-db] and [agents.bug-hunter]: a warning, not an error, and
-        they are not generated."""
-        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
-            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
-            cfg_file = root / "aidw.config.toml"
-            cfg_file.write_text(cfg_file.read_text(encoding="utf-8") + '\n[agents.api-db]\nenabled = true\n'
-                                '\n[agents.bug-hunter]\nenabled = true\n', encoding="utf-8")
-            aidw = load_aidw(root)
-            rep = aidw.Report(quiet=True)
-            b = aidw.build(aidw.load_config(), aidw.load_catalog(), rep)
-            self.assertEqual(rep.errors, [])
-            self.assertNotIn("api-db", b["resolved"])
-            self.assertTrue(any("[agents.api-db]" in w for w in rep.warnings), rep.warnings)
-
     def test_settings_lose_only_what_aidw_wrote(self) -> None:
         """The orchestrator's model is the chat's: apply removes `model`/`effortLevel` only when they are the value it
         wrote itself before; the user's choice and the other keys stay."""
@@ -331,41 +348,26 @@ class OrchestratorReferenceTest(unittest.TestCase):
             aidw.sync_claude_settings(managed, {**managed}, False, aidw.Report(quiet=True))
             self.assertEqual(json.loads(aidw.CLAUDE_SETTINGS.read_text(encoding="utf-8"))["model"], "opus")
 
-    def test_old_config_gets_the_new_agents(self) -> None:
-        """A config with [agents.*] from before the planner and the explorer: both come with the default and the
-        orchestrator delegates the exploration to the explorer."""
-        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
-            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
-            cfg_file = root / "aidw.config.toml"
-            text = cfg_file.read_text(encoding="utf-8")
-            text = re.sub(r"\[agents\.(planner|explorer)\]\n(?:(?!\n\[).)*\n", "", text, flags=re.S)
-            self.assertNotIn("[agents.planner]", text)
-            cfg_file.write_text(text, encoding="utf-8")
-            aidw = load_aidw(root)
-            rep = aidw.Report(quiet=True)
-            b = aidw.build(aidw.load_config(), aidw.load_catalog(), rep)
-            self.assertEqual(rep.errors, [])
-            self.assertEqual(b["resolved"]["explorer"]["model"]["key"], "haiku")
-            self.assertEqual(b["resolved"]["planner"]["model"]["key"], "sonnet")
-            self.assertEqual(b["resolved"]["planner"]["effort"], "high")
-            self.assertIn("the `explorer` agent", b["orchestrator_md"])
-            self.assertIn("`coder-medium`", b["orchestrator_md"], "the small-fix exception")
-            cat = aidw.load_catalog()
-            self.assertEqual(aidw.equivalent_model(cat, "opus", "codex"), aidw.tier_model(cat, "codex", "top"))
-            self.assertEqual(aidw.equivalent_model(cat, "haiku", "codex"), aidw.tier_model(cat, "codex", "fast"))
-            self.assertEqual(aidw.equivalent_model(cat, "sonnet", "claude"), "sonnet")
 
-    def test_old_names_still_read(self) -> None:
-        """PR 2 (English identifiers): a config and a context written with the old Portuguese names keep working —
-        old core skill names in [agents.*], old workflow names in [workflows.by_type] and a context workflow file
-        with an old name replacing the new core one."""
+class MigrateTest(unittest.TestCase):
+    """`aidw.py migrate`: the one-shot migration of the old names (config, context, demand folders and the Codex
+    leftovers). A dry run changes nothing, --apply writes, a second run has nothing to do; afterwards everything is
+    read by its current name only."""
+
+    def test_migrate(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
-            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            wt = WorktreeTest()
+            # an old config: old core skill name, roles removed in flow v3, no planner and no explorer
             cfg_file = root / "aidw.config.toml"
             text = cfg_file.read_text(encoding="utf-8")
-            self.assertIn('skills = ["to-spec", "verify-premise"]', text)
-            cfg_file.write_text(text.replace('skills = ["to-spec", "verify-premise"]',
-                                             'skills = ["to-spec", "verificar-premissa"]', 1), encoding="utf-8")
+            self.assertNotIn("[agents.planner]", text)
+            text += ('\n[agents.orchestrator]\nenabled = true\nskills = [\n  "to-spec",\n  "verificar-premissa",\n'
+                     '  "preparar-worktree",\n]\n')
+            cfg_file.write_text(text + '\n[agents.api-db]\nenabled = true\n\n[agents.bug-hunter]\nenabled = true\n',
+                                encoding="utf-8")
+            # an old context: old workflow names, and a workflow file with an old name
             ctx_dir = root / "contexts" / "exemplo"
             toml = ctx_dir / "context.toml"
             toml.write_text(toml.read_text(encoding="utf-8") + '\n[workflows]\nby_type = { "Bug" = "desenvolvimento", '
@@ -374,22 +376,140 @@ class OrchestratorReferenceTest(unittest.TestCase):
             (ctx_dir / "workflows" / "levantamento.yaml").write_text(
                 "name: levantamento\ndescription: Old-name survey of the context.\nsteps:\n"
                 "  - id: explore\n    agent: explorer\n", encoding="utf-8")
+            # an old demand: Portuguese file names, old steps, the Level column, SEM_ETAPA, prints-ux
+            demand = ctx_dir / "demandas" / "us-9"
+            demand.mkdir(parents=True)
+            (demand / "exploracao-rota.md").write_text(
+                "# Exploração\n\n## Q1 onde\n- fato\n\n## Base de conhecimento\n- novo → [[sistema-a]]: rota X — `a.cs:1`\n",
+                encoding="utf-8")
+            (demand / "plano-us-9.md").write_text(
+                "# Plano v1\n\n## Decisões tomadas\n| 1 | Tema | Decisão | usuário, 2026-10-23 |\n\n## Objetivo\nx\n",
+                encoding="utf-8")
+            (demand / "plano-us-9-v1.md").write_text("## Decisões tomadas\nvelha\n", encoding="utf-8")
+            (demand / "plano-testes-us-9.md").write_text("# Plano de testes\n", encoding="utf-8")
+            (demand / "triagem-plano-us-9-r1.md").write_text("| ID | Decisão |\n", encoding="utf-8")
+            (demand / "aprendizados-us-9.md").write_text("- decisão do Tech Lead → [[sistema-a]]\n", encoding="utf-8")
+            (demand / "resumo-us-9.md").write_text("# Resumo\n\n## Conhecimento\n- `sistemas/sistema-a.md` — núcleo\n",
+                                                   encoding="utf-8")
+            (demand / "metricas.md").write_text(
+                "# Métricas\n\n| Data | Agente | Nível | Modelo | Effort | Label | State | Turnos | Duração | Tokens entrada "
+                "| Tokens saída | Custo | Limites |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+                "| 2026-09-28 | revisor | padrao | sonnet | high | plano-r1 | ok | 17 | 278s | 103,974 | — | — | — |\n"
+                "\n## Base de conhecimento\n- nunca colhido\n", encoding="utf-8")
+            (demand / "metricas-orquestrador.md").write_text("| SEM_ETAPA | 1 | 2s | 3 | 4 | 5 | 6 | — |\n",
+                                                             encoding="utf-8")
+            (demand / "prints-ux").mkdir()
+            (demand / "tarefa-a.md").write_text("old\n", encoding="utf-8")
+            (demand / "task-a.md").write_text("new\n", encoding="utf-8")  # both: a conflict, nothing is lost
+            (demand / "tarefa-coder-e1.md").write_text(
+                "Task: `plano-us-9.md`, delivery E1 (see exploracao-rota.md, prints-ux/a.png); not plano-us-9-v2.md; "
+                "tarefa-a.md\n", encoding="utf-8")
+            (demand / "demand.json").write_text(json.dumps(
+                {"id": "us-9", "context": "exemplo", "status": "active", "step": "TICKETS", "mode": "auto",
+                 "history": [{"step": "SPEC", "at": "a"}, {"step": "TICKETS", "at": "b"}], "repos": []}),
+                encoding="utf-8")
+            # leftovers of an old Codex install: the profile (old mark) and the AiDW group in hooks.json
+            home = tmp / "codex-home"
+            home.mkdir()
+            user_hook = {"hooks": [{"type": "command", "command": "echo my-hook"}]}
+            guard = {"matcher": "apply_patch|Bash|mcp__.*",
+                     "hooks": [{"type": "command", "command": f'python "{root.as_posix()}/aidw_guard.py"'}]}
+            (home / "hooks.json").write_text(json.dumps({"hooks": {"Stop": [user_hook], "PreToolUse": [guard]}}),
+                                             encoding="utf-8")
+            (home / "aidw.config.toml").write_text("# Gerado por aidw.py install — perfil antigo\n", encoding="utf-8")
+
+            def tree() -> dict[str, bytes]:
+                return {p.as_posix(): p.read_bytes() for base in (ctx_dir, home) for p in sorted(base.rglob("*"))
+                        if p.is_file()} | {"cfg": cfg_file.read_bytes()}
+
+            before = tree()
+            dry = run_aidw(root, "migrate")
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            for line in ("skill verificar-premissa → verify-premise", "skill preparar-worktree → prepare-worktree", "[agents.api-db] removed",
+                         "[agents.bug-hunter] removed", "[agents.planner] added", "[agents.explorer] added",
+                         "workflow desenvolvimento → development", "workflow levantamento → survey",
+                         "levantamento.yaml → survey.yaml", "resumo-us-9.md → summary-us-9.md",
+                         "plano-us-9-v1.md → plan-us-9-v1.md", "plano-testes-us-9.md → test-plan-us-9.md",
+                         "triagem-plano-us-9-r1.md → triage-plan-us-9-r1.md", "metricas.md → metrics.md",
+                         "metricas-orquestrador.md → orchestrator-metrics.md", "prints-ux → ux-screenshots",
+                         "step TICKETS → PLAN_APPROVAL", "history step SPEC → PLAN", "session mode removed",
+                         "Level column removed", "SEM_ETAPA → NO_STEP", "old AiDW profile removed",
+                         "old AiDW hooks removed", "task-a.md already exists", "run `python aidw.py migrate --apply`",
+                         "tarefa-coder-e1.md: 3 reference(s) to renamed files updated"):
+                self.assertIn(line, dry.stdout)
+            self.assertEqual(tree(), before, "a dry run writes nothing")
+            self.assertFalse((demand / "ux-screenshots").exists())
+
+            code, done = wt.aidw_json(root, "migrate", "--apply", "--json")
+            self.assertEqual((code, done["apply"], done["ok"]), (1, True, False), done)
+            self.assertIn("conflicts", done["error"])
+            self.assertEqual(tree(), before, "a conflict blocks every write, including the config")
+            self.assertFalse((root / "aidw.config.toml.before-migrate.bak").exists())
+
+            (demand / "tarefa-a.md").unlink()
+            old_config = cfg_file.read_text(encoding="utf-8")
+            code, done = wt.aidw_json(root, "migrate", "--apply", "--json")
+            self.assertEqual((code, done["apply"], done["ok"]), (0, True, True), done)
+            backup = root / "aidw.config.toml.before-migrate.bak"
+            self.assertEqual(backup.read_text(encoding="utf-8"), old_config,
+                             "the config before removed role blocks remains recoverable")
             aidw = load_aidw(root)
             cfg = aidw.load_config()
-            self.assertIn("verify-premise", cfg["agents"]["planner"]["skills"])
+            self.assertNotIn("api-db", cfg["agents"])
+            self.assertEqual(cfg["agents"]["orchestrator"]["skills"], ["to-spec", "verify-premise", "prepare-worktree"])
+            self.assertIn("verify-premise", cfg["agents"]["planner"]["skills"], "the planner comes with the default")
             rep = aidw.Report(quiet=True)
             b = aidw.build(cfg, aidw.load_catalog(), rep)
             self.assertEqual(rep.errors, [])
+            self.assertEqual(b["resolved"]["explorer"]["model"]["key"], "haiku")
+            self.assertEqual(b["resolved"]["planner"]["model"]["key"], "sonnet")
+            self.assertEqual(b["resolved"]["planner"]["effort"], "high")
             orq = b["orchestrator_md"]
+            self.assertIn("the `explorer` agent", orq)
+            self.assertIn("route --role <role>", orq, "per-delegation routing table in the prompt")
             self.assertIn("- Bug → `development`", orq)
             self.assertIn("- Estimate → `survey`", orq)
-            self.assertIn("Old-name survey of the context.", orq, "the context's old-name file replaces the core one")
-            self.assertEqual(aidw.modern_name("workflow", "desenvolvimento"), "development")
-            self.assertEqual(aidw.legacy_names("file", "metrics.md"), ("metrics.md", "metricas.md"))
-            self.assertEqual(aidw.artifact_kind("roteiro-testes-us-1.md"), "test-script-")
-            self.assertEqual(aidw.artifact_kind("plano-testes-us-1.md"), "test-plan-")
+            self.assertIn("Old-name survey of the context.", orq, "the renamed context file replaces the core one")
+            self.assertFalse((ctx_dir / "workflows" / "levantamento.yaml").exists())
+            state = json.loads((demand / "demand.json").read_text(encoding="utf-8"))
+            self.assertEqual((state["step"], [h["step"] for h in state["history"]], "mode" in state),
+                             ("PLAN_APPROVAL", ["PLAN", "PLAN_APPROVAL"], False))
+            metrics = (demand / "metrics.md").read_text(encoding="utf-8")
+            self.assertIn("| Data | Agente | Modelo | Effort |", metrics)
+            self.assertIn("| 2026-09-28 | revisor | sonnet | high | plano-r1 | ok | 17 | 278s | 103,974 |", metrics)
+            self.assertIn("|---|---|---|---|---|---|---|---|---|---|---|---|\n", metrics)
+            self.assertIn("| NO_STEP | 1 |", (demand / "orchestrator-metrics.md").read_text(encoding="utf-8"))
+            self.assertTrue((demand / "ux-screenshots").is_dir())
+            self.assertEqual((demand / "task-coder-e1.md").read_text(encoding="utf-8"),
+                             "Task: `plan-us-9.md`, delivery E1 (see exploration-rota.md, ux-screenshots/a.png); not "
+                             "plano-us-9-v2.md; tarefa-a.md\n", "only the exact names of what was renamed change")
+            self.assertFalse((demand / "tarefa-a.md").exists(), "the settled old name is gone")
+            self.assertEqual((demand / "task-a.md").read_text(), "new\n")
+            self.assertFalse((home / "aidw.config.toml").exists(), "the old AiDW profile goes (old Portuguese mark)")
+            self.assertEqual(json.loads((home / "hooks.json").read_text(encoding="utf-8")),
+                             {"hooks": {"Stop": [user_hook]}}, "only the AiDW group goes; the user's hook stays")
+
+            code, again = wt.aidw_json(root, "migrate", "--json")
+            self.assertEqual(again["changes"], [], "idempotent after every conflict is settled")
+            self.assertIn("nothing to migrate", run_aidw(root, "migrate").stdout)
+
+            # after the migration, the demand is read by the current names
+            out = run_aidw(root, "kb", "collect", "us-9")
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            text = (demand / "collect-us-9.md").read_text(encoding="utf-8")
+            for expected in ("## exploration-rota.md", "rota X", "usuário, 2026-10-23", "decisão do Tech Lead",
+                             "(notes cited by the summary)", "núcleo"):
+                self.assertIn(expected, text)
+            for absent in ("## Q1", "velha", "nunca colhido"):
+                self.assertNotIn(absent, text)
+            self.assertEqual(aidw.artifact_kind("test-plan-us-1.md"), "test-plan-")
             self.assertEqual(aidw.artifact_kind("plan-us-1.md"), "plan-")
+            self.assertIsNone(aidw.artifact_kind("plano-us-1.md"), "old names are not read any more")
             self.assertTrue(aidw.is_generated("<!-- Gerado por aidw.py apply -->"), "the old mark is still cleaned up")
+            cat = aidw.load_catalog()
+            self.assertEqual(aidw.equivalent_model(cat, "opus", "codex"), aidw.tier_model(cat, "codex", "top"))
+            self.assertEqual(aidw.equivalent_model(cat, "haiku", "codex"), aidw.tier_model(cat, "codex", "fast"))
+            self.assertEqual(aidw.equivalent_model(cat, "sonnet", "claude"), "sonnet")
 
 
 class LanguageTest(unittest.TestCase):
@@ -426,11 +546,11 @@ class LanguageTest(unittest.TestCase):
             self.assertIn("task files) in Portuguese (Brazil) (`pt-BR`)", b["orchestrator_md"],
                           "the context without `language` inherits the UI language")
             plug = aidw.build_plugin(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))
-            for skill in ("exit", "diff"):
-                self.assertIn("Portuguese (Brazil)", plug["files"][f"plugins/aidw/skills/{skill}/SKILL.md"].decode("utf-8"))
-            go = plug["files"]["plugins/aidw/skills/go/SKILL.md"].decode("utf-8")
+            for mode in ("exit", "diff"):
+                self.assertIn("Portuguese (Brazil)", plug["files"][f"plugins/aidw/skills/aidw/modes/{mode}.md"].decode("utf-8"))
+            go = plug["files"]["plugins/aidw/skills/aidw/SKILL.md"].decode("utf-8")
             self.assertIn("talk to the user in Portuguese (Brazil)", go)
-            show = run_aidw(root, "show")
+            show = run_aidw(root, "status", "--agents")
             self.assertIn("Language: UI Portuguese (Brazil) (`pt-BR`); demand artifacts Portuguese (Brazil) (`pt-BR`) "
                           "(inherited from the UI)", show.stdout)
 
@@ -449,8 +569,8 @@ class LanguageTest(unittest.TestCase):
             toml = codex / "contexts" / "exemplo" / "context.toml"
             toml.write_text(toml.read_text(encoding="utf-8").replace(
                 'description = "', 'language = "es"\ndescription = "', 1), encoding="utf-8")
-            self.assertEqual(run_aidw(codex, "apply").returncode, 0)
-            role = next((codex / ".codex" / "agents").glob("*.toml")).read_text(encoding="utf-8")
+            self.assertEqual(run_aidw(codex, "install", "--provider", "codex").returncode, 0)
+            role = next((codex.parent / "codex-home" / "agents").glob("aidw-*.toml")).read_text(encoding="utf-8")
             self.assertIn("write your reports in Spanish", role, "Codex agent definitions too")
 
             # context create: the AiDW language by default, or --language; an invalid tag is refused
@@ -502,23 +622,31 @@ class InstallTest(unittest.TestCase):
             self.assertIn(".claude-plugin/marketplace.json", files)
             self.assertIn(f"{base}/agents/coder.md", files)
             self.assertIn(f"{base}/skills/skill-exemplo/SKILL.md", files)
-            orq = files[f"{base}/skills/go/SKILL.md"].decode("utf-8")
+            orq = files[f"{base}/skills/aidw/SKILL.md"].decode("utf-8")
+            go = files[f"{base}/skills/aidw/modes/go.md"].decode("utf-8")
             self.assertIn("disable-model-invocation: true", orq)
-            self.assertIn("`aidw:coder", orq, "effort table with the plugin name")
+            self.assertIn("`aidw:coder", go, "effort table with the plugin name")
             self.assertIn(f'python "{root.as_posix()}/aidw.py" record', orq, "aidw.py by absolute path")
-            self.assertIn(f"{(root / '.aidw' / 'marketplace' / base / 'reference').as_posix()}/etapa.md", orq)
+            self.assertIn(f"{(root / '.aidw' / 'marketplace' / base / 'reference').as_posix()}/etapa.md", go)
             self.assertIn("[AiDW]", files[f"{base}/agents/coder.md"].decode("utf-8"))
             exemplo = files[f"{base}/skills/skill-exemplo/SKILL.md"].decode("utf-8")
             self.assertIn("[AiDW]", exemplo)
             self.assertIn("\nuser-invocable: false\n---", exemplo, "flow skill out of the / menu")
             done = files[f"{base}/skills/done/SKILL.md"].decode("utf-8")
             self.assertIn("disable-model-invocation: true", done, "/aidw:done only when the user calls it")
+            self.assertNotIn("user-invocable", done, "a command of its own: stays in the / menu")
+            for mode_skill in ("knowledge", "context", "suporte-exemplo"):  # modes of /aidw, out of the / menu
+                self.assertIn("\nuser-invocable: false\n", files[f"{base}/skills/{mode_skill}/SKILL.md"].decode("utf-8"))
+            self.assertEqual(sorted(k.split("/")[3] for k in files if k.startswith(f"{base}/skills/")
+                                    and k.endswith("/SKILL.md") and "user-invocable: false"
+                                    not in files[k].decode("utf-8")), ["aidw", "done", "list"],
+                             "the / menu: /aidw, /aidw:list and /aidw:done")
             self.assertIn(f'python "{root.as_posix()}/aidw.py" context check', done)
             self.assertIn("aidw.py\" session unbind", done, "done takes the session out of the mode without the hook")
-            self.assertIn("session unbind", files[f"{base}/skills/exit/SKILL.md"].decode("utf-8"))
-            self.assertNotIn("user-invocable", done, "aidw: admin is a user command")
+            self.assertIn("session unbind", files[f"{base}/skills/aidw/modes/exit.md"].decode("utf-8"))
             self.assertNotIn("user-invocable", orq)
-            self.assertIn("session bind", orq, "go turns the mode on without the hook")
+            self.assertIn("session bind --mode <mode>", orq, "the router turns the mode on without the hook")
+            self.assertIn("`/aidw suporte-exemplo <número do chamado>`", orq, "a context's mode is offered")
             self.assertNotIn("aidw: admin", done)
             data = json.loads(settings.read_text(encoding="utf-8"))
             self.assertEqual(data["theme"], "dark")
@@ -610,9 +738,18 @@ class WorktreeTest(unittest.TestCase):
         (repo / "node_modules" / "lib" / "index.js").write_text("// dependency\n", encoding="utf-8")
         return repo
 
-    def aidw_json(self, root: Path, *args: str, stdin: str | None = None) -> tuple[int, dict | str]:
+    def aidw_json(self, root: Path, *args: str, stdin: str | None = None,
+                  env_extra: dict | None = None) -> tuple[int, dict | str]:
         env = {**os.environ, "PYTHONIOENCODING": "utf-8", "CLAUDE_CONFIG_DIR": str(root.parent / "claude-home"),
                "CODEX_HOME": str(root.parent / "codex-home"), "AIDW_CODEX_SKILLS_DIR": str(root.parent / "agents-skills")}
+        for k in ("T3_ACP_MCP_CALL", "T3_ACP_MCP_NODE", "T3_ACP_MCP_ENTRYPOINT", "T3_ACP_MCP_ENDPOINT",
+                  "T3_ACP_MCP_AUTHORIZATION"):
+            env.pop(k, None)
+        for k, v in (env_extra or {}).items():
+            if v is None:
+                env.pop(k, None)
+            else:
+                env[k] = v
         proc = subprocess.run([sys.executable, str(root / "aidw.py"), *args], cwd=root, env=env, input=stdin,
                               capture_output=True, text=True, encoding="utf-8", timeout=120)
         try:
@@ -933,12 +1070,12 @@ class WorktreeTest(unittest.TestCase):
             manifest.write_text(json.dumps({"plugins": ["aidw@aidw-local"], "context": "exemplo", "codex": {"files": {}}}),
                                 encoding="utf-8")
             code, out = self.aidw_json(root, "open", "--demand", "us-1", "--print")
-            self.assertIn('"/aidw:go us-1"', out)
+            self.assertIn('"/aidw:aidw go us-1"', out)
             self.assertIn("--add-dir", out)
             code, out = self.aidw_json(root, "open", "--demand", "us-1", "--provider", "codex", "--print")
             self.assertIn("--enable multi_agent_v2", out)
             self.assertNotIn("--profile", out, "on Codex AiDW installs no profile")
-            self.assertIn('"$aidw-go us-1"', out)
+            self.assertIn('"$aidw go us-1"', out)
             code, out = self.aidw_json(root, "open", "--demand", "us-1", "--no-orchestrate", "--print")
             self.assertNotRegex(out, r"(:|aidw-)go\b")
             code, out = self.aidw_json(root, "open", "--demand", "us-9", "--print")
@@ -1062,9 +1199,513 @@ class WorktreeTest(unittest.TestCase):
             self.assertIn("could not check", err["error"])
             self.assertTrue(path.is_dir(), "a git failure never removes the worktree")
 
+    def test_worktree_list_handles_broken_worktree_error(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            broken_dir = tmp / "wt" / "us-broken" / "App"
+            broken_dir.mkdir(parents=True)
+            reg_file = root / "contexts" / "exemplo" / "demandas"
+            # state/worktrees.json lives under ROOT / state / worktrees.json
+            state_dir = root / "state"
+            state_dir.mkdir(parents=True, exist_ok=True)
+            (state_dir / "worktrees.json").write_text(json.dumps({
+                "worktrees": [{
+                    "demand": "us-broken", "repo": str(tmp / "repos" / "App"),
+                    "path": broken_dir.as_posix(), "branch": "feature/broken",
+                    "base": "origin/main", "links": [], "outside_links": [],
+                    "status": "active", "context": "exemplo", "layout": "demanda",
+                }]
+            }), encoding="utf-8")
+            proc = run_aidw(root, "worktree", "list")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("us-broken", proc.stdout)
+            self.assertIn("could not check", proc.stdout)
+
+    def t3_mock(self, tmp: Path, projects: list) -> tuple[Path, Path]:
+        """A T3 MCP bridge (`T3_ACP_MCP_CALL`) over a JSON file: project list/create/update."""
+        state = tmp / "t3-projects.json"
+        state.write_text(json.dumps({"projects": projects}), encoding="utf-8")
+        mock_py = tmp / "mock_t3_mcp.py"
+        mock_py.write_text(
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            f"state_path = Path({repr(str(state))})\n"
+            "req = json.loads(sys.stdin.read())\n"
+            "name, args = req['name'], req.get('arguments') or {}\n"
+            "data = json.loads(state_path.read_text(encoding='utf-8'))\n"
+            "if name == 't3_project_list':\n"
+            "    out = data\n"
+            "elif name == 't3_project_create':\n"
+            "    pid = 'proj-' + str(len(data['projects']) + 1)\n"
+            "    data['projects'].append({'id': pid, 'title': args['title'], 'workspaceRoot': args['workspaceRoot'],\n"
+            "                             'trackedFolders': args.get('trackedFolders', [])})\n"
+            "    state_path.write_text(json.dumps(data), encoding='utf-8')\n"
+            "    out = {'projectId': pid}\n"
+            "elif name == 't3_project_update':\n"
+            "    for p in data['projects']:\n"
+            "        if p['id'] == args['projectId']:\n"
+            "            p['trackedFolders'] = args['trackedFolders']\n"
+            "    state_path.write_text(json.dumps(data), encoding='utf-8')\n"
+            "    out = {'ok': True}\n"
+            "else:\n"
+            "    raise SystemExit(1)\n"
+            "print(json.dumps({'content': [], 'structuredContent': out, 'isError': False}))\n",
+            encoding="utf-8")
+        if os.name == "nt":
+            mock_cmd = tmp / "mock_t3_mcp.cmd"
+            mock_cmd.write_text(f'@echo off\r\n"{sys.executable}" "{mock_py}" %*\r\n', encoding="utf-8")
+        else:
+            mock_cmd = mock_py
+            os.chmod(mock_cmd, 0o755)
+        return mock_cmd, state
+
+    def t3_env(self, tmp: Path, mock: Path | None, thread: str = "th-1") -> dict:
+        userdata = tmp / "t3-userdata"
+        userdata.mkdir(exist_ok=True)
+        (userdata / "environment-id").write_text("env-1\n", encoding="utf-8")
+        return {"T3CODE_THREAD_ID": thread, "AIDW_T3_USERDATA": str(userdata),
+                "AIDW_T3_WORKTREES": str(tmp / "t3wt"), "T3_ACP_MCP_CALL": str(mock) if mock else None}
+
+    def add_system(self, root: Path, *repos: Path) -> None:
+        with open(root / "contexts" / "exemplo" / "context.toml", "a", encoding="utf-8") as f:
+            f.write(f'\n[systems.app]\nname = "App"\nrepos = [{", ".join(json.dumps(r.as_posix()) for r in repos)}]\n')
+
+    def test_t3_context_project(self) -> None:
+        """`t3 project`: creates the context project (plain root, repositories + demand folder, never the context
+        root), updates it preserving the user's entries, prunes the old demand worktrees from the current project and,
+        without the ACP bridge, prints the exact MCP action."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            repo = self.make_repo(tmp)
+            self.add_system(root, repo)
+            ctx_dir = root / "contexts" / "exemplo"
+            demands = ctx_dir / "demandas"
+            stale = tmp / "wt" / "us-1" / "Aplicação"
+            mock, state = self.t3_mock(tmp, [{"id": "proj-aidw", "title": "AiDW", "workspaceRoot": str(root),
+                                              "trackedFolders": [{"path": str(stale), "name": "us-1/Aplicação"},
+                                                                 {"path": str(tmp / "mine"), "name": "mine"}]}])
+            env = self.t3_env(tmp, mock)
+            code, res = self.aidw_json(root, "t3", "project", "--json", env_extra=env)
+            self.assertEqual(code, 0, res)
+            self.assertTrue(res["created"], res)
+            projects = json.loads(state.read_text(encoding="utf-8"))["projects"]
+            ctx_proj = projects[1]
+            self.assertEqual((ctx_proj["title"], ctx_proj["workspaceRoot"]),
+                             ("exemplo", os.path.normpath(str(tmp / "wt" / ".t3-exemplo"))))
+            self.assertTrue((tmp / "wt" / ".t3-exemplo").is_dir(), "the plain root folder is created")
+            self.assertEqual(ctx_proj["trackedFolders"], [{"path": os.path.normpath(str(repo)), "name": "Aplicação"},
+                                                          {"path": os.path.normpath(str(demands)), "name": "demandas"}])
+            self.assertEqual(projects[0]["trackedFolders"], [{"path": str(tmp / "mine"), "name": "mine"}],
+                             "the old demand worktree leaves the current project; the user's entry stays")
+            saved = json.loads((root / "state" / "t3-projects.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["exemplo"]["id"], ctx_proj["id"])
+
+            data = json.loads(state.read_text(encoding="utf-8"))
+            data["projects"][1]["trackedFolders"] = [
+                {"path": str(tmp / "extra"), "name": "extra", "discovered": True},
+                {"path": str(ctx_dir), "name": "exemplo"}]
+            state.write_text(json.dumps(data), encoding="utf-8")
+            code, res = self.aidw_json(root, "t3", "project", "--json", env_extra=env)
+            self.assertEqual((code, res["created"]), (0, False), res)
+            folders = json.loads(state.read_text(encoding="utf-8"))["projects"][1]["trackedFolders"]
+            self.assertEqual([f["name"] for f in folders], ["extra", "Aplicação", "demandas"],
+                             "keeps the user's entry, drops the context root, adds what is missing")
+            self.assertNotIn(os.path.normpath(str(ctx_dir)), [os.path.normpath(f["path"]) for f in folders])
+            self.assertEqual(folders[0], {"path": str(tmp / "extra"), "name": "extra"})
+            code, res = self.aidw_json(root, "t3", "project", "--json", env_extra=env)
+            self.assertEqual((res["added"], res["removed"]), ([], []), "idempotent")
+
+            proc = run_aidw(root, "t3", "project", env_extra={**env, "T3_ACP_MCP_CALL": None})
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("[action] T3 Code:", proc.stdout)
+            self.assertIn("mcp__t3-code__t3_project_create", proc.stdout)
+            self.assertIn(json.dumps(os.path.normpath(str(demands)))[1:-1], proc.stdout)
+
+    def test_t3_launch_adopt_and_remove(self) -> None:
+        """`t3-launch` payload (branch/base as `create`, one baseRef, the explicit first steps), `adopt` in the T3
+        task folder (registration, junctions, re-point to its own base, thread link, idempotent), `session bind`
+        and `demand list` pointing to the thread, and the removal that keeps what the junctions reach."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            origin = self.make_repo(tmp)
+            repo = tmp / "clones" / "Aplicação"
+            repo.parent.mkdir(parents=True)
+            subprocess.run(["git", "clone", "-q", str(origin), str(repo)], check=True, capture_output=True)
+            (repo / "node_modules" / "lib").mkdir(parents=True)
+            (repo / "node_modules" / "lib" / "index.js").write_text("// dependency\n", encoding="utf-8")
+            front = tmp / "repos" / "Front"
+            front.mkdir(parents=True)
+            git(front, "init", "-q", "-b", "main")
+            (front / "a.txt").write_text("a\n", encoding="utf-8")
+            git(front, "add", ".")
+            git(front, "commit", "-q", "-m", "initial")
+            git(front, "checkout", "-q", "-b", "dep")
+            (front / "dep.txt").write_text("dep\n", encoding="utf-8")
+            git(front, "add", ".")
+            git(front, "commit", "-q", "-m", "dependency")
+            git(front, "checkout", "-q", "main")
+            dep_sha = git(front, "rev-parse", "dep")
+            self.add_system(root, repo, front)
+            mock, _ = self.t3_mock(tmp, [])
+            env = self.t3_env(tmp, mock)
+            self.aidw_json(root, "demand", "set", "us-12", "--status", "active", "--title", "Short title")
+
+            code, res = self.aidw_json(root, "worktree", "t3-launch", "--demand", "us-12", "--repo", str(repo),
+                                       "--repo", str(front), "--slug", "slug", "--base-for", "Front=dep",
+                                       "--json", env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertEqual(code, 0, res)
+            launch = res["launch"]
+            self.assertEqual(launch["title"], "us-12 · Short title")
+            self.assertTrue(launch["projectId"].startswith("proj-"), launch)
+            self.assertEqual(launch["workspaceStrategy"], {
+                "type": "worktree", "branch": "feature/12-slug", "baseRef": "origin/main", "startFromOrigin": True,
+                "repositories": [{"path": os.path.normpath(str(repo))}, {"path": os.path.normpath(str(front))}]})
+            self.assertNotIn("modelSelection", launch, "the model is inherited")
+            aidw_abs = (root / "aidw.py").as_posix()
+            self.assertIn(f'1) run `python "{aidw_abs}" session bind --demand us-12 --mode go`', launch["message"])
+            self.assertIn(f'2) run `python "{aidw_abs}" worktree adopt --demand us-12`', launch["message"])
+            self.assertIn("3) continue `/aidw go us-12`", launch["message"])
+            self.assertEqual([r["repoint"] for r in res["repos"]], [False, True])
+            self.assertFalse(res["already_here"])
+
+            # T3 creates the task folder: a mirror of each repository path plus an empty anchor folder
+            task = tmp / "t3wt" / "workspace" / "feature-12-slug-ab12"
+            wt_app, wt_front = task / "clones" / "Aplicação", task / "repos" / "Front"
+            git(repo, "worktree", "add", "-q", "-b", "feature/12-slug", str(wt_app), "origin/main")
+            git(front, "worktree", "add", "-q", "-b", "feature/12-slug", str(wt_front), "main")
+            (task / "wt" / ".t3-exemplo").mkdir(parents=True)
+            code, ad = self.aidw_json(root, "worktree", "adopt", "--demand", "us-12", "--path", str(wt_app), "--json",
+                                      env_extra=env)
+            self.assertEqual(code, 0, ad)
+            self.assertEqual(sorted(Path(e["path"]).name for e in ad["worktrees"]), ["Aplicação", "Front"])
+            self.assertTrue(all(e["layout"] == "t3" and e["task_root"] == task.as_posix() for e in ad["worktrees"]))
+            self.assertTrue((wt_app / "node_modules" / "lib" / "index.js").is_file(), "dependency junction")
+            self.assertEqual(git(wt_front, "rev-parse", "HEAD"), dep_sha, "re-pointed to its own base")
+            self.assertEqual(ad["t3_thread"]["link"], "t3-thread://v2/env-1/th-1")
+            demand = json.loads((root / "contexts" / "exemplo" / "demandas" / "us-12" / "demand.json")
+                                .read_text(encoding="utf-8"))
+            self.assertEqual(sorted(Path(r["path"]).name for r in demand["repos"]), ["Aplicação", "Front"])
+            code, again = self.aidw_json(root, "worktree", "adopt", "--demand", "us-12", "--path", str(wt_app),
+                                         "--json", env_extra=env)
+            self.assertEqual(code, 0, again)
+            code, lst = self.aidw_json(root, "worktree", "list", "--json")
+            self.assertEqual(len(lst["worktrees"]), 2, "adopt is idempotent")
+            self.assertEqual({w["folder"] for w in lst["worktrees"]}, {"Aplicação", "Front"})
+
+            code, here = self.aidw_json(root, "session", "bind", "--demand", "us-12", "--session", "s1", "--json",
+                                        env_extra=env)
+            self.assertTrue(here["in_workspace"], here)
+            proc = run_aidw(root, "session", "bind", "--demand", "us-12", "--session", "s2",
+                            env_extra={**env, "T3CODE_THREAD_ID": "th-2"})
+            self.assertIn("continue in t3-thread://v2/env-1/th-1", proc.stdout)
+            proc = run_aidw(root, "demand", "list", "--active")
+            self.assertIn("continue in t3-thread://v2/env-1/th-1", proc.stdout)
+            code, res = self.aidw_json(root, "worktree", "t3-launch", "--demand", "us-12", "--repo", str(repo),
+                                       "--json", env_extra=env)
+            self.assertTrue(res["already_here"], "the demand's own thread does not launch another")
+            code, res = self.aidw_json(root, "worktree", "t3-launch", "--demand", "us-12", "--repo", str(repo),
+                                       "--json", env_extra={**env, "T3CODE_THREAD_ID": "th-2"})
+            self.assertEqual(res["existing_thread"], "t3-thread://v2/env-1/th-1", "another chat gets the link")
+            self.assertNotIn("launch", res)
+
+            for r in (repo, front):
+                code, rm = self.aidw_json(root, "worktree", "remove", "us-12", "--repo", str(r), "--json")
+                self.assertEqual(code, 0, rm)
+            self.assertFalse(task.exists(), "the empty task folders (anchor included) go with the last worktree")
+            self.assertTrue((repo / "node_modules" / "lib" / "index.js").is_file(), "never deletes through a junction")
+            self.assertIn("feature/12-slug", git(repo, "branch"), "a development branch is kept")
+
+    def test_t3_pr_review(self) -> None:
+        """pr-review in T3: `review/pr-<n>` from the target, adopt brings the PR as pending changes, commit/push are
+        blocked, remove deletes the review branch; on conflict it falls back to the detached PR worktree."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            origin = tmp / "origin"
+            origin.mkdir()
+            git(origin, "init", "-q", "-b", "main")
+            (origin / "app.txt").write_text("v1\n", encoding="utf-8")
+            git(origin, "add", ".")
+            git(origin, "commit", "-q", "-m", "initial")
+            git(origin, "checkout", "-q", "-B", "feature/author")
+            (origin / "app.txt").write_text("v2\n", encoding="utf-8")
+            git(origin, "commit", "-q", "-am", "author")
+            git(origin, "checkout", "-q", "--detach", "main")
+            git(origin, "merge", "-q", "--no-ff", "-m", "PR merge", "feature/author")
+            git(origin, "update-ref", "refs/pull/1/merge", "HEAD")
+            git(origin, "checkout", "-q", "main")
+            repo = tmp / "repos" / "Aplicação"
+            repo.parent.mkdir(parents=True)
+            subprocess.run(["git", "clone", "-q", str(origin), str(repo)], check=True, capture_output=True)
+            self.add_system(root, repo)
+            mock, _ = self.t3_mock(tmp, [])
+            env = self.t3_env(tmp, mock)
+            self.aidw_json(root, "demand", "set", "us-7", "--status", "active")
+            code, res = self.aidw_json(root, "worktree", "t3-launch", "--demand", "us-7", "--repo", str(repo),
+                                       "--pr", "1", "--json", env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertEqual(code, 0, res)
+            ws = res["launch"]["workspaceStrategy"]
+            self.assertEqual((ws["branch"], ws["baseRef"]), ("review/pr-1", "origin/main"))
+            self.assertIn("--mode pr-review", res["launch"]["message"])
+            self.assertIn("worktree adopt --demand us-7 --pr 1", res["launch"]["message"])
+
+            task = tmp / "t3wt" / "workspace" / "review-pr-1-x"
+            wt = task / "repos" / "Aplicação"
+            git(repo, "worktree", "add", "-q", "-b", "review/pr-1", str(wt), "origin/main")
+            code, ad = self.aidw_json(root, "worktree", "adopt", "--demand", "us-7", "--path", str(wt), "--json",
+                                      env_extra=env)
+            self.assertEqual(code, 0, ad)
+            self.assertEqual((ad["worktrees"][0]["pr"], ad["worktrees"][0]["review"]), ("1", True))
+            self.assertEqual((wt / "app.txt").read_text(encoding="utf-8"), "v2\n", "the PR as pending changes")
+            self.assertIn("app.txt", git(wt, "diff", "--cached", "--name-only"))
+            code, again = self.aidw_json(root, "worktree", "adopt", "--demand", "us-7", "--path", str(wt), "--json",
+                                         env_extra=env)
+            self.assertEqual(code, 0, again)
+
+            for cmd in (f'git -C "{wt}" commit -m x', f'git -C "{wt}" push origin HEAD', "git push origin review/pr-1"):
+                out = self.guard(root, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(tmp),
+                                        "tool_input": {"command": cmd}})
+                self.assertIn('"deny"', out, cmd)
+                self.assertIn("review", out)
+            self.assertEqual(self.guard(root, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(tmp),
+                                               "tool_input": {"command": f'git -C "{wt}" status'}}), "")
+
+            code, rm = self.aidw_json(root, "worktree", "remove", "us-7", "--json")
+            self.assertEqual(code, 0, rm)
+            self.assertFalse(wt.exists())
+            self.assertNotIn("review/pr-1", git(repo, "branch"), "the review branch had no commits of its own")
+
+            # conflict: the review branch already changed app.txt; adopt falls back to the AiDW PR worktree
+            self.aidw_json(root, "demand", "set", "us-8", "--status", "active")
+            self.aidw_json(root, "worktree", "t3-launch", "--demand", "us-8", "--repo", str(repo), "--pr", "1",
+                           "--json", env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            task2 = tmp / "t3wt" / "workspace" / "review-pr-1-y"
+            wt2 = task2 / "repos" / "Aplicação"
+            git(repo, "worktree", "add", "-q", "-b", "review/pr-1", str(wt2), "origin/main")
+            (wt2 / "app.txt").write_text("local\n", encoding="utf-8")
+            git(wt2, "commit", "-q", "-am", "local change")
+            code, ad = self.aidw_json(root, "worktree", "adopt", "--demand", "us-8", "--path", str(wt2), "--json",
+                                      env_extra={**env, "T3CODE_THREAD_ID": "th-8"})
+            self.assertEqual(code, 0, ad)
+            self.assertEqual(ad["worktrees"], [])
+            self.assertTrue(any("fell back" in w for w in ad["warnings"]), ad["warnings"])
+            self.assertEqual(git(wt2, "status", "--porcelain"), "", "the conflicted merge was undone")
+            self.assertEqual(Path(ad["fallbacks"][0]["path"]), tmp / "wt" / "us-8" / "Aplicação")
+
+    def make_old_demand(self, root: Path, repo: Path, demand: str) -> Path:
+        code, wt = self.aidw_json(root, "worktree", "create", "--repo", str(repo), "--demand", demand, "--json")
+        self.assertEqual(code, 0, wt)
+        path = Path(wt["path"])
+        (path / "app.txt").write_text("changed\n", encoding="utf-8")
+        (path / "staged.txt").write_text("staged\n", encoding="utf-8")
+        git(path, "add", "staged.txt")
+        (path / "notes").mkdir()
+        (path / "notes" / "u.txt").write_text("untracked\n", encoding="utf-8")
+        return path
+
+    def test_t3_migrate(self) -> None:
+        """`t3-migrate`: backup (changes + untracked files, branch, HEAD), detach, launch on the same branch;
+        `adopt` restores, checks and only then removes the old worktree; idempotent; on failure the old worktree
+        stays usable and the backup stays."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            repo = self.make_repo(tmp)
+            self.add_system(root, repo)
+            mock, _ = self.t3_mock(tmp, [])
+            env = self.t3_env(tmp, mock)
+            old = self.make_old_demand(root, repo, "us-30")
+            git(old, "commit", "-q", "-m", "local commit", "--", "staged.txt")
+            (old / "staged.txt").write_text("staged v2\n", encoding="utf-8")
+            git(old, "add", "staged.txt")
+            head = git(old, "rev-parse", "HEAD")
+            code, bind = self.aidw_json(root, "session", "bind", "--demand", "us-30", "--session", "s1", "--json",
+                                        env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertTrue(bind["t3_migrate"], bind)
+            code, res = self.aidw_json(root, "worktree", "t3-launch", "--demand", "us-30", "--repo", str(repo),
+                                       "--json", env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertTrue(res["t3_migrate"], res)
+
+            code, mig = self.aidw_json(root, "worktree", "t3-migrate", "--demand", "us-30", "--json",
+                                       env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertEqual(code, 0, mig)
+            backup = Path(mig["backup"])
+            self.assertTrue(str(backup).startswith(str(root / "state" / "migrations")), backup)
+            self.assertTrue((backup / "Aplicação" / "changes.patch").stat().st_size > 0)
+            self.assertTrue((backup / "Aplicação" / "untracked" / "notes" / "u.txt").is_file())
+            manifest = json.loads((backup / "Aplicação" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual((manifest["branch"], manifest["head"]), ("feature/30", head))
+            self.assertEqual(manifest["files"], ["app.txt", "notes/u.txt", "staged.txt"])
+            self.assertEqual(git(old, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD", "the old worktree is detached")
+            self.assertEqual((old / "app.txt").read_text(encoding="utf-8"), "changed\n", "nothing lost there")
+            ws = mig["launch"]["workspaceStrategy"]
+            self.assertEqual((ws["branch"], ws["baseRef"], ws["startFromOrigin"]), ("feature/30", "feature/30", False))
+            code, mig2 = self.aidw_json(root, "worktree", "t3-migrate", "--demand", "us-30", "--json",
+                                        env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertEqual((code, mig2["backup"]), (0, mig["backup"]), "idempotent: the same backup")
+
+            task = tmp / "t3wt" / "workspace" / "feature-30-x"
+            new = task / "repos" / "Aplicação"
+            # like T3: an existing branch is never reused, it creates `feature/30-2` on the same commit
+            git(repo, "worktree", "add", "-q", "-b", "feature/30-2", str(new), "feature/30")
+            code, ad = self.aidw_json(root, "worktree", "adopt", "--demand", "us-30", "--path", str(new), "--json",
+                                      env_extra=env)
+            self.assertEqual(code, 0, ad)
+            self.assertEqual(ad["migrated"], [old.as_posix()])
+            self.assertEqual(git(new, "rev-parse", "--abbrev-ref", "HEAD"), "feature/30", "back on its own branch")
+            self.assertEqual(git(repo, "branch", "--list", "feature/30-2"), "", "the T3 copy is deleted")
+            self.assertEqual(ad["worktrees"][0]["branch"], "feature/30")
+            self.assertEqual((new / "app.txt").read_text(encoding="utf-8"), "changed\n")
+            self.assertEqual((new / "staged.txt").read_text(encoding="utf-8"), "staged v2\n")
+            self.assertEqual((new / "notes" / "u.txt").read_text(encoding="utf-8"), "untracked\n")
+            self.assertEqual(git(new, "rev-parse", "HEAD"), head, "the local commit came along")
+            self.assertFalse(old.exists(), "the old worktree goes only after the restore is checked")
+            self.assertTrue((repo / "node_modules" / "lib" / "index.js").is_file(), "never deletes through a junction")
+            self.assertTrue(backup.is_dir(), "the backup is never deleted automatically")
+            demand = json.loads((root / "contexts" / "exemplo" / "demandas" / "us-30" / "demand.json")
+                                .read_text(encoding="utf-8"))
+            self.assertEqual(demand["t3_migration"]["status"], "done")
+            code, again = self.aidw_json(root, "worktree", "adopt", "--demand", "us-30", "--path", str(new), "--json",
+                                         env_extra=env)
+            self.assertEqual((code, again["migrated"]), (0, []), again)
+            self.assertEqual((new / "app.txt").read_text(encoding="utf-8"), "changed\n")
+
+            # failure: T3 put the new worktree on another branch -> stop, keep the old one on its branch
+            old31 = self.make_old_demand(root, repo, "us-31")
+            code, mig = self.aidw_json(root, "worktree", "t3-migrate", "--demand", "us-31", "--json",
+                                       env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertEqual(code, 0, mig)
+            task31 = tmp / "t3wt" / "workspace" / "other-x"
+            wrong = task31 / "repos" / "Aplicação"
+            git(repo, "worktree", "add", "-q", "-b", "other", str(wrong), "main")
+            code, err = self.aidw_json(root, "worktree", "adopt", "--demand", "us-31", "--path", str(wrong), "--json",
+                                       env_extra={**env, "T3CODE_THREAD_ID": "th-31"})
+            self.assertEqual(code, 1, err)
+            self.assertIn("Nothing was removed", err["error"])
+            self.assertTrue(old31.is_dir())
+            self.assertEqual(git(old31, "rev-parse", "--abbrev-ref", "HEAD"), "feature/31", "back on its branch")
+            self.assertEqual((old31 / "app.txt").read_text(encoding="utf-8"), "changed\n")
+            self.assertTrue((old31 / "notes" / "u.txt").is_file())
+            self.assertTrue(Path(mig["backup"]).is_dir())
+            code, lst = self.aidw_json(root, "worktree", "list", "--json")
+            self.assertIn(old31.as_posix(), [w["path"] for w in lst["worktrees"]], "still registered")
+
+    def test_t3_migrate_multi_repo_distinct_branches(self) -> None:
+        """`t3-migrate` + `adopt` when a demand has multiple repositories on different branches."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            portal = self.make_repo(tmp)
+            api_origin = tmp / "api-origin"
+            api_origin.mkdir()
+            git(api_origin, "init", "-q", "-b", "main")
+            (api_origin / "api.txt").write_text("base\n", encoding="utf-8")
+            git(api_origin, "add", ".")
+            git(api_origin, "commit", "-q", "-m", "initial")
+            api = tmp / "repos" / "Api"
+            api.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["git", "clone", "-q", str(api_origin), str(api)], check=True, capture_output=True)
+            self.add_system(root, portal, api)
+            mock, _ = self.t3_mock(tmp, [])
+            env = self.t3_env(tmp, mock)
+
+            code, w0 = self.aidw_json(root, "worktree", "create", "--repo", str(portal), "--demand", "m-32",
+                                      "--slug", "portal", "--json")
+            self.assertEqual(code, 0, w0)
+            old_portal = Path(w0["path"])
+            (old_portal / "app.txt").write_text("portal commit\n", encoding="utf-8")
+            git(old_portal, "commit", "-q", "-am", "portal local")
+            (old_portal / "app.txt").write_text("portal dirty\n", encoding="utf-8")
+            (old_portal / "portal-extra.txt").write_text("untracked portal\n", encoding="utf-8")
+            head_portal = git(old_portal, "rev-parse", "HEAD")
+
+            code, w1 = self.aidw_json(root, "worktree", "create", "--repo", str(api), "--demand", "m-32",
+                                      "--slug", "api", "--json")
+            self.assertEqual(code, 0, w1)
+            old_api = Path(w1["path"])
+            (old_api / "api.txt").write_text("api commit\n", encoding="utf-8")
+            git(old_api, "commit", "-q", "-am", "api local")
+            (old_api / "api.txt").write_text("api dirty\n", encoding="utf-8")
+            (old_api / "api-extra.txt").write_text("untracked api\n", encoding="utf-8")
+            head_api = git(old_api, "rev-parse", "HEAD")
+
+            code, mig = self.aidw_json(root, "worktree", "t3-migrate", "--demand", "m-32", "--json",
+                                       env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertEqual(code, 0, mig)
+            ws = mig["launch"]["workspaceStrategy"]
+            self.assertEqual((ws["branch"], ws["baseRef"], ws["startFromOrigin"]),
+                             ("feature/32-portal", "main", False))
+            self.assertEqual(len(ws["repositories"]), 2)
+            self.assertEqual(git(old_portal, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD")
+            self.assertEqual(git(old_api, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD")
+
+            # Idempotent second call keeps the same shared baseRef and backup
+            code, mig2 = self.aidw_json(root, "worktree", "t3-migrate", "--demand", "m-32", "--json",
+                                        env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertEqual((code, mig2["backup"]), (0, mig["backup"]))
+            self.assertEqual(mig2["launch"]["workspaceStrategy"]["baseRef"], "main")
+
+            # T3 creates `<launch_branch>-2` in portal (since branch already exists) and `<launch_branch>` in api
+            task = tmp / "t3wt" / "workspace" / "feature-32-portal-x"
+            new_portal, new_api = task / "repos" / "Aplicação", task / "repos" / "Api"
+            git(portal, "worktree", "add", "-q", "-b", "feature/32-portal-2", str(new_portal), "main")
+            git(api, "worktree", "add", "-q", "-b", "feature/32-portal", str(new_api), "main")
+
+            code, ad = self.aidw_json(root, "worktree", "adopt", "--demand", "m-32", "--path", str(new_portal),
+                                      "--json", env_extra=env)
+            self.assertEqual(code, 0, ad)
+            self.assertEqual(sorted(ad["migrated"]), sorted([old_portal.as_posix(), old_api.as_posix()]))
+            self.assertEqual(git(new_portal, "rev-parse", "--abbrev-ref", "HEAD"), "feature/32-portal")
+            self.assertEqual(git(new_api, "rev-parse", "--abbrev-ref", "HEAD"), "feature/32-api")
+            self.assertEqual(git(portal, "branch", "--list", "feature/32-portal-2"), "")
+            self.assertEqual(git(api, "branch", "--list", "feature/32-portal"), "")
+            self.assertEqual(git(new_portal, "rev-parse", "HEAD"), head_portal)
+            self.assertEqual(git(new_api, "rev-parse", "HEAD"), head_api)
+            self.assertEqual((new_portal / "app.txt").read_text(encoding="utf-8"), "portal dirty\n")
+            self.assertEqual((new_portal / "portal-extra.txt").read_text(encoding="utf-8"), "untracked portal\n")
+            self.assertEqual((new_api / "api.txt").read_text(encoding="utf-8"), "api dirty\n")
+            self.assertEqual((new_api / "api-extra.txt").read_text(encoding="utf-8"), "untracked api\n")
+            self.assertFalse(old_portal.exists())
+            self.assertFalse(old_api.exists())
+            demand = json.loads((root / "contexts" / "exemplo" / "demandas" / "m-32" / "demand.json")
+                                .read_text(encoding="utf-8"))
+            self.assertEqual(demand["t3_migration"]["status"], "done")
+
+    def test_context_refuses_code_in_demand_folder(self) -> None:
+        """`context check` (and so `/aidw:done`) refuses a .git, a gitlink or a junction under the context's
+        demand folder."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            ctx = root / "contexts" / "exemplo"
+            demands = ctx / "demandas"
+            git(ctx, "init", "-q", "-b", "main")
+
+            def errors() -> list[str]:
+                code, chk = self.aidw_json(root, "context", "check", "exemplo", "--no-fetch", "--json")
+                return [e for e in chk["errors"] if "demand folder" in e or "gitlink" in e]
+
+            self.assertEqual(errors(), [])
+            (demands / "us-1" / "code" / ".git").mkdir(parents=True)
+            self.assertTrue(any("Git repository" in e for e in errors()))
+            shutil.rmtree(demands / "us-1" / "code")
+            (tmp / "elsewhere").mkdir()
+            (tmp / "elsewhere" / "keep.txt").write_text("keep\n", encoding="utf-8")
+            load_aidw(root).make_link(demands / "us-1" / "link", tmp / "elsewhere")
+            self.assertTrue(any("junction/symlink" in e for e in errors()))
+            load_aidw(root).remove_link(demands / "us-1" / "link")
+            self.assertTrue((tmp / "elsewhere" / "keep.txt").is_file())
+            sha = "1" * 40
+            git(ctx, "update-index", "--add", "--cacheinfo", f"160000,{sha},demandas/us-2/sub")
+            self.assertTrue(any("gitlink" in e for e in errors()))
+
 
 class SessionModeTest(unittest.TestCase):
-    """F5: demand set/show/list and the session hooks (UserPromptSubmit records the mode; SessionStart reminds it)."""
+    """F5: demand set/show/list, `session bind --mode` and the session hooks (UserPromptSubmit ends the mode;
+    SessionStart reminds it)."""
 
     def test_demand_and_orchestrator_mode(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
@@ -1141,50 +1782,53 @@ class SessionModeTest(unittest.TestCase):
             self.assertEqual(hook({**base, "hook_event_name": "UserPromptSubmit", "prompt": "hi, how are you?"}), "")
             self.assertFalse((root / "state" / "sessions.json").exists(), "a plain message writes nothing")
             self.assertEqual(hook({**base, "hook_event_name": "SessionStart", "source": "compact"}), "")
-            hook({**base, "hook_event_name": "UserPromptSubmit", "prompt": "/aidw:go us-5 continue"})
+            sessions = lambda: json.loads((root / "state" / "sessions.json").read_text(encoding="utf-8"))  # noqa: E731
+            bind = lambda sid, *a: wt.aidw_json(root, "session", "bind", "--session", sid, *a, "--json")  # noqa: E731
+            # `/aidw <text>` does not turn the mode on by itself: the router does, once the mode is chosen
+            hook({**base, "hook_event_name": "UserPromptSubmit", "prompt": "/aidw go us-5 continue"})
+            self.assertEqual(hook({**base, "hook_event_name": "SessionStart", "source": "compact"}), "")
+            code, d = bind("s1", "--mode", "go", "--request", "us-5 continue")
+            self.assertEqual((code, d["mode"], d["argument"]), (0, "go", "us-5 continue"), d)
             out = json.loads(hook({**base, "hook_event_name": "SessionStart", "source": "compact"}))
             ctx = out["hookSpecificOutput"]["additionalContext"]
             self.assertIn("orchestrator mode", ctx)
-            self.assertIn("aidw/skills/go/SKILL.md", ctx)
+            self.assertIn("aidw/skills/aidw/SKILL.md and ", ctx)
+            self.assertIn("aidw/skills/aidw/modes/go.md", ctx)
             self.assertIn("us-5 continue", ctx)
+            self.assertIn("/aidw exit", ctx)
             self.assertLess(len(ctx.encode()), 2000, "the hook only injects ~2 KB")
             self.assertEqual(hook({"session_id": "s2", "hook_event_name": "SessionStart", "source": "compact"}), "")
-            hook({**base, "hook_event_name": "UserPromptSubmit", "prompt": "/aidw:exit"})
-            cx = {"session_id": "c1", "cwd": str(tmp)}
-            hook({**cx, "hook_event_name": "UserPromptSubmit", "prompt": "$aidw-go us-7"})
-            out = json.loads(hook({**cx, "hook_event_name": "SessionStart", "source": "compact"}))
-            ctx_codex = out["hookSpecificOutput"]["additionalContext"]
-            self.assertIn("aidw-go/SKILL.md", ctx_codex)
-            self.assertIn("$aidw-exit", ctx_codex)
-            self.assertEqual(hook({**base, "hook_event_name": "SessionStart", "source": "resume"}), "")
-            hook({**cx, "hook_event_name": "UserPromptSubmit", "prompt": "$aidw-done"})
-            self.assertEqual(hook({**cx, "hook_event_name": "SessionStart", "source": "compact"}), "",
-                             "done closes the task and ends orchestrator mode, like exit")
-            lv = {"session_id": "l1", "cwd": str(tmp)}
-            hook({**lv, "hook_event_name": "UserPromptSubmit", "prompt": "/aidw:survey us-8"})
-            out = json.loads(hook({**lv, "hook_event_name": "SessionStart", "source": "compact"}))
-            ctx_survey = out["hookSpecificOutput"]["additionalContext"]
-            self.assertIn("aidw/skills/survey/SKILL.md", ctx_survey, "a survey resumes with its own lean skill")
-            self.assertIn('"survey us-8"', ctx_survey)
-            # the other orchestrator skills enter the mode and resume with their own skill
-            for n, (prompt, skill) in enumerate((("/aidw:ask how does the token expire?", "aidw/skills/ask/"),
-                                                 ("/aidw:fix bug 123", "aidw/skills/fix/"),
-                                                 ("/aidw:kb-review liveness", "aidw/skills/kb-review/"),
-                                                 ("$aidw-investigate timeout no Hope", "aidw-investigate/"))):
-                sx = {"session_id": f"m{n}", "cwd": str(tmp)}
-                hook({**sx, "hook_event_name": "UserPromptSubmit", "prompt": prompt})
-                out = json.loads(hook({**sx, "hook_event_name": "SessionStart", "source": "compact"}))
-                self.assertIn(skill + "SKILL.md", out["hookSpecificOutput"]["additionalContext"], prompt)
-            hook({"session_id": "m9", "cwd": str(tmp), "hook_event_name": "UserPromptSubmit",
-                  "prompt": "/aidw:cardapio"})
-            self.assertEqual(hook({"session_id": "m9", "hook_event_name": "SessionStart", "source": "compact"}), "",
-                             "a skill whose name only starts like a mode's is not one")
+            code, d = bind("s1", "--mode", "diff")
+            self.assertEqual(code, 1, "diff, exit and the skills are not orchestrator modes")
+            hook({**base, "hook_event_name": "UserPromptSubmit", "prompt": "/aidw exit"})
+            self.assertNotIn("s1", sessions(), "/aidw exit leaves the mode")
+            for n, leave in enumerate(("/aidw:aidw exit", "/aidw:done", "/aidw:exit", "$aidw exit", "$aidw-done")):
+                sx = f"x{n}"
+                bind(sx, "--mode", "survey")
+                hook({"session_id": sx, "cwd": str(tmp), "hook_event_name": "UserPromptSubmit", "prompt": leave})
+                self.assertNotIn(sx, sessions(), leave)
+            for keep in ("/aidw exited the room", "/aidw diff", "/aidw:list", "$aidw go 5"):
+                bind("k1", "--mode", "go")
+                hook({"session_id": "k1", "cwd": str(tmp), "hook_event_name": "UserPromptSubmit", "prompt": keep})
+                self.assertIn("k1", sessions(), keep)
+            # each mode resumes with its own file; a Codex session with the Codex skill
+            for n, mode in enumerate(("survey", "ask", "fix", "kb-review")):
+                bind(f"m{n}", "--mode", mode)
+                out = json.loads(hook({"session_id": f"m{n}", "hook_event_name": "SessionStart", "source": "compact"}))
+                self.assertIn(f"aidw/skills/aidw/modes/{mode}.md", out["hookSpecificOutput"]["additionalContext"])
+            registry = sessions()
+            registry["c1"] = {**registry["m0"], "provider": "codex", "mode": "investigate"}
+            (root / "state" / "sessions.json").write_text(json.dumps(registry), encoding="utf-8")
+            ctx_codex = json.loads(hook({"session_id": "c1", "hook_event_name": "SessionStart", "source": "compact"}))[
+                "hookSpecificOutput"]["additionalContext"]
+            self.assertIn("/aidw/modes/investigate.md", ctx_codex)
+            self.assertNotIn("marketplace", ctx_codex)
+            self.assertIn("$aidw exit", ctx_codex)
             code, d = wt.aidw_json(root, "demand", "set", "us-8", "--step", "ESTIMATE", "--json")
             self.assertEqual((code, d["step"]), (0, "ESTIMATE"), d)
 
-            # session bind: turns the mode on without the hook (the terminal does not send /aidw:go to the hook) and
-            # the demand comes from the registry, with context and folder, for any id (a free demand without a number)
-            sessions = lambda: json.loads((root / "state" / "sessions.json").read_text(encoding="utf-8"))  # noqa: E731
+            # session bind: the demand comes from the registry, with context and folder, for any id (a free demand
+            # without a number)
             with unittest.mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "t1"}):
                 code, d = wt.aidw_json(root, "session", "bind", "--json")
                 self.assertEqual((code, d.get("demand")), (0, None), d)
@@ -1201,11 +1845,11 @@ class SessionModeTest(unittest.TestCase):
             self.assertIn("on demand us-8", out["hookSpecificOutput"]["additionalContext"])
             with unittest.mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "t3"}):
                 wt.aidw_json(root, "session", "bind", "--json")
-                code, d = wt.aidw_json(root, "demand", "set", "inv-hope-timeout", "--step", "ANSWER", "--json")
+                code, d = wt.aidw_json(root, "demand", "set", "inv-api-timeout", "--step", "ANSWER", "--json")
                 self.assertEqual((code, d["step"]), (0, "ANSWER"), d)
             out = json.loads(hook({"session_id": "t3", "hook_event_name": "SessionStart", "source": "compact"}))
-            self.assertIn("aidw/skills/investigate/SKILL.md", out["hookSpecificOutput"]["additionalContext"],
-                          "bound without the hook (terminal): the demand's prefix gives the skill")
+            self.assertIn("aidw/skills/aidw/modes/investigate.md", out["hookSpecificOutput"]["additionalContext"],
+                          "bound without --mode (an older bind): the demand's prefix gives the mode")
             with unittest.mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "t2"}):
                 wt.aidw_json(root, "demand", "set", "us-8", "--step", "DONE", "--json")
             self.assertNotIn("t2", sessions(), "demand set outside orchestrator mode does not bind the session")
@@ -1240,7 +1884,7 @@ class SessionModeTest(unittest.TestCase):
             hooks = json.loads(files["plugins/aidw/hooks/hooks.json"])["hooks"]
             self.assertEqual(set(hooks), {"PreToolUse", "UserPromptSubmit", "SessionStart", "WorktreeCreate",
                                           "WorktreeRemove"})
-            self.assertEqual(hooks["SessionStart"][0]["matcher"], "compact|resume")
+            self.assertEqual(hooks["SessionStart"][0]["matcher"], "startup|compact|resume")
             self.assertIn("aidw_guard.py", hooks["UserPromptSubmit"][0]["hooks"][0]["command"])
             # Claude Code mods: their own plugin in the marketplace, without the tests, with this machine's AiDW root
             self.assertEqual(plug["mods"]["plugin"], "aidw-mods")
@@ -1251,68 +1895,178 @@ class SessionModeTest(unittest.TestCase):
             self.assertEqual(mods_meta["version"], plug["mods"]["version"])
             market = json.loads(files[".claude-plugin/marketplace.json"])
             self.assertEqual([p["name"] for p in market["plugins"]], ["aidw-mods", "aidw"])
-            orq = files["plugins/aidw/skills/go/SKILL.md"].decode("utf-8")
+            skill = files["plugins/aidw/skills/aidw/SKILL.md"].decode("utf-8")
+            mode = lambda m: files[f"plugins/aidw/skills/aidw/modes/{m}.md"].decode("utf-8")  # noqa: E731
+            orq = mode("go")
+            self.assertIn("| `plan_ready` | `PLAN_APPROVAL` |", orq, "the go mode carries the routing rules")
             for step in ("project detect --json", "demand list --active --json", "do not start over",
                          "demand set <id> --step <ACTION>", "EnterWorktree"):
                 self.assertIn(step, orq)
-            for gone in ("--mode", "AskUserQuestion", "## Interactive mode"):
-                self.assertNotIn(gone, orq, "no session mode choice")
             self.assertLess(orq.index("When called"), orq.index("# ROLE"), "the protocol comes before the rest")
-            leave = files["plugins/aidw/skills/exit/SKILL.md"].decode("utf-8")
+            # the router: the modes, the suggestion, the question and the bind, then the shared part once
+            for part in ("name: aidw", "disable-model-invocation: true", "$ARGUMENTS", "**The first word is a mode**",
+                         "AskUserQuestion", "session bind --mode <mode>", "`pr-review` is `go` with the request",
+                         "Skill tool", "| `suporte-exemplo` | `/aidw suporte-exemplo <número do chamado>` |",
+                         "`/aidw diff [repo\\|exit]`", "## Runtime", "## How to delegate", "## Skills", "# Policies"):
+                self.assertIn(part, skill)
+            self.assertLess(skill.index("## 2. Start the mode"), skill.index("## Runtime"))
+            for m in ("go", "fix", "survey", "ask", "investigate", "card", "kb-review", "refine", "explain", "exit",
+                      "diff"):
+                for shared in ("\n## Runtime\n", "\n## How to delegate\n", "\n# Policies\n", "\n## Systems\n"):
+                    self.assertNotIn(shared, mode(m), f"{m}: the shared part is only in SKILL.md")
+                self.assertNotIn("---\nname:", mode(m), "a mode file is not a skill")
             listing = files["plugins/aidw/skills/list/SKILL.md"].decode("utf-8")
             for part in ("name: list", "disable-model-invocation: true", "demand list --active", "--status dropped",
-                         "/aidw:go <id>", "/aidw:done", "Never close on your own"):
+                         "/aidw go <id>", "/aidw:done", "Never close on your own"):
                 self.assertIn(part, listing)
-            diff = files["plugins/aidw/skills/diff/SKILL.md"].decode("utf-8")
+            diff = mode("diff")
             for step in ("ExitWorktree", 'action: "keep"', 'name: "<demand>/<folder>"', "worktree list --json",
                          "**after**", "`exit`: the demand folder"):
                 self.assertIn(step, diff)
-            self.assertIn("/aidw:diff exit", orq)
+            self.assertIn("/aidw diff exit", orq)
             self.assertIn("workflow `survey`", orq)
-            survey = files["plugins/aidw/skills/survey/SKILL.md"].decode("utf-8")
-            self.assertIn("name: survey", survey)
-            self.assertIn("disable-model-invocation: true", survey)
+            survey = mode("survey")
             self.assertIn("**Survey:**", survey)
             # the survey's lean orchestrator: only the explorer, the procedure inside, without development
             self.assertLess(survey.index("**Survey:**"), survey.index("# ROLE"))
             for part in ("# STEPS", "`UNDERSTAND` → `EXPLORE` → `ESTIMATE` → `FINAL_REVIEW`", "## 4. Estimate",
-                         "/aidw:go <id>", "`aidw:explorer`"):
+                         "/aidw go <id>", "`aidw:explorer`", "`aidw:researcher`"):
                 self.assertIn(part, survey)
             for gone in ("# WORKFLOW", "## Workflows", "**Panel**", "`aidw:coder`", "EnterWorktree",
                          "*survey* `"):
                 self.assertNotIn(gone, survey)
-            self.assertLess(len(survey), len(orq), "smaller than the go skill, even with the procedure inside")
+            self.assertLess(len(survey), len(orq), "smaller than the go mode, even with the procedure inside")
             # the other lean modes: their own prompt, only the roles they delegate to, no workflows
-            lean = {"ask": ("`ask-<slug>`", "answer-<id>.md", ()),
-                    "investigate": ("`inv-<slug>`", "investigation-<id>.md", ("`aidw:documenter`",)),
+            lean = {"ask": ("`ask-<slug>`", "answer-<id>.md", ("`aidw:researcher`",)),
+                    "investigate": ("`inv-<slug>`", "investigation-<id>.md", ("`aidw:researcher`", "`aidw:documenter`")),
                     "card": ("`card-<slug>`", "workitem-<id>.md", ("`aidw:documenter`",)),
                     "kb-review": ("`kb-review-<YYYY-MM-DD>`", "kb-review-<id>.md", ()),
-                    "refine": ("`ref-<slug>`", "refine-<card>.md", ()),
-                    "explain": ("`exp-<slug>`", "explain-<topic>.md", ())}
-            for mode, (demand_id, artifact, roles) in lean.items():
-                text = files[f"plugins/aidw/skills/{mode}/SKILL.md"].decode("utf-8")
-                self.assertIn(f"name: {mode}", text)
-                self.assertIn("disable-model-invocation: true", text)
+                    "refine": ("`ref-<slug>`", "refine-<card>.md", ("`aidw:researcher`",)),
+                    "explain": ("`exp-<slug>`", "explain-<topic>.md", ("`aidw:researcher`",))}
+            for m, (demand_id, artifact, roles) in lean.items():
+                text = mode(m)
                 for part in (demand_id, artifact, "`UNDERSTAND` → `EXPLORE`", "`ANSWER`", "`aidw:explorer`", *roles):
-                    self.assertIn(part, text, mode)
+                    self.assertIn(part, text, m)
                 for gone in ("# WORKFLOW", "## Workflows", "`aidw:coder`", "`aidw:reviewer`", "EnterWorktree"):
-                    self.assertNotIn(gone, text, mode)
-                self.assertLess(len(text), len(orq), mode)
-            self.assertNotIn("`aidw:documenter`", files["plugins/aidw/skills/ask/SKILL.md"].decode("utf-8"))
-            fix = files["plugins/aidw/skills/fix/SKILL.md"].decode("utf-8")
-            for part in ("name: fix", "**Fix (short path):**", "*short-path*", "# WORKFLOW", "`aidw:coder`",
-                         "suggest `/aidw:go <id>`"):
+                    self.assertNotIn(gone, text, m)
+                self.assertLess(len(text), len(orq), m)
+            self.assertNotIn("`aidw:documenter`", mode("ask"))
+            fix = mode("fix")
+            for part in ("**Fix (short path):**", "*short-path*", "suggest `/aidw go <id>`",
+                         "skills/aidw/modes/go.md` and follow it"):
                 self.assertIn(part, fix)
+            self.assertNotIn("# WORKFLOW", fix, "fix reads go's file instead of a copy of it")
             self.assertIn("plugins/aidw/reference/survey.md", files)
             for ref in ("short-path", "testing", "pr-triage", "pr-review"):
                 self.assertIn(f"plugins/aidw/reference/{ref}.md", files)
             for old in ("caminho-curto", "testes", "triagem-pr", "levantamento"):
                 self.assertNotIn(f"plugins/aidw/reference/{old}.md", files, "old reference names are not generated")
-            self.assertIn("--status paused", leave)
-            self.assertIn("name: exit", leave)
-            self.assertIn("disable-model-invocation: true", leave)
+            self.assertIn("--status paused", mode("exit"))
+            self.assertIn("session unbind", mode("exit"))
             for old in ("lev", "sair", "conhecimento", "contexto-usar", "preparar-worktree", "verificar-premissa"):
                 self.assertNotIn(f"plugins/aidw/skills/{old}/SKILL.md", files, "old names are not generated")
+
+
+class RouterTest(unittest.TestCase):
+    """Plan v4 F3: the single entry `/aidw <text>` — the router's suggestion, the first-word shortcut, one file per
+    mode and the same instructions per mode as the old commands had (only deduplicated)."""
+
+    def test_suggestion_and_shortcut(self) -> None:
+        aidw = load_aidw(REPO)
+        modes = (*aidw.MODE_SOURCES, "knowledge", "context", "suporte-exemplo")
+        cases = {
+            # first word: straight to the mode (any case), the request is the rest
+            "survey 1234": ("survey", True), "FIX us-1 bug 5": ("fix", True), "context use x": ("context", True),
+            "pr-review 77": ("pr-review", True), "suporte-exemplo 991": ("suporte-exemplo", True),
+            "exit": ("exit", True), "diff front": ("diff", True), "": ("go", True), "   ": ("go", True),
+            # otherwise: the suggestion the router asks about
+            "estimar o card 1234": ("survey", False), "how many points is us-1234?": ("survey", False),
+            "https://dev.azure.com/org/p/_git/repo/pullrequest/5678": ("pr-review", False),
+            "https://github.com/o/r/pull/12": ("pr-review", False), "1234 pr 5678": ("pr-review", False),
+            "revisa a PR do João": ("pr-review", False),
+            "how does the token expire?": ("ask", False), "como funciona o login": ("ask", False),
+            "onde é decidido o frete": ("ask", False),
+            "1234": ("go", False), "us-1234": ("go", False), "https://dev.azure.com/o/p/_workitems/edit/1234": ("go", False),
+            "add a dark mode to the settings screen": ("go", False),
+            "us-1234 bug 5678 returned by QA": ("fix", False), "ajustar o texto do botão na us-77": ("fix", False),
+            "NullReferenceException in the log of the import job": ("investigate", False),
+            "erro 500 ao emitir o pedido": ("investigate", False),
+            "refinamento da sprint 48": ("refine", False), "explica o card 1234": ("explain", False),
+            "criar uma dívida técnica para o retry": ("card", False),
+            "revisar as notas da base de conhecimento do sistema A": ("kb-review", False),
+            "o que sabemos do sistema A": ("knowledge", False), "trocar de contexto": ("context", False),
+            "analisar o suporte-exemplo 55": ("suporte-exemplo", False),
+        }
+        for text, expected in cases.items():
+            self.assertEqual(aidw.suggest_mode(text, modes), expected, text)
+        # a mode that is not installed is never suggested (knowledge without the skill → the next rule)
+        self.assertEqual(aidw.suggest_mode("o que sabemos do sistema A?", tuple(aidw.MODE_SOURCES)), ("ask", False))
+        self.assertEqual(aidw.suggest_mode("knowledge x", tuple(aidw.MODE_SOURCES))[1], False)
+        for mode, _, why in aidw.ROUTER_RULES:
+            self.assertIn(mode, modes, f"rule for an unknown mode: {mode}")
+            self.assertTrue(why, mode)
+
+    def test_every_mode_has_its_file_and_its_instructions(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            aidw = load_aidw(root)
+            plug = aidw.build_plugin(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))
+            files, b = plug["files"], plug["build"]
+            skill = files["plugins/aidw/skills/aidw/SKILL.md"].decode("utf-8")
+            mode_file = lambda m: files[f"plugins/aidw/skills/aidw/modes/{m}.md"].decode("utf-8")  # noqa: E731
+            written = sorted(k.rsplit("/", 1)[1][:-3] for k in files if k.startswith("plugins/aidw/skills/aidw/modes/"))
+            self.assertEqual(written, sorted(m for m in aidw.MODE_SOURCES if m != "pr-review"),
+                             "one file per mode (pr-review is go with `pr <n>`)")
+            for m in aidw.MODE_SOURCES:
+                self.assertIn(f"| `{m}` | `/aidw {m}", skill, f"{m} in the router table")
+                if aidw.MODE_SOURCES[m]:
+                    self.assertTrue(aidw.MODE_SOURCES[m].is_file(), m)
+            for name in ("knowledge", "context", "suporte-exemplo"):
+                self.assertIn(f"| `{name}` | `/aidw {name}", skill, f"the skill mode {name} is offered")
+            self.assertNotIn("| `done` |", skill, "done stays a command of its own")
+            # the shared part is written once, in SKILL.md; each mode keeps exactly its own text
+            self.assertEqual(skill.count(b["common_md"].strip()), 1)
+            for m, data in b["modes"].items():
+                text = mode_file(m)
+                if data["intro"]:
+                    self.assertIn(data["intro"], text, m)
+                self.assertIn(f"# {data['title']}", text, m)
+                if data.get("base"):  # fix: go's file, after its own intro
+                    self.assertIn(f"skills/aidw/modes/{data['base']}.md` and follow it", text)
+                    continue
+                self.assertIn(data["md"].strip(), text, m)
+                self.assertNotIn(b["common_md"].strip()[:400], text, f"{m}: no copy of the shared part")
+                roles = aidw.csv_field(data.get("roles", ""))
+                team = text.split("## Team", 1)[1].split("##", 1)[0]
+                for role, a in b["resolved"].items():
+                    if role != aidw.ORCHESTRATOR and a["enabled"]:
+                        self.assertEqual(f"`aidw:{a['name']}`" in team, not roles or role in roles, f"{m}: {role}")
+            # go gets the whole orchestrator (routing rules, workflows) and the survey its procedure inline
+            go = mode_file("go")
+            self.assertIn("## Routing rules", go)
+            self.assertIn("## Workflows", go)
+            self.assertIn(b["orchestrator_refs"]["survey"]["body"][:300], mode_file("survey"))
+            self.assertEqual(b["orchestrator_md"], b["modes"]["go"]["md"] + "\n" + b["common_md"])
+
+    def test_docs_list_the_entry_and_not_the_old_commands(self) -> None:
+        aidw = load_aidw(REPO)
+        docs = [REPO / "docs" / "commands.md", REPO / "docs" / "pt-BR" / "commands.md"]
+        for doc in docs:
+            text = doc.read_text(encoding="utf-8")
+            for m in (*aidw.MODE_SOURCES, "knowledge", "context"):
+                self.assertIn(f"`/aidw {m}", text, f"{doc.name}: {m}")
+            for cmd in ("`/aidw:list", "`/aidw:done`", "`/aidw <"):
+                self.assertIn(cmd, text, doc)
+        old = re.compile(r"/aidw:(?:go|survey|fix|ask|investigate|card|kb-review|refine|explain|knowledge|context|"
+                         r"exit|diff)\b|\$aidw-(?:go|survey|fix|ask|investigate|card|kb-review|refine|explain|exit)\b")
+        sources = [REPO / "README.md", REPO / "README.pt-BR.md", *sorted((REPO / "docs").rglob("*.md")),
+                   *sorted((REPO / "orchestrator").rglob("*.md")), *sorted((REPO / "skills").rglob("*.md")),
+                   REPO / "aidw.py", *sorted((REPO / "mods" / "aidw-mods" / "hooks").glob("*.ts*"))]
+        for path in sources:
+            for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if old.search(line):
+                    self.assertRegex(line, r"\b(?:now|agora)\b", f"{path.relative_to(REPO)}:{n}: an old command "
+                                     "only as \"now `/aidw ...`\"")
 
 
 class ContextTest(unittest.TestCase):
@@ -1324,8 +2078,10 @@ class ContextTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
             root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             ctx_dir = root / "contexts" / "exemplo"
-            (ctx_dir / "routing.toml").write_text('[rules]\nreview_approved = "TEST"\n\n[[effort.variants.reviewer]]\neffort = "low"\n'
-                                                  'when = "only the context\'s"\n', encoding="utf-8")
+            (ctx_dir / "routing.toml").write_text(
+                '[rules]\nreview_approved = "TEST"   # the team tests first\n'
+                'tests_passed = "PR"\n\n[routing.matrix.qa]\ncomplex = { tier = "top", effort = "medium" }\n',
+                encoding="utf-8")
             (ctx_dir / "workflows").mkdir()
             (ctx_dir / "workflows" / "bugfix.yaml").write_text(
                 "name: bugfix\ndescription: The context's bug.\nsteps:\n  - id: implement\n    agent: coder\n",
@@ -1339,10 +2095,19 @@ class ContextTest(unittest.TestCase):
             self.assertEqual(rep.errors, [])
             self.assertEqual(b["routing"]["rules"]["review_approved"], "TEST", "the context's value replaces")
             self.assertEqual(b["routing"]["rules"]["plan_ready"], "PLAN_APPROVAL", "the rest comes from the core")
-            self.assertEqual(list(b["resolved"]["reviewer"]["variants"]), ["reviewer", "reviewer-low"],
-                             "the context's list replaces the core's")
-            self.assertIn("coder-medium", b["resolved"]["coder"]["variants"], "the rest comes from the core")
+            mat = aidw.routing_matrix(b["routing"])
+            self.assertEqual(mat["qa"]["complex"], {"tier": "top", "effort": "medium"}, "context matrix override")
+            self.assertEqual(mat["coder"]["complex"], {"tier": "top", "effort": "medium"}, "the rest comes from core")
             orq = b["orchestrator_md"]
+            # the merged rules reach the prompt, one line each, with the comment of whoever defined the rule
+            self.assertIn("a key of the *Routing rules* table below", orq)
+            self.assertNotIn("orchestrator/config/routing.toml", orq)
+            self.assertIn("(the core rules with the active context's on top)", orq)
+            self.assertIn("| `review_approved` | `TEST` | the team tests first |", orq)
+            self.assertIn("| `tests_passed` | `PR` |  |", orq, "redefined without a comment: the core's does not stay")
+            self.assertIn("| `plan_ready` | `PLAN_APPROVAL` | the orchestrator reads the plan and the user approves; "
+                          "adjustment → PLAN_FIX |", orq)
+            self.assertNotIn("{{routing_rules}}", orq)
             self.assertIn("## Workflows", orq)
             self.assertIn("The context's bug.", orq)
             self.assertIn("contexts/exemplo/workflows/bugfix.yaml", orq)
@@ -1433,7 +2198,7 @@ class ContextTest(unittest.TestCase):
             root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             wt = WorktreeTest()
             demand = Path(tmp) / "us-9"
-            turn = ["record-orchestrator", "--demand", str(demand), "--session", "79aafeb8-0000",
+            turn = ["record", "--orchestrator", "--demand", str(demand), "--session", "79aafeb8-0000",
                     "--input", "10", "--cache-write", "300000", "--cache-read", "0", "--output", "800",
                     "--duration-ms", "30000"]
             code, r = wt.aidw_json(root, *turn, "--model", "claude-opus-5-5")
@@ -1448,13 +2213,8 @@ class ContextTest(unittest.TestCase):
             rows = [line for line in text.splitlines() if line.startswith("| 79aafeb8 |")]
             self.assertEqual(len(rows), 2, text)
             self.assertIn("| claude-opus-5-5 | 2 | 60s | 20 | 600,000 | 0 | 1,600 |", rows[0])
-
-            old = Path(tmp) / "us-8"  # a demand from before the rename keeps its old-named file
-            old.mkdir()
-            (old / "metricas-orquestrador.md").write_text(text, encoding="utf-8")
-            code, r = wt.aidw_json(root, *turn[:2], str(old), *turn[3:], "--model", "claude-opus-5-5")
-            self.assertEqual((code, r["turns"]), (0, 3), r)
-            self.assertFalse((old / "orchestrator-metrics.md").exists())
+            code, r = wt.aidw_json(root, "record", "--orchestrator", "--demand", str(demand))
+            self.assertEqual((code, r["ok"]), (1, False), "--orchestrator needs --session")
 
     def test_record_does_not_repeat_what_the_mod_recorded(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
@@ -1474,20 +2234,12 @@ class ContextTest(unittest.TestCase):
             wt.aidw_json(root, *base, "--label", "other", "--tokens", "50")
             rows = [x for x in f.read_text(encoding="utf-8").splitlines() if x.startswith("| 2")]
             self.assertEqual([x.split(" | ")[4] for x in rows], ["lev", "other"], "no repeated or glued row")
-            self.assertNotIn("| Level |", f.read_text(encoding="utf-8"), "a new metrics.md has no Level column")
-            # an old metrics.md (with the Level column) keeps its layout, and the mod's row is still found
-            old = Path(tmp) / "us-10"
-            old.mkdir()
-            (old / "metrics.md").write_text(
-                "| Date | Agent | Level | Model | Effort | Label | State | Turns or tools | Duration | Input tokens "
-                "(with cache) | Output tokens | Cost (USD) | Plan limits |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
-                encoding="utf-8")
-            old_base = ["record", "--agent", "explorer", "--demand", str(old), "--state", "exploration_complete"]
-            wt.aidw_json(root, *old_base, "--label", "lev", "--tokens", "700", "--tool-uses", "3", "--duration-ms", "9000")
-            code, r = wt.aidw_json(root, *old_base, "--label", "lev")
-            self.assertEqual((code, r["tokens_in"], r["turns"]), (0, 700, 3), r)
-            rows = [x for x in (old / "metrics.md").read_text(encoding="utf-8").splitlines() if x.startswith("| 2")]
-            self.assertEqual([x.split(" | ")[2] for x in rows], ["—"], "the old file keeps its Level column")
+            self.assertIn("| Plan limits | Level | Signals |", f.read_text(encoding="utf-8"),
+                          "v4 metrics.md appends Level and Signals at the end")
+            code, r = wt.aidw_json(root, *base, "--level", "standard", "--signals", "files=3", "--label", "x")
+            self.assertEqual((code, r["level"]), (0, "standard"), "v4 record accepts --level and --signals")
+            code, r = wt.aidw_json(root, "record", "--demand", str(demand), "--label", "x")
+            self.assertEqual((code, r["ok"]), (1, False), "without --orchestrator, --agent is required")
 
     def test_context_cycle(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
@@ -1512,16 +2264,16 @@ class ContextTest(unittest.TestCase):
             before = (root / "aidw.config.toml").read_text(encoding="utf-8")
             code, used = wt.aidw_json(root, "context", "use", "novo", "--skip-cli", "--json")
             self.assertEqual(code, 0, used)
-            after = (root / "aidw.config.toml").read_text(encoding="utf-8")
-            self.assertIn('active = "novo"', after)
-            self.assertEqual(before.replace('active = "exemplo"', 'active = "novo"'), after,
-                             "only the active line changes; comments and the rest stay")
+            state = root / "state" / "config.json"
+            self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["context"]["active"], "novo")
+            self.assertEqual((root / "aidw.config.toml").read_text(encoding="utf-8"), before,
+                             "the active context lives in state/config.json: the config is not touched")
             code, lst = wt.aidw_json(root, "context", "list", "--json")
             self.assertEqual(lst["active"], "novo")
             wt.aidw_json(root, "demand", "set", "us-3", "--status", "active", "--json")
             code, none = wt.aidw_json(root, "context", "use", "", "--skip-cli", "--json")
             self.assertEqual(code, 0, none)
-            self.assertIn('active = ""', (root / "aidw.config.toml").read_text(encoding="utf-8"))
+            self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["context"]["active"], "")
             self.assertTrue(any("us-3" in w for w in none["warnings"]), "warns about the active demand that is paused")
             code, back = wt.aidw_json(root, "context", "use", "novo", "--skip-cli", "--json")
             self.assertEqual(code, 0, back)
@@ -1597,33 +2349,6 @@ class KnowledgeTest(unittest.TestCase):
             self.assertNotIn("summary-us-1.md", text, "the next heading ends the group")
             self.assertNotIn("refine-ref-sprint-48.md", text, "the index has no answered group")
 
-    def test_collect_reads_old_artifact_names(self) -> None:
-        """A demand from before the rename (Portuguese file names and headings) is still collected."""
-        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
-            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
-            demand = root / "contexts" / "exemplo" / "demandas" / "us-9"
-            demand.mkdir(parents=True)
-            (demand / "exploracao-rota.md").write_text(
-                "# Exploração\n\n## Q1 onde\n- fato\n\n## Base de conhecimento\n- novo → [[sistema-a]]: rota X — `a.cs:1`\n",
-                encoding="utf-8")
-            (demand / "plano-us-9.md").write_text(
-                "# Plano v1\n\n## Decisões tomadas\n| 1 | Tema | Decisão | usuário, 2026-10-23 |\n\n## Objetivo\nx\n",
-                encoding="utf-8")
-            (demand / "plano-us-9-v1.md").write_text("## Decisões tomadas\nvelha\n", encoding="utf-8")
-            (demand / "aprendizados-us-9.md").write_text("- decisão do Tech Lead → [[sistema-a]]\n", encoding="utf-8")
-            (demand / "resumo-us-9.md").write_text("# Resumo\n\n## Conhecimento\n- `sistemas/sistema-a.md` — núcleo\n",
-                                                   encoding="utf-8")
-            (demand / "metricas.md").write_text("## Base de conhecimento\n- nunca colhido\n", encoding="utf-8")
-            out = run_aidw(root, "kb", "collect", "us-9")
-            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
-            text = (demand / "collect-us-9.md").read_text(encoding="utf-8")
-            for expected in ("## exploracao-rota.md", "rota X", "usuário, 2026-10-23", "decisão do Tech Lead",
-                             "(notes cited by the summary)", "núcleo"):
-                self.assertIn(expected, text)
-            for absent in ("## Q1", "velha", "nunca colhido"):
-                self.assertNotIn(absent, text)
-            self.assertNotIn("## Effort", text, "no survey: no calibration section")
-
     def test_collect_effort_of_a_surveyed_demand(self) -> None:
         """A surveyed demand that reached the PR: the collect measures it from what the flow recorded, without the
         survey's own exploration (also the one of its open questions) and apart from what came after the PR."""
@@ -1698,7 +2423,7 @@ class KnowledgeTest(unittest.TestCase):
             self.assertEqual(chk["errors"], [], "the generated index does not break the check")
 
             self.assertEqual(run_aidw(root, "apply").returncode, 0)
-            gen = (root / ".claude" / "agents" / "coder.md").read_text(encoding="utf-8")
+            gen = (root / ".aidw" / "agents" / "coder.md").read_text(encoding="utf-8")
             self.assertIn(f"- Knowledge: `{(kb / 'sistemas' / 'sistema-a.md').as_posix()}`", gen)
             self.assertIn("kb show <system|note>", gen)
             self.assertIn("a fact, not a rule", gen, "the note describes; the team guide and the policies decide")
@@ -1780,32 +2505,35 @@ class KnowledgeTest(unittest.TestCase):
             code, ctx = wt.aidw_json(root, "context", "check", "exemplo", "--json")
             self.assertTrue(any("upstream guia" in w and "AutoMapper forbidden" in w for w in ctx["warnings"]), ctx)
 
-            # a checkout with a remote: `context upstream` fetches and compares with the remote, not the checkout
+            # a checkout with a remote: `context check --upstream` fetches and compares with the remote, not the checkout
             clone = tmp / "guideline-clone"
             subprocess.run(["git", "clone", "-q", str(guide), str(clone)], check=True, capture_output=True)
             head = subprocess.run(["git", "-C", str(guide), "rev-parse", "HEAD"], capture_output=True,
                                   text=True).stdout.strip()
             toml.write_text(toml.read_text(encoding="utf-8").replace(f'repo = "{guide.as_posix()}"\nsynced = "{first}"',
                             f'repo = "{clone.as_posix()}"\nsynced = "{head}"'), encoding="utf-8")
-            code, up = wt.aidw_json(root, "context", "upstream", "--json")
+            code, up = wt.aidw_json(root, "context", "check", "--upstream", "--json")
             self.assertEqual((code, up["warnings"]), (0, []), "clone up to date")
             subprocess.run(["git", "-C", str(guide), "commit", "-q", "--allow-empty", "-m", "New rule"], check=True)
-            code, up = wt.aidw_json(root, "context", "upstream", "--no-fetch", "--json")
+            code, up = wt.aidw_json(root, "context", "check", "--upstream", "--no-fetch", "--json")
             self.assertEqual(up["warnings"], [], "without fetch the remote ref is the old one")
-            code, up = wt.aidw_json(root, "context", "upstream", "--json")
+            code, up = wt.aidw_json(root, "context", "check", "--upstream", "--json")
             self.assertTrue(any("after" in w and "New rule" in w for w in up["warnings"]), up)
             self.assertTrue(any("behind" in w and "pull" in w for w in up["warnings"]), up)
+            # the full check (default: the active context) fetches the upstreams too; --no-fetch does not
+            subprocess.run(["git", "-C", str(guide), "commit", "-q", "--allow-empty", "-m", "Newer rule"], check=True)
+            code, ctx = wt.aidw_json(root, "context", "check", "--no-fetch", "--json")
+            self.assertFalse(any("Newer rule" in w for w in ctx["warnings"]), ctx)
+            code, ctx = wt.aidw_json(root, "context", "check", "--json")
+            self.assertTrue(any("upstream guia" in w and "Newer rule" in w for w in ctx["warnings"]), ctx)
+            code, out = wt.aidw_json(root, "context", "check", "outro", "--upstream", "--json")
+            self.assertEqual(code, 1, "--upstream is the active context's")
 
             wt.aidw_json(root, "demand", "set", "us-9", "--status", "done", "--json")
             demand_dir = root / "contexts" / "exemplo" / "demandas" / "us-9"
             (demand_dir / "learnings-us-9.md").write_text("- fact\n", encoding="utf-8")
             code, st = wt.aidw_json(root, "status", "--json")
             self.assertTrue(any("us-9" in a and "/aidw:done" in a for a in st["attention"]), st["attention"])
-            (demand_dir / "learnings-us-9.md").unlink()
-            (demand_dir / "aprendizados-us-9.md").write_text("- fato\n", encoding="utf-8")
-            code, st = wt.aidw_json(root, "status", "--json")
-            self.assertTrue(any("us-9" in a and "/aidw:done" in a for a in st["attention"]),
-                            "the old learnings name counts too")
             (kb / "demandas").mkdir(exist_ok=True)
             (kb / "demandas" / "us-9.md").write_text("---\ntipo: demanda\nresumo: x\n---\n", encoding="utf-8")
             code, st = wt.aidw_json(root, "status", "--json")
@@ -1851,8 +2579,8 @@ class PluginMigrationTest(unittest.TestCase):
 
 
 class CodexInstallTest(unittest.TestCase):
-    """install/uninstall --provider codex: only agents and aidw-* skills; cleans the profile, rules and hooks of old
-    installs."""
+    """install/uninstall --provider codex: only agents and aidw-* skills (the leftovers of old installs are
+    `migrate`'s: MigrateTest); the user's hooks.json is not touched."""
 
     def test_install_uninstall_codex(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
@@ -1861,37 +2589,35 @@ class CodexInstallTest(unittest.TestCase):
             home, skills = tmp / "codex-home", tmp / "agents-skills"
             home.mkdir()
             user_hook = {"hooks": [{"type": "command", "command": "echo my-hook"}]}
-            guard = {"matcher": "apply_patch|Bash|mcp__.*",
-                     "hooks": [{"type": "command", "command": f'python "{root.as_posix()}/aidw_guard.py"'}]}
-            # leftovers of an old install: profile, rules and the AiDW group in hooks.json (with the old mark)
-            (home / "hooks.json").write_text(json.dumps({"hooks": {"Stop": [user_hook], "PreToolUse": [guard]}}),
-                                             encoding="utf-8")
-            (home / "aidw.config.toml").write_text("# Gerado por aidw.py install — perfil antigo\n",
-                                                   encoding="utf-8")
+            (home / "hooks.json").write_text(json.dumps({"hooks": {"Stop": [user_hook]}}), encoding="utf-8")
 
             proc = run_aidw(root, "install", "--provider", "codex")
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertTrue((home / "agents" / "aidw-coder.toml").is_file())
-            orq = (skills / "aidw-go" / "SKILL.md").read_text(encoding="utf-8")
-            self.assertIn("name: aidw-go", orq)
-            self.assertIn("$aidw-exit", orq)
-            self.assertNotIn("`EnterWorktree` with the demand id", orq, "Codex has no EnterWorktree")
-            self.assertNotIn("AskUserQuestion", orq)
-            self.assertNotIn("--profile aidw", orq, "on Codex AiDW installs no profile")
-            self.assertFalse((skills / "aidw-diff").exists(), "Codex has no EnterWorktree: no diff skill")
-            self.assertNotIn("## Interactive mode", orq)
-            self.assertIn("allow_implicit_invocation: false", (skills / "aidw-go" / "agents" / "openai.yaml").read_text())
-            survey = (skills / "aidw-survey" / "SKILL.md").read_text(encoding="utf-8")
-            self.assertIn("name: aidw-survey", survey)
-            self.assertIn("`$aidw-go <id>`", survey)
+            entry = skills / "aidw"
+            orq = (entry / "SKILL.md").read_text(encoding="utf-8")
+            go = (entry / "modes" / "go.md").read_text(encoding="utf-8")
+            self.assertIn("name: aidw\n", orq)
+            self.assertIn("$aidw exit", go)
+            self.assertIsNone(re.search(r"`/aidw[ :`]", orq + go), "Codex calls are `$aidw`")
+            self.assertNotIn("`EnterWorktree` with the demand id", go, "Codex has no EnterWorktree")
+            self.assertNotIn("AskUserQuestion", orq, "Codex asks in the chat")
+            self.assertIn("/aidw-<name>/SKILL.md` and follow it", orq, "a skill mode: read its SKILL.md")
+            self.assertNotIn("session bind", orq + go, "Codex sessions are not bound")
+            self.assertNotIn("--profile aidw", go, "on Codex AiDW installs no profile")
+            self.assertFalse((entry / "modes" / "diff.md").exists(), "Codex has no EnterWorktree: no diff mode")
+            self.assertNotIn("`diff`", orq.split("## Runtime")[0])
+            self.assertIn("allow_implicit_invocation: false", (entry / "agents" / "openai.yaml").read_text())
+            self.assertTrue((entry / "reference" / "short-path.md").is_file(), "the references next to the skill")
+            for old in ("go", "survey", "fix", "ask", "exit", "knowledge-x"):
+                self.assertFalse((skills / f"aidw-{old}").exists(), f"aidw-{old} is now a mode of $aidw")
+            survey = (entry / "modes" / "survey.md").read_text(encoding="utf-8")
+            self.assertIn("`$aidw go <id>`", survey)
             self.assertNotIn("# WORKFLOW", survey)
-            self.assertNotIn("disable-model-invocation", survey)
-            self.assertIn("allow_implicit_invocation: false",
-                          (skills / "aidw-survey" / "agents" / "openai.yaml").read_text())
-            self.assertIn("name: aidw-exit", (skills / "aidw-exit" / "SKILL.md").read_text(encoding="utf-8"))
+            self.assertNotIn("disable-model-invocation", orq)
             listing = (skills / "aidw-list" / "SKILL.md").read_text(encoding="utf-8")
             self.assertIn("name: aidw-list", listing)
-            self.assertIn("$aidw-go <id>", listing)
+            self.assertIn("$aidw go <id>", listing)
             self.assertNotIn("disable-model-invocation", listing)
             to_spec = (skills / "aidw-to-spec" / "SKILL.md").read_text(encoding="utf-8")
             self.assertIn("name: aidw-to-spec", to_spec)
@@ -1902,11 +2628,11 @@ class CodexInstallTest(unittest.TestCase):
             self.assertIn("allow_implicit_invocation: false", (skills / "aidw-done" / "agents" / "openai.yaml").read_text())
             self.assertFalse((skills / "aidw-to-spec" / "agents" / "openai.yaml").exists())
 
-            # only agents and skills: no rules, no profile, and hooks.json keeps only what is the user's
+            # only agents and skills: no rules, no profile, and the user's hooks.json stays as it was
             self.assertFalse((home / "rules" / "aidw.rules").exists(), "the Codex install writes no rules")
-            self.assertFalse((home / "aidw.config.toml").exists(), "the old AiDW profile goes (old Portuguese mark)")
+            self.assertFalse((home / "aidw.config.toml").exists(), "the Codex install writes no profile")
             self.assertEqual(json.loads((home / "hooks.json").read_text(encoding="utf-8")),
-                             {"hooks": {"Stop": [user_hook]}}, "only the AiDW group goes; the user's hook stays")
+                             {"hooks": {"Stop": [user_hook]}}, "the user's hook stays")
             manifest_path = root / ".aidw" / "install-manifest.json"
             written = json.loads(manifest_path.read_text(encoding="utf-8"))["codex"]["files"]
             self.assertTrue(all(Path(k).is_relative_to(home / "agents") or Path(k).is_relative_to(skills) for k in written),
@@ -1945,7 +2671,7 @@ class CodexInstallTest(unittest.TestCase):
             self.assertEqual(gone.returncode, 0, gone.stdout + gone.stderr)
             self.assertEqual(json.loads((home / "hooks.json").read_text(encoding="utf-8")), {"hooks": {"Stop": [user_hook]}})
             self.assertFalse((home / "agents" / "aidw-coder.toml").exists())
-            self.assertFalse((skills / "aidw-go").exists())
+            self.assertFalse((skills / "aidw").exists())
             code = run_aidw(root, "open", "--provider", "codex", "--path", str(tmp), "--print")
             self.assertIn("--enable multi_agent_v2", code.stdout)
             self.assertNotIn("--profile", code.stdout)
@@ -1972,6 +2698,852 @@ class SetupDoctorTest(unittest.TestCase):
             self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
             self.assertIn("NOT READY", proc.stdout)
             self.assertIn("context 'inexistente' not found", proc.stdout)
+
+
+class ConfigTest(unittest.TestCase):
+    """Plan v4, C4: the user config has a few keys and every default lives in code; [agents] merges role by role;
+    the active context lives in state/config.json; [execution] is stored, validated and shown."""
+
+    def test_lean_config_and_state(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            cfg_file, state = root / "aidw.config.toml", root / "state" / "config.json"
+            text = cfg_file.read_text(encoding="utf-8")
+            for section in ("[ui]", "[workspace]", "[execution]", 'profile = "native"', "providers = []",
+                            "[worktree]"):  # the sandbox's worktree root differs from the default
+                self.assertIn(section, text)
+            for absent in ("[context]", "[agents.", "[policies]", "[provider]", "[delegation]", "[mcp]"):
+                self.assertNotIn(absent, text, "defaults stay in code")
+            self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["context"]["active"], "exemplo")
+            aidw = load_aidw(root)
+            default = aidw.load_config()
+
+            # one custom name: every other role keeps its default (the merge used to be all or nothing)
+            cfg_file.write_text(text + '\n[agents.coder]\nname = "Dev"\n\n[agents.explorer]\neffort = "medium"\n',
+                                encoding="utf-8")
+            cfg = aidw.load_config()
+            self.assertEqual(set(cfg["agents"]), set(default["agents"]))
+            self.assertEqual((cfg["agents"]["coder"]["name"], cfg["agents"]["coder"]["effort"]), ("Dev", "high"))
+            self.assertEqual(cfg["agents"]["planner"], default["agents"]["planner"])
+            rep = aidw.Report(quiet=True)
+            b = aidw.build(cfg, aidw.load_catalog(), rep)
+            self.assertEqual(rep.errors, [])
+            self.assertEqual(b["resolved"]["explorer"]["effort"], "medium", "an advanced override is honored")
+            rendered = aidw.render_config(cfg)
+            self.assertIn('[agents.coder]\nname = "Dev"', rendered)
+            self.assertIn('[agents.explorer]\neffort = "medium"', rendered, "a rewrite keeps what differs")
+            self.assertNotIn("[agents.planner]", rendered)
+
+            # an older config: [context] active is read while the state has none, then recorded there
+            state.unlink()
+            old = text + '\n[context]\nactive = "exemplo"\n\n[provider]\nname = "claude"\n\n[agents.planner]\n' \
+                         'model = "sonnet"\neffort = "high"\n'
+            cfg_file.write_text(old, encoding="utf-8")
+            self.assertEqual(aidw.load_config()["context"]["active"], "exemplo")
+            hints = " ".join(aidw.config_hints(aidw.load_catalog()))
+            for expected in ("[context] active moved to state/config.json", "[provider] name",
+                             "[agents.planner] model", "[agents.planner] effort"):
+                self.assertIn(expected, hints)
+            dry = run_aidw(root, "apply", "--dry-run")
+            self.assertIn("config: [context] active moved", dry.stdout)
+            self.assertFalse(state.exists(), "dry-run writes nothing")
+            self.assertEqual(run_aidw(root, "apply").returncode, 0)
+            self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["context"]["active"], "exemplo")
+            self.assertEqual(cfg_file.read_text(encoding="utf-8"), old, "the user's config is not rewritten")
+            wt = WorktreeTest()
+            wt.aidw_json(root, "context", "use", "", "--skip-cli", "--json")
+            self.assertEqual(load_aidw(root).load_config()["context"]["active"], "", "the state wins from then on")
+
+            # [execution]: stored, validated and shown
+            cfg_file.write_text(text.replace('profile = "native"', 'profile = "work"')
+                                .replace("providers = []", 'providers = ["claude", "codex"]'), encoding="utf-8")
+            code, st = wt.aidw_json(root, "status", "--json")
+            self.assertEqual(st["execution"], {"profile": "work", "providers": ["claude", "codex"]})
+            self.assertIn("Execution profile: work · providers: claude, codex", run_aidw(root, "status").stdout)
+            self.assertIn("Execution profile: work", run_aidw(root, "status", "--agents").stdout)
+            for bad, message in (('profile = "fast"', "[execution] profile = 'fast' is unknown"),
+                                 ('providers = ["claude", "nope"]', "unknown provider 'nope'")):
+                key = bad.split(" =")[0]
+                cfg_file.write_text(re.sub(rf"(?m)^{key} = .*$", lambda _: bad, text), encoding="utf-8")
+                proc = run_aidw(root, "apply", "--dry-run")
+                self.assertEqual(proc.returncode, 1, proc.stdout)
+                self.assertIn(message, proc.stdout)
+
+            proc = run_aidw(root, "configure", "--defaults")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn('profile = "native"', cfg_file.read_text(encoding="utf-8"))
+
+    def test_apply_removes_project_mode(self) -> None:
+        """What the old project mode wrote at the root goes; whatever the user wrote there stays."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            mark = "<!-- Generated by aidw.py apply -->\n"
+            (root / "CLAUDE.md").write_text(mark + "orchestrator\n", encoding="utf-8")
+            (root / ".claude" / "agents").mkdir(parents=True)
+            (root / ".claude" / "agents" / "coder.md").write_text("---\n---\n" + mark, encoding="utf-8")
+            (root / ".claude" / "agents" / "mine.md").write_text("my own agent\n", encoding="utf-8")
+            (root / ".codex").mkdir()
+            (root / ".codex" / "config.toml").write_text("# Generated by aidw.py apply\nmodel = \"x\"\n",
+                                                         encoding="utf-8")
+            (root / ".aidw" / "reference").mkdir(parents=True)
+            (root / ".aidw" / "reference" / "testing.md").write_text("ref\n", encoding="utf-8")
+            managed = {"allow": ["Bash(aidw *)"], "ask": [], "deny": [], "additionalDirectories": [],
+                       "enabledMcpjsonServers": ["playwright"], "env": {}}
+            (root / ".aidw" / "runtime.json").write_text(json.dumps({"claude_settings": managed}), encoding="utf-8")
+            (root / ".claude" / "settings.local.json").write_text(json.dumps(
+                {"permissions": {"allow": ["Bash(aidw *)", "Bash(mine *)"]}, "enabledMcpjsonServers": ["playwright"]}),
+                encoding="utf-8")
+            (root / ".mcp.json").write_text(json.dumps({"mcpServers": {"playwright": {}, "mine": {}}}), encoding="utf-8")
+
+            proc = run_aidw(root, "apply")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            for gone in ("CLAUDE.md", ".claude/agents/coder.md", ".codex", ".aidw/reference"):
+                self.assertFalse((root / gone).exists(), f"{gone} should be removed\n{proc.stdout}")
+            self.assertTrue((root / ".claude" / "agents" / "mine.md").is_file(), "the user's own file stays")
+            self.assertEqual(json.loads((root / ".claude" / "settings.local.json").read_text(encoding="utf-8")),
+                             {"permissions": {"allow": ["Bash(mine *)"]}})
+            self.assertEqual(json.loads((root / ".mcp.json").read_text(encoding="utf-8")), {"mcpServers": {"mine": {}}})
+            runtime = json.loads((root / ".aidw" / "runtime.json").read_text(encoding="utf-8"))
+            self.assertNotIn("claude_settings", runtime)
+            self.assertEqual(runtime["context"], "exemplo")
+            again = run_aidw(root, "apply")
+            for word in ("created", "updated", "removed"):
+                self.assertNotIn(f"[ok]    {word}", again.stdout, "the 2nd apply changes nothing")
+
+
+class RoutingAndRulerTest(unittest.TestCase):
+    """Plan v4 (F4): model family ruler (`models`), complexity parser, floors/escalation, local execution
+    profiles, cross-provider review, round stickiness, `routes.json`, `metrics.md` level/signals and `--report`."""
+
+    def test_model_ruler_newest_version_chat_only_and_unknown_family(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            codex_home = root.parent / "codex-home"
+            codex_home.mkdir(parents=True)
+            (codex_home / "models_cache.json").write_text(json.dumps({
+                "models": [
+                    {"slug": "gpt-6.3-astra", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}]},
+                    {"slug": "gpt-6-sol", "supported_reasoning_levels": [{"effort": "medium"}, {"effort": "high"}]},
+                    {"slug": "gpt-6.2-sol", "supported_reasoning_levels": [{"effort": "medium"}, {"effort": "high"}]},
+                    {"slug": "gpt-6.1-terra", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "medium"}, {"effort": "high"}]},
+                    {"slug": "gpt-6-luna", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "medium"}]},
+                    {"slug": "gpt-7-nova", "supported_reasoning_levels": [{"effort": "high"}]},
+                ]
+            }), encoding="utf-8")
+            wt = WorktreeTest()
+            code, data = wt.aidw_json(root, "models", "--json")
+            self.assertEqual(code, 0, data)
+            codex = data["providers"]["codex"]
+            self.assertTrue(codex["available"])
+            self.assertEqual(codex["tiers"]["top"]["model_id"], "gpt-6.2-sol", "newest version of family sol wins")
+            self.assertEqual(codex["tiers"]["mid"]["model_id"], "gpt-6.1-terra")
+            self.assertEqual(codex["tiers"]["fast"]["model_id"], "gpt-6-luna")
+            self.assertIn("gpt-6.3-astra", codex["chat_only"]["models"], "astra stays chat-only, never for agents")
+            self.assertEqual(codex["unknown_families"], {"nova": ["gpt-7-nova"]}, "new family is flagged")
+            self.assertFalse(data["providers"]["gemini"]["available"], "never assumes Gemini without a catalog")
+
+            # One-line user override puts `nova` into `top`
+            cfg_file = root / "aidw.config.toml"
+            cfg_file.write_text(cfg_file.read_text(encoding="utf-8") + '\n[models.codex]\ntop = "nova"\n',
+                                encoding="utf-8")
+            code, data2 = wt.aidw_json(root, "models", "--json")
+            self.assertEqual(code, 0)
+            self.assertEqual(data2["providers"]["codex"]["tiers"]["top"]["model_id"], "gpt-7-nova")
+            self.assertNotIn("nova", data2["providers"]["codex"]["unknown_families"])
+
+            # With a capabilities file carrying Gemini & Claude T3 slugs, both resolve dynamically without false '5' warnings
+            caps = root.parent / "caps.json"
+            caps.write_text(json.dumps({
+                "providers": [
+                    {"provider": "claudeAgent", "providerInstanceId": "claudeAgent", "canRunChildTask": True,
+                     "models": [{"id": "claude-opus-4-6"}, {"id": "claude-opus-5-5"},
+                                {"id": "claude-sonnet-5-5"}, {"id": "claude-haiku-5-5"},
+                                {"id": "claude-fable-5-2"}]},
+                    {"provider": "antigravity", "providerInstanceId": "antigravity", "canRunChildTask": True,
+                     "models": [{"id": "gemini-3.5-carbon"}, {"id": "gemini-4-neon"}, {"id": "gemini-4-hydrogen"},
+                                {"id": "claude-opus-5-5"}, {"id": "claude-sonnet-5-5"}]}
+                ]
+            }), encoding="utf-8")
+            code, data3 = wt.aidw_json(root, "models", "--capabilities", str(caps), "--json")
+            self.assertEqual(code, 0)
+            cl = data3["providers"]["claude"]
+            self.assertEqual((cl["tiers"]["top"]["model_id"], cl["tiers"]["mid"]["model_id"],
+                              cl["tiers"]["fast"]["model_id"]),
+                             ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"))
+            self.assertEqual(cl["chat_only"]["models"], ["claude-fable-5-2"])
+            self.assertEqual(cl["unknown_families"], {})
+            gem = data3["providers"]["gemini"]
+            self.assertTrue(gem["available"])
+            self.assertEqual((gem["tiers"]["top"]["model_id"], gem["tiers"]["mid"]["model_id"],
+                              gem["tiers"]["fast"]["model_id"]),
+                             ("gemini-3.5-carbon", "gemini-4-neon", "gemini-4-hydrogen"))
+            self.assertEqual(gem["unknown_families"], {}, "claude-* in antigravity catalog must not trigger warnings")
+
+    def test_route_complexity_floors_and_escalation(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            demand = root / "contexts" / "exemplo" / "demandas" / "us-42"
+            demand.mkdir(parents=True)
+            (demand / "demand.json").write_text(json.dumps({"id": "us-42", "step": "IMPLEMENT"}), encoding="utf-8")
+            (demand / "plan-us-42.md").write_text(
+                "# Plan v1\n\n## Deliveries\n"
+                "### E1 — App: rename label\n"
+                "- Covers: CA1 · Depends on: — · Worktree: C:/wt/us-42/App · Build: `dotnet build`\n"
+                "- Complexity: files=1, systems=1, signals=[none]\n"
+                "- Files: `src/Label.cs:10` — rename\n\n"
+                "### E2 — Api: auth token migration\n"
+                "- Covers: CA2 · Depends on: E1 · Worktree: C:/wt/us-42/Api · Build: `dotnet build`\n"
+                "- Complexity: files=4, systems=1, signals=[auth, migration]\n"
+                "- Files: `src/Auth.cs:20` — migrate token\n",
+                encoding="utf-8")
+            wt = WorktreeTest()
+
+            # E1 (light): coder -> mid medium; E2 (complex): coder -> top medium (opus)
+            code, r1 = wt.aidw_json(root, "route", "--role", "coder", "--demand", str(demand),
+                                    "--delivery", "E1", "--json")
+            self.assertEqual((code, r1["level"], r1["tier"], r1["model"], r1["effort"]),
+                             (0, "light", "mid", "sonnet", "medium"))
+            code, r2 = wt.aidw_json(root, "route", "--role", "coder", "--demand", str(demand),
+                                    "--delivery", "E2", "--json")
+            self.assertEqual((code, r2["level"], r2["tier"], r2["model"], r2["effort"]),
+                             (0, "complex", "top", "opus", "medium"))
+            self.assertIn("auth", r2["signals"])
+            self.assertIn("migration", r2["signals"])
+            self.assertTrue((demand / "routes.json").is_file(), "route persists routes.json for aidw-mods")
+
+            # First-round reviewer floor: even on light E1, reviewer stays at mid high (floor)
+            code, rev1 = wt.aidw_json(root, "route", "--role", "reviewer", "--demand", str(demand),
+                                      "--delivery", "E1", "--round", "1", "--json")
+            self.assertEqual((code, rev1["level"], rev1["tier"], rev1["effort"]), (0, "light", "mid", "high"))
+            # Fix re-review (round 2, trivial) drops to mid low
+            code, rev2 = wt.aidw_json(root, "route", "--role", "reviewer", "--demand", str(demand),
+                                      "--delivery", "E1", "--round", "2", "--kind", "trivial", "--json")
+            self.assertEqual((code, rev2["tier"], rev2["effort"]), (0, "mid", "low"))
+
+            # Escalation: requires --reason, allows +1 level only, refuses lowering or +2 jump
+            code, bad_no_reason = wt.aidw_json(root, "route", "--role", "coder", "--demand", str(demand),
+                                               "--delivery", "E1", "--raise-to", "standard", "--json")
+            self.assertEqual(code, 2)
+            self.assertIn("--reason", bad_no_reason["error"])
+            code, bad_jump = wt.aidw_json(root, "route", "--role", "coder", "--demand", str(demand),
+                                          "--delivery", "E1", "--raise-to", "complex", "--reason", "too far", "--json")
+            self.assertEqual(code, 2)
+            code, bad_lower = wt.aidw_json(root, "route", "--role", "coder", "--demand", str(demand),
+                                           "--delivery", "E2", "--raise-to", "standard", "--reason", "cheaper", "--json")
+            self.assertEqual(code, 2)
+            code, raised = wt.aidw_json(root, "route", "--role", "coder", "--demand", str(demand),
+                                        "--delivery", "E1", "--raise-to", "standard", "--reason", "edge cases", "--json")
+            self.assertEqual((code, raised["level"], raised["raised"], raised["effort"]), (0, "standard", True, "high"))
+
+    def test_profiles_cross_provider_review_stickiness_and_report(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            caps = root.parent / "caps.json"
+            caps.write_text(json.dumps({
+                "providers": [
+                    {"provider": "claudeAgent", "providerInstanceId": "claudeAgent", "canRunChildTask": True,
+                     "models": [{"id": "opus"}, {"id": "sonnet"}, {"id": "haiku"}]},
+                    {"provider": "antigravity", "providerInstanceId": "antigravity", "canRunChildTask": True,
+                     "models": [{"id": "gemini-4-carbon"}, {"id": "gemini-4-neon"}, {"id": "gemini-4-hydrogen"}]},
+                    {"provider": "codex", "providerInstanceId": "codex", "canRunChildTask": True,
+                     "models": [{"id": "gpt-6.3-astra"}, {"id": "gpt-6.2-sol"}, {"id": "gpt-6.1-terra"},
+                                {"id": "gpt-6-luna"}]},
+                ]
+            }), encoding="utf-8")
+            wt = WorktreeTest()
+            demand = root / "contexts" / "exemplo" / "demandas" / "us-99"
+            demand.mkdir(parents=True)
+
+            # 1) Profile `work` with claude + gemini + codex: primary Claude (planner/coder/explorer/qa),
+            #    secondary Gemini (reviewer/documenter), Codex fallback only after both Claude and Gemini fail.
+            cfg_file = root / "aidw.config.toml"
+            cfg_file.write_text(
+                '[ui]\nlanguage = "en"\n[workspace]\nproject_dirs = []\n'
+                '[execution]\nprofile = "work"\nproviders = ["claude", "gemini", "codex"]\n', encoding="utf-8")
+            for role in ("planner", "coder", "explorer", "qa"):
+                code, r = wt.aidw_json(root, "route", "--role", role, "--demand", str(demand), "--delivery", "E1",
+                                       "--host", "t3-code", "--chat-provider", "claude", "--capabilities", str(caps),
+                                       "--json")
+                self.assertEqual((code, r["provider"], r["method"]), (0, "claude", "native"), (role, r))
+            code, rev = wt.aidw_json(root, "route", "--role", "reviewer", "--demand", str(demand), "--delivery", "E1",
+                                     "--round", "1", "--host", "t3-code", "--chat-provider", "claude",
+                                     "--capabilities", str(caps), "--json")
+            self.assertEqual((code, rev["provider"], rev["model_id"], rev["method"]),
+                             (0, "gemini", "gemini-4-neon", "t3"))
+            code, doc = wt.aidw_json(root, "route", "--role", "documenter", "--demand", str(demand),
+                                     "--host", "t3-code", "--chat-provider", "claude",
+                                     "--capabilities", str(caps), "--json")
+            self.assertEqual((code, doc["provider"], doc["model_id"], doc["method"]),
+                             (0, "gemini", "gemini-4-hydrogen", "t3"))
+            for kind, exp_model, exp_eff in (("default", "gemini-4-neon", "medium"),
+                                             ("deep", "gemini-4-carbon", "high"),
+                                             ("light", "gemini-4-hydrogen", "medium")):
+                code, res = wt.aidw_json(root, "route", "--role", "researcher", "--demand", str(demand),
+                                         "--kind", kind, "--host", "t3-code", "--chat-provider", "claude",
+                                         "--capabilities", str(caps), "--no-save", "--json")
+                self.assertEqual((code, res["provider"], res["model_id"], res["effort"], res["method"]),
+                                 (0, "gemini", exp_model, exp_eff, "t3"), (kind, res))
+
+            # Cross-provider review when coder ran on Gemini: picks Claude (not Codex)
+            code, rev_gem_dev = wt.aidw_json(root, "route", "--role", "reviewer", "--round", "1",
+                                             "--dev-provider", "gemini", "--host", "t3-code", "--chat-provider", "claude",
+                                             "--capabilities", str(caps), "--no-save", "--json")
+            self.assertEqual((code, rev_gem_dev["provider"], rev_gem_dev["method"]), (0, "claude", "native"))
+
+            # Gemini unavailable while Claude and Codex are available: falls back to Claude (Codex does NOT jump ahead)
+            caps_no_gemini = root.parent / "caps-no-gemini.json"
+            caps_no_gemini.write_text(json.dumps({
+                "providers": [
+                    {"provider": "claudeAgent", "providerInstanceId": "claudeAgent", "canRunChildTask": True,
+                     "models": [{"id": "opus"}, {"id": "sonnet"}, {"id": "haiku"}]},
+                    {"provider": "codex", "providerInstanceId": "codex", "canRunChildTask": True,
+                     "models": [{"id": "gpt-6.2-sol"}, {"id": "gpt-6.1-terra"}, {"id": "gpt-6-luna"}]},
+                ]
+            }), encoding="utf-8")
+            code, rev_claude_fb = wt.aidw_json(root, "route", "--role", "reviewer", "--round", "1",
+                                               "--dev-provider", "claude", "--host", "t3-code",
+                                               "--chat-provider", "claude", "--capabilities", str(caps_no_gemini),
+                                               "--no-save", "--json")
+            self.assertEqual((code, rev_claude_fb["provider"], rev_claude_fb["method"]), (0, "claude", "native"))
+            self.assertTrue(any("same-provider review" in w for w in rev_claude_fb["warnings"]),
+                            rev_claude_fb["warnings"])
+            code, doc_claude_fb = wt.aidw_json(root, "route", "--role", "documenter", "--host", "t3-code",
+                                               "--chat-provider", "claude", "--capabilities", str(caps_no_gemini),
+                                               "--no-save", "--json")
+            self.assertEqual((code, doc_claude_fb["provider"], doc_claude_fb["method"]), (0, "claude", "native"))
+            code, res_claude_fb = wt.aidw_json(root, "route", "--role", "researcher", "--host", "t3-code",
+                                               "--chat-provider", "claude", "--capabilities", str(caps_no_gemini),
+                                               "--no-save", "--json")
+            self.assertEqual((code, res_claude_fb["provider"], res_claude_fb["method"]), (0, "claude", "native"))
+
+            # Both Claude and Gemini unavailable, Codex available: Codex enters as fallback
+            caps_only_codex = root.parent / "caps-only-codex.json"
+            caps_only_codex.write_text(json.dumps({
+                "providers": [
+                    {"provider": "claudeAgent", "providerInstanceId": "claudeAgent", "canRunChildTask": False,
+                     "reason": "quota exhausted", "models": []},
+                    {"provider": "antigravity", "providerInstanceId": "antigravity", "canRunChildTask": False,
+                     "reason": "unavailable", "models": []},
+                    {"provider": "codex", "providerInstanceId": "codex", "canRunChildTask": True,
+                     "models": [{"id": "gpt-6.2-sol"}, {"id": "gpt-6.1-terra"}, {"id": "gpt-6-luna"}]},
+                ]
+            }), encoding="utf-8")
+            for role in ("coder", "reviewer", "documenter", "researcher"):
+                code, r_codex = wt.aidw_json(root, "route", "--role", role, "--host", "t3-code",
+                                             "--chat-provider", "claude", "--capabilities", str(caps_only_codex),
+                                             "--no-save", "--json")
+                self.assertEqual((code, r_codex["provider"], r_codex["method"]), (0, "codex", "t3"), (role, r_codex))
+
+            # Round stickiness: round 2 keeps round 1's provider (gemini) when available, switches cleanly if unavailable
+            code, rev_r2 = wt.aidw_json(root, "route", "--role", "reviewer", "--demand", str(demand), "--delivery", "E1",
+                                        "--round", "2", "--host", "t3-code", "--chat-provider", "claude",
+                                        "--capabilities", str(caps), "--json")
+            self.assertEqual((code, rev_r2["provider"]), (0, "gemini"))
+            code, rev_fb = wt.aidw_json(root, "route", "--role", "reviewer", "--demand", str(demand), "--delivery", "E1",
+                                        "--round", "2", "--host", "t3-code", "--chat-provider", "claude", "--json")
+            self.assertEqual((code, rev_fb["provider"], rev_fb["method"]), (0, "claude", "native"))
+            self.assertTrue(any("same-provider review" in w for w in rev_fb["warnings"]), rev_fb["warnings"])
+
+            # 2) Profile `personal` NEVER selects Claude; Gemini for reviewer/documenter, Codex for others
+            cfg_file.write_text(
+                '[ui]\nlanguage = "en"\n[workspace]\nproject_dirs = []\n'
+                '[execution]\nprofile = "personal"\nproviders = ["claude", "codex", "gemini"]\n', encoding="utf-8")
+            for role in ("planner", "coder", "reviewer", "explorer", "researcher", "qa", "documenter"):
+                code, r = wt.aidw_json(root, "route", "--role", role, "--host", "t3-code", "--chat-provider", "codex",
+                                       "--capabilities", str(caps), "--no-save", "--json")
+                self.assertEqual(code, 0, r)
+                self.assertNotEqual(r["provider"], "claude", f"personal must never select Claude ({role})")
+                self.assertNotIn("astra", r["model_id"], f"astra is chat-only ({role})")
+                expected = "gemini" if role in ("reviewer", "documenter", "researcher") else "codex"
+                self.assertEqual(r["provider"], expected, (role, r))
+
+            # "opencode" is rejected as an unknown provider
+            cfg_file.write_text(
+                '[ui]\nlanguage = "en"\n[workspace]\nproject_dirs = []\n'
+                '[execution]\nprofile = "work"\nproviders = ["claude", "opencode"]\n', encoding="utf-8")
+            bad_op = run_aidw(root, "apply", "--dry-run")
+            self.assertNotEqual(bad_op.returncode, 0)
+            self.assertIn("opencode", bad_op.stdout + bad_op.stderr)
+
+            # 3) Record picks up routes.json level/signals and route --report aggregates metrics + triage
+            cfg_file.write_text(
+                '[ui]\nlanguage = "en"\n[workspace]\nproject_dirs = []\n'
+                '[execution]\nprofile = "native"\nproviders = []\n', encoding="utf-8")
+            wt.aidw_json(root, "route", "--role", "coder", "--demand", str(demand), "--delivery", "E1",
+                         "--signal", "migration", "--json")
+            code, rec = wt.aidw_json(root, "record", "--agent", "coder", "--label", "e1", "--demand", str(demand),
+                                     "--state", "implementation_complete", "--tokens", "42000", "--tool-uses", "8",
+                                     "--duration-ms", "12000", "--usage-model", "claude-opus-5-5", "--input", "1000",
+                                     "--cache-write", "2000", "--cache-read", "38000", "--output", "1000")
+            self.assertEqual((code, rec["level"], rec["model"]), (0, "complex", "opus"))
+            metrics_txt = (demand / "metrics.md").read_text(encoding="utf-8")
+            self.assertIn("| Level | Signals |", metrics_txt)
+            self.assertIn("| complex | migration |", metrics_txt)
+            (demand / "review-us-99-r1.md").write_text("### R1-01 — CRITICO — `a.cs:1`\n", encoding="utf-8")
+            (demand / "triage-us-99-r1.md").write_text(
+                "| ID | Decision | Reason |\n|---|---|---|\n| R1-01 | keep | real bug |\n| R1-02 | discard | noise |\n",
+                encoding="utf-8")
+            code, rep = wt.aidw_json(root, "route", "--report", "--json")
+            self.assertEqual(code, 0)
+            row = next(r for r in rep["rows"] if r["level"] == "complex" and r["agent"] == "coder")
+            self.assertEqual((row["delegations"], row["review_rounds"], row["kept_findings"], row["discarded_findings"]),
+                             (1, 1, 1, 1))
+            self.assertGreater(row["cost_usd"], 0)
+
+
+class Phase5AdaptersAndT3Test(unittest.TestCase):
+    """Plan v4 (F5): host detection, SessionStart T3 hook, worktree guard (snapshot/check), provider adapters
+    (Claude, Codex, Gemini), cross-provider executor outside T3, Gemini CLI extension install/uninstall,
+    t3-capabilities.json autoload and record --host t3 --t3-task."""
+
+    def test_host_detection_and_session_start_hook(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            run_aidw(root, "apply")
+            clean_env = {"T3CODE_THREAD_ID": None, "CLAUDE_CODE_ENTRYPOINT": None, "CLAUDECODE": None,
+                         "CODEX_THREAD_ID": None, "GEMINI_CLI": None, "GEMINI_SESSION_ID": None}
+
+            p_t3 = run_aidw(root, "host", env_extra={**clean_env, "T3CODE_THREAD_ID": "th-1", "CLAUDECODE": "1",
+                                                     "CLAUDE_CODE_ENTRYPOINT": "t3-code"})
+            self.assertEqual(p_t3.returncode, 0, p_t3.stderr)
+            self.assertEqual(json.loads(p_t3.stdout),
+                             {"host": "t3-code", "provider": "claude", "surface": "t3-code", "thread": "th-1"})
+
+            p_cc = run_aidw(root, "host", env_extra={**clean_env, "CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli"})
+            self.assertEqual(json.loads(p_cc.stdout), {"host": "claude-code", "provider": "claude", "surface": "cli"})
+
+            p_cx = run_aidw(root, "host", env_extra={**clean_env, "CODEX_THREAD_ID": "cx-1"})
+            self.assertEqual(json.loads(p_cx.stdout)["provider"], "codex")
+
+            p_gm = run_aidw(root, "host", env_extra={**clean_env, "GEMINI_CLI": "1"})
+            self.assertEqual((json.loads(p_gm.stdout)["host"], json.loads(p_gm.stdout)["provider"]), ("gemini", "gemini"))
+
+            # SessionStart hook: injects T3 host line inside T3 Code, nothing outside T3 Code
+            payload = json.dumps({"hook_event_name": "SessionStart", "source": "startup", "session_id": "s-new"})
+            env_in = {**os.environ, "T3CODE_THREAD_ID": "th-1", "CLAUDE_CODE_ENTRYPOINT": "t3-code"}
+            hook_in = subprocess.run([sys.executable, str(root / "aidw_guard.py")], input=payload, cwd=root,
+                                     env=env_in, capture_output=True, text=True)
+            self.assertEqual(hook_in.returncode, 0)
+            ctx_line = json.loads(hook_in.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("AiDW host: T3 Code", ctx_line)
+            self.assertIn("t3-capabilities.json", ctx_line)
+
+            env_out = {k: v for k, v in os.environ.items()
+                       if k not in ("T3CODE_THREAD_ID", "CLAUDE_CODE_ENTRYPOINT")}
+            hook_out = subprocess.run([sys.executable, str(root / "aidw_guard.py")], input=payload, cwd=root,
+                                      env=env_out, capture_output=True, text=True)
+            self.assertEqual((hook_out.returncode, hook_out.stdout.strip()), (0, ""), "silent outside T3 Code")
+
+    def test_guard_snapshot_and_check_catches_edits(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            wt_dir = Path(tmp).resolve() / "repo"
+            wt_dir.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=wt_dir, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=wt_dir, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=wt_dir, check=True)
+            (wt_dir / "app.txt").write_text("v1\n", encoding="utf-8")
+            subprocess.run(["git", "add", "app.txt"], cwd=wt_dir, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=wt_dir, check=True)
+            demand = root / "contexts" / "exemplo" / "demandas" / "us-55"
+            demand.mkdir(parents=True)
+
+            snap = run_aidw(root, "guard", "snapshot", "--worktree", str(wt_dir), "--demand", str(demand), "--json")
+            self.assertEqual(snap.returncode, 0, snap.stdout + snap.stderr)
+            self.assertTrue(json.loads(snap.stdout)["ok"])
+
+            ok = run_aidw(root, "guard", "check", "--worktree", str(wt_dir), "--demand", str(demand), "--json")
+            self.assertEqual(ok.returncode, 0)
+            self.assertEqual(json.loads(ok.stdout)["changed"], False)
+
+            (wt_dir / "app.txt").write_text("v2 edited by reviewer\n", encoding="utf-8")
+            bad = run_aidw(root, "guard", "check", "--worktree", str(wt_dir), "--demand", str(demand), "--json")
+            self.assertEqual(bad.returncode, 1)
+            data = json.loads(bad.stdout)
+            self.assertEqual((data["changed"], data["state"]), (True, "agent_wrote"))
+
+    def test_provider_adapter_contracts_claude_codex_gemini(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            self.assertEqual(run_aidw(root, "apply").returncode, 0)
+            aidw = load_aidw(root)
+            cfg, catalog = aidw.load_config(), aidw.load_catalog()
+            rep = aidw.Report(quiet=True)
+            ctx = aidw.load_context(cfg, rep)
+            resolved = aidw.resolve(cfg, catalog, ctx, aidw.available_skills(ctx, rep), rep)
+            servers = aidw.resolve_mcp(cfg, rep)
+            demand = root / "contexts" / "exemplo" / "demandas" / "us-70"
+            demand.mkdir(parents=True)
+            ns = argparse.Namespace(demand=str(demand), max_turns=None, timeout=60)
+
+            # Claude adapter: read-only denies Edit/Write; coder allows them; parses stream-json result
+            c_rev, _, _ = aidw.build_claude_cmd(resolved["reviewer"], "reviewer", resolved["reviewer"]["model"],
+                                                "high", "review", ns, ctx, cfg, servers, exe="claude")
+            self.assertIn("--disallowedTools", c_rev)
+            self.assertIn("--effort", c_rev)
+            c_dev, _, _ = aidw.build_claude_cmd(resolved["coder"], "coder", resolved["coder"]["model"],
+                                                "high", "code", ns, ctx, cfg, servers, exe="claude")
+            self.assertNotIn("--disallowedTools", c_dev)
+            c_out = aidw.parse_claude_output(
+                json.dumps({"type": "result", "is_error": False, "result": 'ok\n{"state": "review_approved"}',
+                            "num_turns": 4, "duration_ms": 5000, "total_cost_usd": 0.12,
+                            "usage": {"input_tokens": 100, "cache_creation_input_tokens": 50,
+                                      "cache_read_input_tokens": 200, "output_tokens": 80}}) + "\n",
+                "", 0, 5)
+            self.assertEqual((c_out["ok"], c_out["tokens_in"], c_out["tokens_out"], c_out["turns"]),
+                             (True, 350, 80, 4))
+
+            # Codex adapter: read-only uses `-s read-only`; coder uses `-s workspace-write`; parses JSONL
+            codex_model = {"model_id": "gpt-6.2-sol", "name": "GPT Sol", "efforts": ["low", "medium", "high"]}
+            x_rev, x_in, x_last = aidw.build_codex_cmd(resolved["reviewer"], "reviewer", codex_model,
+                                                       "high", "review", ns, ctx, cfg, servers, exe="codex")
+            self.assertEqual(x_rev[x_rev.index("-s") + 1], "read-only")
+            self.assertIn("# Agent definition", x_in)
+            x_dev, _, _ = aidw.build_codex_cmd(resolved["coder"], "coder", codex_model,
+                                               "high", "code", ns, ctx, cfg, servers, exe="codex")
+            self.assertEqual(x_dev[x_dev.index("-s") + 1], "workspace-write")
+            x_out = aidw.parse_codex_output(
+                "\n".join([
+                    json.dumps({"type": "thread.started", "thread_id": "t-1"}),
+                    json.dumps({"type": "turn.completed", "usage": {"input_tokens": 500, "output_tokens": 120,
+                                                                    "reasoning_output_tokens": 30}}),
+                    json.dumps({"item": {"type": "agent_message", "text": 'done\n{"state": "review_approved"}'}}),
+                ]), "", 0, 8, x_last)
+            self.assertEqual((x_out["ok"], x_out["tokens_in"], x_out["tokens_out"], x_out["turns"]),
+                             (True, 500, 150, 1))
+
+            # Gemini adapter: read-only uses `--approval-mode plan`; coder omits it; parses Gemini CLI JSON
+            gem_model = {"model_id": "gemini-4-neon", "name": "Gemini Neon", "efforts": ["low", "medium", "high"]}
+            g_rev, g_in, _ = aidw.build_gemini_cmd(resolved["reviewer"], "reviewer", gem_model,
+                                                   "high", "review", ns, ctx, cfg, servers, exe="gemini")
+            self.assertIn("--approval-mode", g_rev)
+            self.assertEqual(g_rev[g_rev.index("--approval-mode") + 1], "plan")
+            self.assertEqual(g_rev[g_rev.index("-m") + 1], "gemini-4-neon")
+            self.assertIn("# Agent definition", g_in)
+            g_dev, _, _ = aidw.build_gemini_cmd(resolved["coder"], "coder", gem_model,
+                                                "high", "code", ns, ctx, cfg, servers, exe="gemini")
+            self.assertNotIn("--approval-mode", g_dev)
+            g_out = aidw.parse_gemini_output(json.dumps({
+                "session_id": "g-1",
+                "response": 'all good\n{"state": "review_approved"}',
+                "stats": {"models": {"gemini-4-neon": {
+                    "api": {"totalRequests": 3},
+                    "tokens": {"prompt": 1000, "cached": 400, "candidates": 200, "thoughts": 50},
+                }}},
+            }), "", 0, 6)
+            self.assertEqual((g_out["ok"], g_out["tokens_in"], g_out["tokens_out"], g_out["turns"]),
+                             (True, 1400, 250, 3))
+
+    def test_cross_provider_executor_and_read_only_guard(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            self.assertEqual(run_aidw(root, "apply").returncode, 0)
+            aidw = load_aidw(root)
+            wt_dir = Path(tmp).resolve() / "wt-repo"
+            wt_dir.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=wt_dir, check=True)
+            subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=wt_dir, check=True)
+            subprocess.run(["git", "config", "user.name", "Test"], cwd=wt_dir, check=True)
+            (wt_dir / "file.cs").write_text("class A {}\n", encoding="utf-8")
+            subprocess.run(["git", "add", "file.cs"], cwd=wt_dir, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=wt_dir, check=True)
+            demand = root / "contexts" / "exemplo" / "demandas" / "us-71"
+            demand.mkdir(parents=True)
+            task = demand / "task-reviewer-e1.md"
+            task.write_text("Review E1.\n", encoding="utf-8")
+
+            gemini_json = json.dumps({
+                "session_id": "gem-99",
+                "response": 'Looks clean.\n{"state": "review_approved"}',
+                "stats": {"models": {"gemini-4-neon": {
+                    "api": {"totalRequests": 2},
+                    "tokens": {"prompt": 800, "cached": 200, "candidates": 150, "thoughts": 0},
+                }}},
+            })
+            args = argparse.Namespace(provider="gemini", agent="reviewer", model="gemini-4-neon", effort="high",
+                                      task=str(task), demand=str(demand), worktree=str(wt_dir), label="e1-r1",
+                                      max_turns=None, timeout=60)
+            cfg, catalog = aidw.load_config(), aidw.load_catalog()
+
+            real_run = subprocess.run
+
+            def fake_run_clean(cmd, **kw):
+                if cmd[0] == "git":
+                    return real_run(cmd, **kw)
+                return subprocess.CompletedProcess(cmd, 0, stdout=gemini_json, stderr="")
+
+            buf = io.StringIO()
+            with unittest.mock.patch.object(aidw.shutil, "which", return_value="gemini"), \
+                 unittest.mock.patch.object(aidw.subprocess, "run", side_effect=fake_run_clean), \
+                 contextlib.redirect_stdout(buf):
+                rc = aidw.delegate(cfg, catalog, args)
+            out = json.loads(buf.getvalue())
+            self.assertEqual((rc, out["provider"], out["model"], out["state"], out["guard"]["changed"]),
+                             (0, "gemini", "gemini-4-neon", "review_approved", False))
+            self.assertIn("gemini-4-neon", (demand / "metrics.md").read_text(encoding="utf-8"))
+
+            # If a read-only cross-provider agent edits the worktree, the guard overrides state to `agent_wrote`
+            def fake_run_dirty(cmd, **kw):
+                if cmd[0] == "git":
+                    return real_run(cmd, **kw)
+                (wt_dir / "file.cs").write_text("class A { /* oops */ }\n", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, stdout=gemini_json, stderr="")
+
+            buf2 = io.StringIO()
+            with unittest.mock.patch.object(aidw.shutil, "which", return_value="gemini"), \
+                 unittest.mock.patch.object(aidw.subprocess, "run", side_effect=fake_run_dirty), \
+                 contextlib.redirect_stdout(buf2):
+                rc2 = aidw.delegate(cfg, catalog, args)
+            out2 = json.loads(buf2.getvalue())
+            self.assertEqual((rc2, out2["state"], out2["guard"]["changed"]), (1, "agent_wrote", True))
+
+    def test_gemini_extension_install_uninstall_and_t3_record(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            gem_home = root.parent / "gemini-home"
+            gem_home.mkdir(parents=True)
+            (gem_home / "models_cache.json").write_text(json.dumps({
+                "models": ["gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"]
+            }), encoding="utf-8")
+
+            # Install Gemini CLI extension
+            inst = run_aidw(root, "install", "--provider", "gemini")
+            self.assertEqual(inst.returncode, 0, inst.stdout + inst.stderr)
+            ext = root.parent / "gemini-extensions" / "aidw"
+            ext_json = json.loads((ext / "gemini-extension.json").read_text(encoding="utf-8"))
+            self.assertEqual((ext_json["name"], ext_json["contextFileName"]), ("aidw", "GEMINI.md"))
+            self.assertIn("playwright", ext_json["mcpServers"])
+            self.assertTrue((ext / "GEMINI.md").is_file())
+            self.assertEqual(len(list((ext / "agents").glob("*.md"))), 7, "7 base agents in Gemini extension")
+            self.assertIn("model: gemini-4-neon", (ext / "agents" / "reviewer.md").read_text(encoding="utf-8"))
+
+            # Outside T3, profile `work` routes reviewer to Gemini via `executor` using gemini-home/models_cache.json
+            (root / "aidw.config.toml").write_text(
+                '[ui]\nlanguage = "en"\n[workspace]\nproject_dirs = []\n'
+                '[execution]\nprofile = "work"\nproviders = ["claude", "gemini"]\n', encoding="utf-8")
+            wt = WorktreeTest()
+            clean_env = {"T3CODE_THREAD_ID": None, "CLAUDE_CODE_ENTRYPOINT": None}
+            p_rt = run_aidw(root, "route", "--role", "reviewer", "--host", "claude-code", "--chat-provider", "claude",
+                            "--no-save", "--json", env_extra=clean_env)
+            self.assertEqual(p_rt.returncode, 0, p_rt.stdout + p_rt.stderr)
+            rt_out = json.loads(p_rt.stdout)
+            self.assertEqual((rt_out["provider"], rt_out["model_id"], rt_out["method"]),
+                             ("gemini", "gemini-4-neon", "executor"))
+
+            # Inside T3, saving t3-capabilities.json in state_dir auto-loads without --capabilities
+            state_dir = root / "contexts" / "exemplo" / "demandas"
+            state_dir.mkdir(parents=True, exist_ok=True)
+            (state_dir / "t3-capabilities.json").write_text(json.dumps({
+                "providers": [
+                    {"provider": "claudeAgent", "providerInstanceId": "claudeAgent", "canRunChildTask": True,
+                     "models": [{"id": "opus"}, {"id": "sonnet"}, {"id": "haiku"}]},
+                    {"provider": "antigravity", "providerInstanceId": "antigravity", "canRunChildTask": True,
+                     "models": [{"id": "gemini-4.5-carbon"}, {"id": "gemini-4.5-neon"}, {"id": "gemini-4.5-hydrogen"}]},
+                ]
+            }), encoding="utf-8")
+            p_t3 = run_aidw(root, "route", "--role", "reviewer", "--host", "t3-code", "--chat-provider", "claude",
+                            "--no-save", "--json")
+            t3_out = json.loads(p_t3.stdout)
+            self.assertEqual((t3_out["provider"], t3_out["model_id"], t3_out["method"]),
+                             ("gemini", "gemini-4.5-neon", "t3"))
+
+            # `record --host t3 --t3-task --provider gemini` formats header with provider and never estimates tokens
+            demand = state_dir / "us-88"
+            demand.mkdir(parents=True)
+            code, rec = wt.aidw_json(root, "record", "--agent", "reviewer", "--provider", "gemini",
+                                     "--model", "gemini-4.5-neon", "--effort", "high", "--host", "t3",
+                                     "--t3-task", "t3-task-42", "--demand", str(demand), "--label", "e1-r1",
+                                     "--state", "review_approved")
+            self.assertEqual(code, 0, rec)
+            self.assertEqual(rec["header"], "## Reviewer - gemini-4.5-neon High")
+            self.assertIn("no usage reported", rec["resumo"])
+            self.assertIn("t3:t3-task-42", rec["resumo"])
+
+            # Uninstall Gemini extension cleanly
+            uninst = run_aidw(root, "uninstall", "--provider", "gemini")
+            self.assertEqual(uninst.returncode, 0, uninst.stdout + uninst.stderr)
+            self.assertFalse(ext.exists(), "Gemini extension removed cleanly")
+
+    def test_t3_antigravity_options_missing_action_and_autofetch(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            (root / "aidw.config.toml").write_text(
+                '[ui]\nlanguage = "en"\n[workspace]\nproject_dirs = []\n'
+                '[execution]\nprofile = "work"\nproviders = ["claude", "gemini", "codex"]\n', encoding="utf-8")
+            state_dir = root / "contexts" / "exemplo" / "demandas"
+            demand = state_dir / "us-99"
+            demand.mkdir(parents=True)
+            caps_payload = {
+                "providers": [
+                    {"providerInstanceId": "claudeAgent", "driverKind": "claudeAgent", "canRunChildTask": True,
+                     "models": [{"id": "claude-opus-5-5", "options": [{"id": "effort", "values": ["low", "medium", "high", "ultrathink"]}]},
+                                {"id": "claude-sonnet-5-5", "options": [{"id": "effort", "values": ["low", "medium", "high"]}]},
+                                {"id": "claude-haiku-5-5", "options": [{"id": "effort", "values": ["low", "medium", "high"]}]}]},
+                    {"providerInstanceId": "antigravity", "driverKind": "antigravity", "canRunChildTask": True,
+                     "models": [
+                         {"id": "gemini-4-neon", "options": [{"id": "thought_level", "values": ["low", "medium", "high", "xhigh"]}]},
+                         {"id": "gemini-4-carbon", "options": [{"id": "thought_level", "values": ["low", "medium", "high"]}]},
+                         {"id": "gemini-4-hydrogen", "options": [{"id": "thought_level", "values": ["low", "medium", "high", "xhigh"]}]},
+                         {"id": "gemini-pro-orchestrator-neon"},
+                         {"id": "gemini-pro-orchestrator"},
+                         {"id": "claude-opus-5-5"},
+                         {"id": "claude-sonnet-5-5"},
+                     ]},
+                ]
+            }
+            caps_file = state_dir / "t3-capabilities.json"
+            caps_file.write_text(json.dumps(caps_payload), encoding="utf-8")
+            t3_env_no_bridge = {"T3CODE_THREAD_ID": "t-1", "CLAUDE_CODE_ENTRYPOINT": "t3-code", "CLAUDECODE": "1"}
+
+            # 1. Real Antigravity + Claude T3 options + chat_only + native vs T3: stdout lines
+            p_mod = run_aidw(root, "models", "--json", env_extra=t3_env_no_bridge)
+            self.assertEqual(p_mod.returncode, 0, p_mod.stdout + p_mod.stderr)
+            providers_mod = json.loads(p_mod.stdout)["providers"]
+            cl = providers_mod["claude"]
+            self.assertEqual((cl["tiers"]["top"]["model_id"], cl["tiers"]["mid"]["model_id"],
+                              cl["tiers"]["fast"]["model_id"]),
+                             ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"))
+            self.assertEqual(cl["unknown_families"], {})
+            gem = providers_mod["gemini"]
+            self.assertEqual(gem["effort_option"], "thought_level")
+            self.assertEqual((gem["tiers"]["top"]["model_id"], gem["tiers"]["mid"]["model_id"],
+                              gem["tiers"]["fast"]["model_id"]),
+                             ("gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen"))
+            self.assertEqual(sorted(gem["chat_only"]["models"]),
+                             ["gemini-pro-orchestrator", "gemini-pro-orchestrator-neon"])
+            self.assertEqual(gem["unknown_families"], {})
+
+            # Native Claude roles stay on Claude (do NOT fall back to Gemini); researcher routes to Gemini via t3
+            for cl_role, exp_alias in (("qa", "sonnet"), ("explorer", "haiku")):
+                p_cl_j = run_aidw(root, "route", "--role", cl_role, "--demand", str(demand), "--no-save", "--json",
+                                  env_extra=t3_env_no_bridge)
+                self.assertEqual(p_cl_j.returncode, 0, p_cl_j.stdout + p_cl_j.stderr)
+                cl_rt = json.loads(p_cl_j.stdout)
+                self.assertEqual((cl_rt["provider"], cl_rt["method"], cl_rt["model"]), ("claude", "native", exp_alias))
+                p_cl_t = run_aidw(root, "route", "--role", cl_role, "--demand", str(demand), "--no-save",
+                                  env_extra=t3_env_no_bridge)
+                self.assertEqual(p_cl_t.returncode, 0, p_cl_t.stdout + p_cl_t.stderr)
+                self.assertIn(f"claude {exp_alias}", p_cl_t.stdout)
+
+            p_res_j = run_aidw(root, "route", "--role", "researcher", "--demand", str(demand), "--no-save", "--json",
+                               env_extra=t3_env_no_bridge)
+            self.assertEqual(p_res_j.returncode, 0, p_res_j.stdout + p_res_j.stderr)
+            res_rt = json.loads(p_res_j.stdout)
+            self.assertEqual((res_rt["provider"], res_rt["t3_provider"], res_rt["effort_option"], res_rt["method"]),
+                             ("gemini", "antigravity", "thought_level", "t3"))
+
+            p_rt_json = run_aidw(root, "route", "--role", "reviewer", "--demand", str(demand), "--no-save",
+                                 "--json", env_extra=t3_env_no_bridge)
+            self.assertEqual(p_rt_json.returncode, 0, p_rt_json.stdout + p_rt_json.stderr)
+            rt = json.loads(p_rt_json.stdout)
+            self.assertEqual((rt["provider"], rt["t3_provider"], rt["effort_option"], rt["method"], rt["model_id"]),
+                             ("gemini", "antigravity", "thought_level", "t3", "gemini-4-neon"))
+
+            p_rt_txt = run_aidw(root, "route", "--role", "reviewer", "--demand", str(demand), "--no-save",
+                                env_extra=t3_env_no_bridge)
+            self.assertEqual(p_rt_txt.returncode, 0, p_rt_txt.stdout + p_rt_txt.stderr)
+            self.assertIn("T3:", p_rt_txt.stdout)
+            self.assertIn("'antigravity'", p_rt_txt.stdout)
+            self.assertIn("'thought_level'", p_rt_txt.stdout)
+
+            # 2. Missing t3-capabilities.json without ACP bridge reports needs_capabilities & [action] T3 Code:
+            caps_file.unlink()
+            p_miss_json = run_aidw(root, "route", "--role", "reviewer", "--demand", str(demand), "--no-save",
+                                   "--json", env_extra=t3_env_no_bridge)
+            self.assertEqual(p_miss_json.returncode, 0, p_miss_json.stdout + p_miss_json.stderr)
+            miss = json.loads(p_miss_json.stdout)
+            self.assertTrue(miss.get("needs_capabilities"), miss)
+            self.assertTrue(miss.get("capabilities_path", "").endswith("t3-capabilities.json"), miss)
+
+            p_miss_txt = run_aidw(root, "route", "--role", "reviewer", "--demand", str(demand), "--no-save",
+                                  env_extra=t3_env_no_bridge)
+            self.assertEqual(p_miss_txt.returncode, 0, p_miss_txt.stdout + p_miss_txt.stderr)
+            self.assertIn("[action] T3 Code:", p_miss_txt.stdout)
+            self.assertIn("mcp__t3-code__orchestrator_capabilities", p_miss_txt.stdout)
+
+            # 3. Auto-fetch t3-capabilities.json inside T3 Code WITH ACP bridge
+            mock_py = Path(tmp).resolve() / "mock_t3_caps.py"
+            mock_py.write_text(
+                "import json, sys\n"
+                "assert sys.argv[1] == 'orchestrator_capabilities', sys.argv\n"
+                f"print(json.dumps({caps_payload!r}))\n",
+                encoding="utf-8",
+            )
+            if os.name == "nt":
+                mock_cmd = Path(tmp).resolve() / "mock_t3_caps.cmd"
+                mock_cmd.write_text(f'@echo off\r\n"{sys.executable}" "{mock_py}" %*\r\n', encoding="utf-8")
+            else:
+                mock_cmd = mock_py
+                os.chmod(mock_cmd, 0o755)
+            p_auto = run_aidw(root, "route", "--role", "reviewer", "--demand", str(demand), "--no-save", "--json",
+                              env_extra={**t3_env_no_bridge, "T3_ACP_MCP_CALL": str(mock_cmd)})
+            self.assertEqual(p_auto.returncode, 0, p_auto.stdout + p_auto.stderr)
+            auto_out = json.loads(p_auto.stdout)
+            self.assertTrue(caps_file.is_file(), "t3-capabilities.json must be auto-saved")
+            self.assertEqual((auto_out["provider"], auto_out["t3_provider"], auto_out["effort_option"],
+                              auto_out["method"]),
+                             ("gemini", "antigravity", "thought_level", "t3"))
+
+
+class PrivacyGuardTest(unittest.TestCase):
+    """Plan v4 (F7): [privacy] terms in context.toml fails doctor and context check on leaks."""
+
+    def test_privacy_check_passes_clean_and_blocks_leaked_term(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            aidw = load_aidw(root)
+            (root / ".gitignore").write_text("contexts/\n.aidw/\naidw.config.toml\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "init"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.email", "t@t.local"], check=True,
+                           capture_output=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.name", "T"], check=True, capture_output=True)
+            # Clean tracked file with benign substrings (`orbital` has `orb`, `zetabyte` has `zeta`, neither a token)
+            (root / "clean.md").write_text("See orbital telemetry and zetabyte metrics — clean.\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", ".gitignore", "clean.md"], check=True, capture_output=True)
+
+            ctx_dir = root / "contexts" / "exemplo"
+            subprocess.run(["git", "-C", str(ctx_dir), "init"], check=True, capture_output=True)
+            (ctx_dir / "context.toml").write_text(
+                (ctx_dir / "context.toml").read_text(encoding="utf-8")
+                + '\n[privacy]\nterms = ["AcmeCorp", "Zeta", "Orb"]\n', encoding="utf-8")
+            # Content inside contexts/ contains the private terms and must NOT fail the guard
+            (ctx_dir / "secret-notes.md").write_text("AcmeCorp Zeta Orb internal note.\n", encoding="utf-8")
+
+            ctx = aidw.load_context(aidw.load_config(), aidw.Report(quiet=True))
+            clean = aidw.privacy_check(ctx, root=root)
+            self.assertTrue(clean["ok"], clean)
+
+            # Leaking sensitive terms into a tracked AiDW file outside contexts/ triggers errors
+            (root / "leaked.md").write_text("Bug in inv-zeta-timeout using AcmeCorpClient.\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "leaked.md"], check=True, capture_output=True)
+            dirty = aidw.privacy_check(ctx, root=root)
+            self.assertFalse(dirty["ok"], dirty)
+            self.assertEqual(len(dirty["hits"]), 2, dirty["hits"])
+            self.assertTrue(any("leaked.md:1" in e and "Zeta" in e for e in dirty["errors"]))
+            self.assertTrue(any("leaked.md:1" in e and "AcmeCorp" in e for e in dirty["errors"]))
+
+            wt = WorktreeTest()
+            code, chk = wt.aidw_json(root, "context", "check", "exemplo", "--no-fetch", "--json")
+            self.assertEqual(code, 1)
+            self.assertTrue(any("privacy:" in e and "leaked.md:1" in e for e in chk["errors"]), chk)
+
+            # Adding to [privacy] ignore exempts the path
+            (ctx_dir / "context.toml").write_text(
+                (ctx_dir / "context.toml").read_text(encoding="utf-8").replace(
+                    'terms = ["AcmeCorp", "Zeta", "Orb"]',
+                    'terms = ["AcmeCorp", "Zeta", "Orb"]\nignore = ["leaked.md"]'),
+                encoding="utf-8")
+            ctx2 = aidw.load_context(aidw.load_config(), aidw.Report(quiet=True))
+            self.assertTrue(aidw.privacy_check(ctx2, root=root)["ok"])
+
+    def test_active_context_privacy_guard_on_real_repo(self) -> None:
+        aidw = load_aidw(REPO)
+        cfg = aidw.load_config()
+        if not cfg:
+            return
+        ctx = aidw.load_context(cfg, aidw.Report(quiet=True))
+        res = aidw.privacy_check(ctx, root=REPO)
+        self.assertTrue(res["ok"], res.get("errors"))
 
 
 if __name__ == "__main__":
