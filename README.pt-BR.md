@@ -2,11 +2,12 @@
 
 [English](README.md)
 
-**AiDW** (AI Development Workflow) é um plugin de **desenvolvimento agêntico** para o **Claude Code**: um workflow, um
-time de agentes e um conjunto de skills. Você conversa com **um único chat**, o **orquestrador**, como conversaria com
-um tech lead. Ele entende o pedido, manda um agente barato ler o código, encomenda um plano curto e autossuficiente,
-leva o plano à sua aprovação, delega o código, a revisão e os testes, e te chama nos pontos que são seus: o plano, os
-achados da revisão, a sua revisão de código, os passos manuais do teste e o OK da PR.
+**AiDW** (AI Development Workflow) é um fluxo de **desenvolvimento agêntico multi-provedor** para **T3 Code**,
+**Claude Code**, **Codex**, **Gemini CLI** e **Antigravity**: um workflow, um time de agentes e um conjunto de skills.
+Você conversa com **um único chat**, o **orquestrador**, como conversaria com um tech lead. Ele entende o pedido, manda
+um agente barato ler o código, encomenda um plano curto e autossuficiente, leva o plano à sua aprovação, delega o código,
+a revisão e os testes, e te chama nos pontos que são seus: o plano, os achados da revisão, a sua revisão de código, os
+passos manuais do teste e o OK da PR.
 
 ```text
  Você ─► /aidw go 1234
@@ -24,10 +25,11 @@ achados da revisão, a sua revisão de código, os passos manuais do teste e o O
       sua revisão de código ─► qa testa (API, navegador) + você os passos manuais ─► PR com um OK ─► pronto
 ```
 
-> **Feito para Claude Code e execução multi-provedor.** O Claude Code é a plataforma principal (com hooks, mods e regras
-> de permissão). O AiDW também suporta **Gemini CLI** (`install --provider gemini`), **Codex CLI**
-> (`install --provider codex`, só agentes e skills) e roteamento entre provedores dentro do **T3 Code** (`delegate_task`)
-> ou fora do T3 (`aidw.py delegate --provider`). Veja [docs/pt-BR/claude-and-codex.md](docs/pt-BR/claude-and-codex.md).
+> **Multi-provedor desde o núcleo.** Roda no **T3 Code** (roteamento entre provedores com `delegate_task` e painel de
+> diff por thread da demanda), no **Claude Code** (plugin `aidw` com hooks, regras de permissão e `/aidw diff`), no
+> **Codex CLI** (`install --provider codex`, agentes e skills em `~/.agents/skills/aidw-*` — descobertas também pelo
+> **Antigravity**) e no **Gemini CLI** (extensão `install --provider gemini`). Fora do T3 Code, `aidw.py delegate
+> --provider` faz a ponte entre provedores. Veja [docs/pt-BR/claude-and-codex.md](docs/pt-BR/claude-and-codex.md).
 
 ## Por que usar
 
@@ -58,9 +60,10 @@ achados da revisão, a sua revisão de código, os passos manuais do teste e o O
 | **Python 3.11+** | o `aidw.py` (só biblioteca padrão, nada de `pip install`) | `winget install Python.Python.3.13` (o `setup.ps1` oferece) |
 | **Git** | repositórios, worktrees e o próprio AiDW | `winget install Git.Git` |
 | **Node.js LTS** | servidores MCP locais via `npx` | `winget install OpenJS.NodeJS.LTS` |
-| **Claude Code** | chat principal, orquestrador, subagentes nativos e mods | `irm https://claude.ai/install.ps1 \| iex` |
-| **Gemini CLI** (opcional) | provedor secundário (revisão e documentação) | `npm i -g @google/gemini-cli` |
-| **Codex CLI** (opcional) | provedor de reserva / agentes e skills isolados | `npm i -g @openai/codex` |
+| **Claude Code** | orquestrador, subagentes nativos, hooks, `/aidw diff` e regras de permissão | `irm https://claude.ai/install.ps1 \| iex` |
+| **T3 Code** (opcional) | app multi-provedor (Claude, Codex, Gemini/Antigravity) com thread e painel de diff por demanda | — |
+| **Gemini CLI / Antigravity** (opcional) | provedor secundário (revisão e documentação) ou skills via `~/.agents/skills` | `npm i -g @google/gemini-cli` |
+| **Codex CLI** (opcional) | provedor independente, agentes (`~/.codex/agents`) e skills (`~/.agents/skills`) | `npm i -g @openai/codex` |
 
 Não é preciso API key: tudo roda com o login do CLI (assinatura do Claude, conta Google/Gemini ou conta do ChatGPT).
 
@@ -80,8 +83,8 @@ python aidw.py install                            # o /aidw passa a existir em q
 | Etapa | O que faz |
 |---|---|
 | `setup` | Garante o Python, roda o **wizard** e grava o `aidw.config.toml`. Confere Git, Node, os CLIs e o login (oferece instalar o que falta), cria as pastas que faltam, instala o plugin, oferece registrar os MCPs do contexto e termina com o `doctor`. |
-| `install` | Gera o plugin **`aidw`** (6 agentes base, skills, comandos, hooks) e o plugin **`aidw-mods`** ([mods](docs/pt-BR/mods.md)) e instala os dois no Claude Code (CLI e app desktop). Acrescenta ao `~/.claude/settings.json` só as regras do AiDW. Também atualiza Codex e Gemini se já tiverem sido instalados (ou com `--provider gemini\|codex\|all`). |
-| `install --provider codex \| gemini` | Opcional. Instala os agentes e skills `aidw-*` no Codex (`~/.codex/agents`, `~/.agents/skills`) ou a extensão no Gemini CLI (`~/.gemini/extensions/aidw/`). |
+| `install` | Gera o plugin **`aidw`** (7 agentes base, skills, comandos, hooks) e instala no Claude Code (CLI e app desktop). Acrescenta ao `~/.claude/settings.json` só as regras do AiDW. Também atualiza Codex e Gemini se já tiverem sido instalados (ou com `--provider gemini\|codex\|all`). |
+| `install --provider codex \| gemini` | Opcional. Instala os agentes e skills `aidw-*` para Codex e Antigravity (`~/.codex/agents`, `~/.agents/skills`) ou a extensão no Gemini CLI (`~/.gemini/extensions/aidw/`). |
 | `doctor` | Verifica núcleo, CLIs, login, contexto, variáveis de ambiente, MCPs, pastas e instalação. Não altera nada. |
 
 **O wizard**, na primeira instalação, oferece a **configuração recomendada** (Claude Code, os modelos e agentes
@@ -134,7 +137,6 @@ código, passos manuais, PR), as ações travadas, as dúvidas reais e o que sai
 | `/aidw <modo ou texto>` | `$aidw <modo ou texto>` | A entrada única. Modos: `go`, `fix`, `survey`, `pr-review`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`, `diff` (Claude), `knowledge`, `context` e os que o contexto ativo acrescenta |
 | `/aidw:list` | `$aidw-list` | Lista as demandas abertas, em grupos por de quem é a vez |
 | `/aidw:done` | `$aidw-done` | Fecha a tarefa: grava no contexto o que ela ensinou e faz commit do contexto |
-| `/strip` · `/panel [aba]` · `/metrics` · `/review-tests` | — | Mods: esconder/mostrar a faixa da demanda; abrir os painéis Geral, Métricas e Testes e Review |
 
 O que cada modo faz, e todos os comandos e opções: [docs/pt-BR/commands.md](docs/pt-BR/commands.md). Antes da v4 cada
 modo era um comando próprio (`/aidw:go`, `/aidw:survey`…): agora `/aidw go`, `/aidw survey`…
@@ -226,7 +228,7 @@ Três camadas, cada uma sobre a anterior:
 
 ```toml
 [ui]
-language = "pt-BR"                  # idioma do chat e dos mods (BCP-47: "en", "pt-BR"…); padrão "en"
+language = "pt-BR"                  # idioma do chat (BCP-47: "en", "pt-BR"…); padrão "en"
 
 [workspace]
 project_dirs = ["C:/Repos"]         # onde ficam os seus repositórios
@@ -272,8 +274,6 @@ No Codex o AiDW não instala nada disso: valem só as aprovações do próprio C
 | [contexts.md](docs/pt-BR/contexts.md) | Estrutura de um contexto, `context.toml`, políticas, base de conhecimento, `[privacy]`, criar um |
 | [demands-and-worktrees.md](docs/pt-BR/demands-and-worktrees.md) | Pasta da demanda, worktrees, vários repositórios, `/aidw diff`, retomar e limpar |
 | [skills.md](docs/pt-BR/skills.md) | Cada skill, `skills` × `preload`, skills do contexto, escrever uma |
-| [mods.md](docs/pt-BR/mods.md) | Os mods do Claude Code (`aidw-mods`): faixa, métricas, travas da delegação pelo `routes.json`, filtro de segredos |
-| [panel.md](docs/pt-BR/panel.md) | O que cada painel mostra e de onde vem cada dado |
 | [security.md](docs/pt-BR/security.md) | As camadas de proteção, guard entre provedores, trava de privacidade e políticas do núcleo |
-| [claude-and-codex.md](docs/pt-BR/claude-and-codex.md) | Claude Code, Codex CLI, Gemini CLI, execução entre provedores no T3 Code e arquivos gerados |
+| [claude-and-codex.md](docs/pt-BR/claude-and-codex.md) | T3 Code, Claude Code, Codex CLI, Gemini CLI, Antigravity, execução entre provedores e arquivos gerados |
 | [troubleshooting.md](docs/pt-BR/troubleshooting.md) | Sintomas comuns e como resolver |

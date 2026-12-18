@@ -18,8 +18,6 @@ valem só as aprovações e o sandbox do próprio Codex ([claude-and-codex.md](c
 | **Escopo por agente** | Cada papel tem só as ferramentas e os MCPs que precisa (`tools`/`disallowedTools` do subagente). O contexto pode bloquear ferramentas por papel (ex.: só o orquestrador comenta no card, depois do seu OK) |
 | **Validadores do contexto** | Operações de risco passam por scripts que recusam o que não é permitido (ex.: SQL só leitura, executado dentro de `ROLLBACK`) |
 | **Ação travada → proposta** | O agente que precisa de uma ação travada devolve o comando ou texto exato com `policy_requires_approval`; o orquestrador junta as propostas e pede o seu OK uma vez. Uma recusa nunca é contornada com outra ferramenta, script ou comando |
-| **Travas da delegação (mod)** | O `aidw-mods` confere chamadas `Agent` contra `<demanda>/routes.json` e os 7 agentes base, recusando `model` não pedido, falta da pasta da demanda ou insumo colado ([mods.md](mods.md#travas-da-delegação)) |
-| **Filtro de segredos (mod)** | O resultado das ferramentas é mascarado antes de entrar na conversa: ficam só o nome e o tamanho do segredo ([mods.md](mods.md#filtro-de-segredos)) |
 | **Contextos privados e trava de privacidade** | O repositório do contexto é próprio e ignorado pelo Git do AiDW; `doctor`, `context check` e `tests/run.py` falham se isso deixar de valer ou se algum termo de `[privacy] terms` vazar para arquivos versionados do AiDW |
 | **Segredos** | Nunca em arquivo, log, plano, revisão ou comentário. O `doctor` só confere se as variáveis existem; o `context list` mostra o remoto só pelo host |
 

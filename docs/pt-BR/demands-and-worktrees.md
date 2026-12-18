@@ -135,6 +135,9 @@ python aidw.py worktree list            # todos (pasta, branch, alterações, co
 python aidw.py worktree inspect us-1234
 python aidw.py worktree remove us-1234  # só com worktree limpo e commits publicados; a branch fica
 python aidw.py worktree cleanup         # tira do registro o que sumiu do disco
+python aidw.py worktree cleanup --closed --older-than 14 --dry-run   # prévia das encerradas há 14+ dias
+python aidw.py worktree cleanup --closed --older-than 14             # remove com segurança as limpas e publicadas
+python aidw.py worktree cleanup --prune-build --older-than 7         # apaga bin/ e obj/ ignorados pelo Git
 python aidw.py status                   # inclui worktrees de demandas concluídas e órfãos
 ```
 

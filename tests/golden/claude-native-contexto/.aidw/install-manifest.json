@@ -3,10 +3,8 @@
   "plugin": "aidw",
   "version": "3.0.0-<hash>",
   "plugins": [
-    "aidw-mods@aidw-local",
     "aidw@aidw-local"
   ],
-  "mods_version": "<version>",
   "marketplace": "aidw-local",
   "context": "exemplo",
   "files": {

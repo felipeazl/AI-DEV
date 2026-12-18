@@ -2,14 +2,12 @@
 
 # Triage of a PR review
 
-The triage of each round (`triage-<id>-r<N>.md`) is what you take to the final review **and what the AiDW Tests and
-Review panel shows** in the Comments tab: you decide on the comments here, not on the loose findings. Keep the
-sections, the columns and the words below as they are.
+The triage of each round (`triage-<id>-r<N>.md`) is what you take to the final review: you decide on the comments here,
+not on the loose findings. Keep the sections, the columns and the words below as they are.
 
 - **Comment** (`C1`, `C2`…): what goes, or would go, to the PR. It joins the findings that say the same thing (`R1-01`,
   `B1-02`, `S1-01`…), which stay in the *Source* column. The id does not change between rounds.
-- **Every round carries the whole table**, the comments of earlier rounds included, with their current status. The
-  panel reads only the triage of the last round.
+- **Every round carries the whole table**, the comments of earlier rounds included, with their current status.
 
 ## Template
 
@@ -55,10 +53,10 @@ sections, the columns and the words below as they are.
 
 There is no vote nor vote scale in the triage. The only question besides the comments is, per PR, **"Approve the
 PR?"**: `manual` (the default: AiDW does not approve and the user decides in the tool), `yes` (AiDW approves) or `no`
-(AiDW does not approve). The panel asks; the triage does not suggest.
+(AiDW does not approve). Ask the user directly in chat; the triage does not suggest.
 
 ## After the final review
 
 With the OK, publish exactly what was approved and approve only the PRs with `yes` (the context's reference says how
 in each tool). Then update the triage: the *Status* of each comment and the *Published* section, with the id of each
-thread and the approval of each PR. The panel counts as published what this table says.
+thread and the approval of each PR.

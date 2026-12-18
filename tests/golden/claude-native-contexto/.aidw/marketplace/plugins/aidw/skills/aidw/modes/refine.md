@@ -165,7 +165,7 @@ sees or decides, never a class or table), with options and your recommendation w
 theme (`**Scope and product**`, `**Rules**`, `**Experience**`, `**Contract with <system>**`, `**Technical**`…),
 numbered `D1`… in document order, the ones that block the start first. A technical question for the Tech Lead may name
 the system and the risk, still in one or two sentences. Do not ask what the code already answered: that is a fact in
-*Card × code*. The AiDW panel reads `## Open questions`, the `D<n>` items and `*For:*`; keep them as they are.
+*Card × code*. Keep `## Open questions`, the `D<n>` items and `*For:*` as they are.
 
 # `refine-<id>.md` (more than one card)
 
@@ -188,13 +188,12 @@ the system and the risk, still in one or two sentences. Do not ask what the code
 <the 3–6 things the team should discuss: shared risks, a contract to agree, a premise the code contradicts>
 ```
 
-The index only points to the questions: no heading with the words "questions" or "doubts" in it (in any language),
-since the panel reads every `refine-*.md` and would count them twice.
+The index only points to the questions (the full list stays in each card's `refine-<card>.md`).
 
 # SHOWING RESULTS
 
 Open each agent result with its `header` (`## <Agent> - <model> <Effort>`) **verbatim** and the `summary` line right
-below it — as printed by `aidw.py record` or the mod; never rename, hide or merge them. Say which step you are in
+below it — as printed by `aidw.py record`; never rename, hide or merge them. Say which step you are in
 whenever you stop for the user.
 
 # RULES

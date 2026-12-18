@@ -118,7 +118,7 @@ de complexidade, pisos opcionais, uma régua de famílias por provedor e um perf
    - `custom`: usa listas explícitas por papel em `[routing]` do `aidw.config.toml`.
 3. **Régua de famílias (`config/models.toml` + `aidw.py models`):** resolve cada tier para a versão mais nova da família
    disponível no catálogo ao vivo (ou `t3-capabilities.json`). Famílias só de chat (`fable`, `astra`) **nunca** são
-   escolhidas para agentes. O `aidw.py route` grava a decisão em `<demanda>/routes.json` (que o `aidw-mods` valida).
+   escolhidas para agentes. O `aidw.py route` grava a decisão em `<demanda>/routes.json`.
 
 **O orquestrador roda com o modelo e o effort do chat em que é aberto — `[agents.orchestrator]` muda só a recomendação
 mostrada na seção Runtime.**
@@ -158,7 +158,7 @@ reviewer = ["gemini", "claude", "codex", "chat"]   # prioridade de provedor pers
 **O orquestrador** — escolha o modelo e o effort no próprio chat (seletor do Claude Code ou `/model`).
 
 **Numa tarefa** — peça ao orquestrador ("use Opus no coder neste ticket"). Ele passa `model` só naquela delegação
-porque você pediu; a trava do `aidw-mods` confere no `routes.json` e recusa um `model` não pedido.
+porque você pediu.
 
 ### Equivalência entre provedores
 

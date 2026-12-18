@@ -106,7 +106,7 @@ Duas configurações, uma herdando da outra:
 
 | Configuração | Onde | Padrão | Controla |
 |---|---|---|---|
-| `[ui] language` | `aidw.config.toml` | `en` | o idioma em que o orquestrador fala com você, e a faixa e os painéis do `aidw-mods` (qualquer tag `pt*` mostra em português; o resto, em inglês) |
+| `[ui] language` | `aidw.config.toml` | `en` | o idioma em que o orquestrador fala com você (tag BCP-47, ex.: `en`, `pt-BR`) |
 | `language` | no topo do `contexts/<nome>/context.toml` | o `[ui] language` | o conteúdo do contexto e dos artefatos da demanda (planos, relatórios, revisões, tarefas) |
 
 - **Os nomes de arquivo são sempre em inglês** (`plan-<id>.md`, `metrics.md`…), qualquer que seja o idioma.

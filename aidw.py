@@ -13,7 +13,7 @@ Usage:
     python aidw.py host [--json]           # detects current host (t3-code, claude-code, codex, gemini)
     python aidw.py guard snapshot|check --worktree <wt> --demand <d>   # read-only worktree guard
     python aidw.py worktree create --repo <dir> --demand <id> [--slug s] [--base b] [--pr n]
-    python aidw.py worktree list | inspect | remove | cleanup
+    python aidw.py worktree list | inspect | remove | cleanup [--closed] [--older-than N] [--prune-build] [--dry-run]
     python aidw.py worktree t3-launch --demand <id> --repo <dir>... | adopt --demand <id>   # T3 Code
     python aidw.py t3 project                                 # the context's T3 Code project
     python aidw.py project detect [--path <dir>] [--json]
@@ -142,9 +142,6 @@ CLAUDE_HOME = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude
 USER_SETTINGS = CLAUDE_HOME / "settings.json"
 MARKETPLACE_DIR = GEN_DIR / "marketplace"
 MARKETPLACE_NAME = "aidw-local"
-# Claude Code mods (function-hook plugins): Claude only, installed together with the `aidw` plugin.
-MODS_DIR = ROOT / "mods"
-MODS_PLUGIN = "aidw-mods"
 INSTALL_MANIFEST = GEN_DIR / "install-manifest.json"
 PLUGIN_VERSION_BASE = "3.0.0"
 # Global install in Codex (aidw.py install --provider codex): AiDW's own files, named `aidw-*`.
@@ -3100,15 +3097,6 @@ def delegation_section(cfg: dict, resolved: dict, global_mode: bool = False) -> 
             "", "```", record_hint(codex=False, global_mode=global_mode), "```", "",
             "  `--agent` is the `subagent_type` you used; the numbers are the "
             "ones in the Agent result (`subagent_tokens`, `tool_uses`, `duration_ms`). Never estimate.",
-            "- With the `aidw-mods` plugin loaded (Claude Code only, on in orchestrator mode; docs/mods.md):",
-            "  - The record is automatic: the Agent result (or, for a background agent, a note when it finishes) "
-            "carries `AiDW: delegation recorded…` with the `header` and `summary` to show. Then do **not** run "
-            "`record` for it; run it yourself only when that line is missing or says the mod could not record.",
-            "  - An Agent call that breaks the delegation rules (missing `route`, `model`/`effort` that disagrees with "
-            "`route`, disabled/unknown agent, missing folder, a pasted input) comes back denied with "
-            "`AiDW (delegation lock)` and the reason: fix the call, never work around it.",
-            "  - The AiDW panels (`/panel`, `/metrics`, `/review-tests`) only show the demand: every decision "
-            "(findings, manual steps, what to publish, PR approval, doubts) is asked and answered in chat.",
             explore_line(resolved),
             "", cross_provider_delegation_section(global_mode),
         ]
@@ -3675,14 +3663,10 @@ def write_runtime(cfg: dict, b: dict, dry: bool, rep: Report) -> None:
                                                          ctx, servers)} if role in b["agents"] else {})}
                    for role, a in resolved.items()},
         "mcp": list(servers),
-        # for the Claude mods (delegation locks): the 7 base agents and route-based validation (plan v4)
         "variants": variant_cells(resolved),
         "route_mode": True,
         "execution": {"profile": cfg["execution"]["profile"], "providers": execution_providers(cfg)},
         "routing_matrix": routing_matrix(b["routing"]),
-        # the mod's side panel: on, unless the context turns it off ([mods] panel = false)
-        "panel": bool(ctx.get("mods", {}).get("panel", True)) if ctx else True,
-        # the context's outside steps, for the panel's progress bar
         "external_steps": [{k: s.get(k, "") for k in ("step", "name", "before", "who")}
                            for s in context_external_steps(ctx)],
     }
@@ -3828,9 +3812,14 @@ def guard_skill(text: str) -> str:
     for i, line in enumerate(front):
         if line.startswith("description:"):
             value = line[len("description:"):].strip()
-            quote = value[:1] if value[:1] in "\"'" else ""
-            value = value[1:] if quote else value
-            front[i] = f"description: {quote}{guard} {value}"
+            if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+                try:
+                    value = json.loads(value)
+                except ValueError:
+                    value = value[1:-1]
+            elif len(value) >= 2 and value[0] == "'" and value[-1] == "'":
+                value = value[1:-1].replace("''", "'")
+            front[i] = f"description: {json.dumps(f'{guard} {value}', ensure_ascii=False)}"
     front = [line for line in front if not line.startswith(("aidw:", "user-invocable:"))]
     if not command:
         front.append("user-invocable: false")
@@ -3900,8 +3889,7 @@ def aidw_skill(plugin: str, b: dict, skill_dir: Path, provider: str = "claude") 
                   if codex else f"call the skill `{plugin}:<name>` with the Skill tool, the request as its `args`")
     bind = ("" if codex else
             f"`{aidw} session bind --mode <mode> --request \"<the request, up to 200 characters, without quotes>\"`, "
-            "which turns on orchestrator mode in this session (status band, metrics and the mods' locks) in any "
-            "client; then ")
+            "which turns on orchestrator mode in this session; then ")
     text = "\n".join([
         "---", "name: aidw", f"description: {json.dumps(description, ensure_ascii=False)}",
         *([] if codex else ['argument-hint: "[mode] <request>"', "disable-model-invocation: true"]), "---", "",
@@ -4197,40 +4185,12 @@ def build_plugin(cfg: dict, catalog: dict, rep: Report) -> dict | None:
         {"name": plugin, "version": version, "description": description, "author": {"name": "AiDW"}},
         indent=2, ensure_ascii=False) + "\n")
     entries = [{"name": plugin, "source": f"./{base}", "description": description}]
-    mods = build_mods(files)
-    if mods:
-        entries.insert(0, {"name": MODS_PLUGIN, "source": f"./plugins/{MODS_PLUGIN}", "description": mods["description"]})
     put(".claude-plugin/marketplace.json", json.dumps(
         {"name": MARKETPLACE_NAME, "owner": {"name": "AiDW"},
          "description": "Plugins generated by AiDW on this machine (python aidw.py install).",
          "plugins": entries},
         indent=2, ensure_ascii=False) + "\n")
-    return {"plugin": plugin, "version": version, "files": files, "ctx": ctx, "build": b, "mods": mods}
-
-
-def build_mods(files: dict[str, bytes]) -> dict | None:
-    """Copies the mods plugin (`mods/aidw-mods`, Claude Code only) to the marketplace: the code as is, without the
-    tests, and plugin.json with a content-based version and this machine's AiDW root. None when there are no mods."""
-    src = MODS_DIR / MODS_PLUGIN
-    manifest_file = src / ".claude-plugin" / "plugin.json"
-    if not manifest_file.is_file():
-        return None
-    base = f"plugins/{MODS_PLUGIN}"
-    own: dict[str, bytes] = {}
-    for f in sorted(src.rglob("*")):
-        rel_path = f.relative_to(src).as_posix()
-        if (not f.is_file() or rel_path.startswith(("tests/", ".claude-plugin/")) or "node_modules" in f.parts
-                or f.name == "tsconfig.json"):
-            continue
-        own[f"{base}/{rel_path}"] = f.read_bytes()
-    meta = json.loads(manifest_file.read_text(encoding="utf-8"))
-    meta.setdefault("userConfig", {}).setdefault("aidwRoot", {"type": "string", "title": "AiDW root"})
-    meta["userConfig"]["aidwRoot"]["default"] = ROOT.as_posix()
-    content = b"".join(k.encode() + v for k, v in sorted(own.items())) + json.dumps(meta, sort_keys=True).encode()
-    meta["version"] = f"{meta.get('version', '0.1.0')}-{sha(content)[:10]}"
-    own[f"{base}/.claude-plugin/plugin.json"] = (json.dumps(meta, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-    files.update(own)
-    return {"plugin": MODS_PLUGIN, "version": meta["version"], "description": meta.get("description", "")}
+    return {"plugin": plugin, "version": version, "files": files, "ctx": ctx, "build": b}
 
 
 def global_managed_settings(cfg: dict, ctx: dict | None, servers: dict) -> dict:
@@ -4366,14 +4326,10 @@ def install(cfg: dict, catalog: dict, dry: bool, force: bool, skip_cli: bool, wi
     if not manifest and MARKETPLACE_DIR.is_dir():
         rep.warn(f"{rel(MARKETPLACE_DIR)} exists, but the manifest is gone: there is no way to know what was changed "
                  "by hand or which settings rules were AiDW's; check ~/.claude/settings.json")
-    plugin, version, files, mods = plug["plugin"], plug["version"], plug["files"], plug["mods"]
+    plugin, version, files = plug["plugin"], plug["version"], plug["files"]
     rep.ok(f"plugin {plugin} {version}: {sum(1 for k in files if '/agents/' in k)} agents, "
            f"{len({k.split('/')[3] for k in files if '/skills/' in k})} skills")
-    if mods:
-        rep.ok(f"plugin {mods['plugin']} {mods['version']}: Claude Code mods (on in orchestrator mode)")
-    # `aidw` goes last: status and doctor read its version from plugins[-1]
-    wanted = {**({f"{mods['plugin']}@{MARKETPLACE_NAME}": mods["version"]} if mods else {}),
-              f"{plugin}@{MARKETPLACE_NAME}": version}
+    wanted = {f"{plugin}@{MARKETPLACE_NAME}": version}
 
     heading("Local marketplace (.aidw/marketplace)")
     old_hashes = manifest.get("files", {})
@@ -4421,7 +4377,6 @@ def install(cfg: dict, catalog: dict, dry: bool, force: bool, skip_cli: bool, wi
             plugins = list(wanted)
         write_if_changed(INSTALL_MANIFEST, json.dumps({
             "generated_by": "aidw.py install", "plugin": plugin, "version": version, "plugins": plugins,
-            **({"mods_version": mods["version"]} if mods else {}),
             "marketplace": MARKETPLACE_NAME, "context": plug["ctx"]["name"] if plug["ctx"] else None,
             "files": {k: sha(v) for k, v in files.items()}, "settings": owned,
             "mcp_added": sorted(set(mcp_added)), "cli": not skip_cli, "cli_done": cli_done,
@@ -4565,15 +4520,6 @@ def check_global_install(cfg: dict, catalog: dict, rep: Report) -> None:
                      "uses the cache) — run `python aidw.py install`")
         else:
             rep.ok(f"plugin {key} {installed}, up to date with the sources")
-        mods = plug.get("mods")
-        if mods:
-            mods_key = f"{mods['plugin']}@{MARKETPLACE_NAME}"
-            got = installed_plugins().get(mods_key)
-            if got == mods["version"]:
-                rep.ok(f"plugin {mods_key} {got} (Claude Code mods), up to date")
-            else:
-                rep.warn(f"plugin {mods_key} {got or 'missing'}, and the generated one is {mods['version']} — "
-                         "run `python aidw.py install`")
     try:
         data = json.loads(USER_SETTINGS.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -5388,15 +5334,220 @@ def wt_folder(e: dict) -> str:
     return p.name if e.get("layout") in ("demanda", "t3") else p.parent.name
 
 
-def worktree_cleanup(cfg: dict | None = None) -> dict:
-    """Drops from the registry the worktrees whose folder is gone and runs `git worktree prune` in their repos."""
+BUILD_PRUNE_DIRS = ("bin", "obj")
+
+
+def _entry_is_link(entry: os.DirEntry) -> bool:
+    """True when `entry` is a symlink or Windows junction (never traverse or delete through it)."""
+    if entry.is_symlink() or (hasattr(entry, "is_junction") and entry.is_junction()):
+        return True
+    try:
+        st = entry.stat(follow_symlinks=False)
+        return bool(getattr(st, "st_file_attributes", 0) & 0x400)
+    except OSError:
+        return True
+
+
+def dir_size_bytes(folder: Path) -> int:
+    """Real disk usage in bytes under `folder`, skipping symlinks and NTFS junctions."""
+    if not folder.is_dir() or is_link(folder):
+        return 0
+    total = 0
+    stack = [folder]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    if _entry_is_link(entry):
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                        else:
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return total
+
+
+def rmtree_no_links(folder: Path) -> None:
+    """Recursively deletes `folder` without ever following or deleting through symlinks or junctions."""
+    if is_link(folder):
+        remove_link(folder)
+        return
+    if not folder.is_dir():
+        return
+    with os.scandir(folder) as it:
+        for entry in it:
+            p = Path(entry.path)
+            if _entry_is_link(entry):
+                remove_link(p)
+            elif entry.is_dir(follow_symlinks=False):
+                rmtree_no_links(p)
+            else:
+                try:
+                    p.unlink()
+                except PermissionError:
+                    os.chmod(p, 0o666)
+                    p.unlink()
+    folder.rmdir()
+
+
+def format_bytes(size: int) -> str:
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return f"{value:.0f} B" if unit == "B" else f"{value:.2f} {unit}"
+        value /= 1024
+    return f"{size} B"
+
+
+def demand_age_days(demand_info: dict | None, entry: dict, now: datetime) -> int | None:
+    if demand_info and demand_info.get("idle_days") is not None:
+        return demand_info["idle_days"]
+    raw = (demand_info or {}).get("updated") or entry.get("created_at")
+    if not raw:
+        return None
+    try:
+        return max(0, (now - datetime.fromisoformat(raw)).days)
+    except (TypeError, ValueError):
+        return None
+
+
+def prune_build_artifacts(entry: dict, dry_run: bool = False) -> dict:
+    """Removes untracked, gitignored `bin/` and `obj/` folders inside a worktree without crossing junctions."""
+    wt = Path(entry["path"])
+    if not wt.is_dir():
+        return {"pruned_dirs": [], "freed_bytes": 0}
+    pruned_dirs: list[str] = []
+    freed_bytes = 0
+    stack = [wt]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                entries = list(it)
+        except OSError:
+            continue
+        for sub in entries:
+            if _entry_is_link(sub) or not sub.is_dir(follow_symlinks=False):
+                continue
+            if sub.name == ".git":
+                continue
+            d = Path(sub.path)
+            if sub.name.lower() in BUILD_PRUNE_DIRS:
+                rel_dir = d.relative_to(wt).as_posix()
+                tracked = git_proc(wt, "ls-files", "-z", "--", rel_dir)
+                status = git_proc(wt, "status", "--porcelain", "--untracked-files=all", "--", rel_dir)
+                if (tracked.returncode == 0 and not tracked.stdout
+                        and status.returncode == 0 and not status.stdout.strip()):
+                    sz = dir_size_bytes(d)
+                    if not dry_run:
+                        rmtree_no_links(d)
+                    pruned_dirs.append(rel_dir)
+                    freed_bytes += sz
+            else:
+                stack.append(d)
+    return {"pruned_dirs": sorted(pruned_dirs), "freed_bytes": freed_bytes}
+
+
+def worktree_cleanup(cfg: dict | None = None, closed: bool = False, older_than: int | None = None,
+                     prune_build: bool = False, dry_run: bool = False) -> dict:
+    """Drops orphan registry entries (folder gone) and, optionally, removes clean worktrees of closed demands
+    (`closed=True`) or prunes untracked/gitignored build folders (`prune_build=True`)."""
+    if older_than is not None and older_than < 0:
+        return {"ok": False, "error": "--older-than must be >= 0"}
+    if older_than is not None and not closed and not prune_build:
+        return {"ok": False, "error": "--older-than requires --closed or --prune-build"}
+
     reg = load_registry()
     gone = [e for e in reg["worktrees"] if not Path(e["path"]).is_dir()]
-    for repo in {e["repo"] for e in gone}:
-        git_proc(repo, "worktree", "prune")
-    reg["worktrees"] = [e for e in reg["worktrees"] if Path(e["path"]).is_dir()]
-    save_registry(reg)
-    return {"ok": True, "removed_from_registry": [e["path"] for e in gone]}
+    if not dry_run and gone:
+        for repo in {e["repo"] for e in gone}:
+            git_proc(repo, "worktree", "prune")
+        reg["worktrees"] = [e for e in reg["worktrees"] if Path(e["path"]).is_dir()]
+        save_registry(reg)
+
+    removed_closed: list[dict] = []
+    skipped_closed: list[dict] = []
+    pruned_build: list[dict] = []
+
+    if closed or prune_build:
+        cfg = cfg or load_config() or default_config()
+        ctx = load_context(cfg, Report(quiet=True))
+        ctx_name = ctx["name"] if ctx else None
+        demands_by_id = {d["id"]: d for d in demand_list(cfg)}
+        min_days = 0 if older_than is None else older_than
+        now = datetime.now()
+
+        if closed:
+            for e in list(reg["worktrees"]):
+                if e.get("status", "active") != "active" or not Path(e["path"]).is_dir():
+                    continue
+                if e.get("context") != ctx_name:
+                    continue
+                d = demands_by_id.get(e["demand"])
+                if not d or d.get("status") not in CLOSED_STATUS:
+                    continue
+                age = demand_age_days(d, e, now)
+                if min_days > 0 and (age is None or age < min_days):
+                    reason = (f"closed {age} day(s) ago (< {min_days})"
+                              if age is not None else f"unknown close age (< {min_days} days)")
+                    skipped_closed.append({"demand": e["demand"], "path": e["path"], "status": d.get("status"),
+                                           "age_days": age, "reason": reason})
+                    continue
+                st = worktree_state(e)
+                review = bool(e.get("review"))
+                reason = ""
+                if st.get("error"):
+                    reason = st["error"]
+                elif st.get("dirty") and not (review and review_clean(e)):
+                    reason = "has uncommitted changes" + (" beyond the PR" if review else "")
+                elif st.get("ahead") and not st.get("published"):
+                    reason = f"branch {e['branch']} has {st['ahead']} unpublished commit(s)"
+                if reason:
+                    skipped_closed.append({"demand": e["demand"], "path": e["path"], "status": d.get("status"),
+                                           "age_days": age, "reason": reason})
+                    continue
+                size = dir_size_bytes(Path(e["path"]))
+                if dry_run:
+                    removed_closed.append({"demand": e["demand"], "path": e["path"], "branch": e["branch"],
+                                           "status": d.get("status"), "age_days": age, "bytes": size,
+                                           "note": "would remove"})
+                else:
+                    res = worktree_remove(e["path"], cfg=cfg)
+                    if res["ok"]:
+                        removed_closed.append({"demand": e["demand"], "path": e["path"], "branch": e["branch"],
+                                               "status": d.get("status"), "age_days": age, "bytes": size,
+                                               "note": res["note"]})
+                    else:
+                        skipped_closed.append({"demand": e["demand"], "path": e["path"], "status": d.get("status"),
+                                               "age_days": age, "reason": res["error"]})
+
+        if prune_build:
+            reg_now = reg if dry_run else load_registry()
+            removed_paths = {norm_path(x["path"]) for x in removed_closed}
+            for e in reg_now["worktrees"]:
+                if e.get("status", "active") != "active" or not Path(e["path"]).is_dir():
+                    continue
+                if e.get("context") != ctx_name or norm_path(e["path"]) in removed_paths:
+                    continue
+                d = demands_by_id.get(e["demand"])
+                age = demand_age_days(d, e, now)
+                if min_days > 0 and (age is None or age < min_days):
+                    continue
+                pr = prune_build_artifacts(e, dry_run=dry_run)
+                if pr["pruned_dirs"]:
+                    pruned_build.append({"demand": e["demand"], "path": e["path"],
+                                         "dirs": pr["pruned_dirs"], "bytes": pr["freed_bytes"]})
+
+    freed_bytes = sum(x["bytes"] for x in removed_closed) + sum(x["bytes"] for x in pruned_build)
+    return {"ok": True, "dry_run": dry_run, "removed_from_registry": [e["path"] for e in gone],
+            "removed_closed": removed_closed, "skipped_closed": skipped_closed,
+            "pruned_build": pruned_build, "freed_bytes": freed_bytes}
 
 
 def worktree_t3_launch(cfg: dict, demand: str, repos: list[str], mode: str = "", slug: str = "", base: str = "",
@@ -5975,7 +6126,8 @@ def worktree_command(cfg: dict, args: argparse.Namespace) -> int:
     elif action == "remove":
         result = worktree_remove(args.target, args.repo, cfg=cfg)
     elif action == "cleanup":
-        result = worktree_cleanup(cfg=cfg)
+        result = worktree_cleanup(cfg=cfg, closed=args.closed, older_than=args.older_than,
+                                  prune_build=args.prune_build, dry_run=args.dry_run)
     elif action == "inspect":
         hits = find_worktree(load_registry(), args.target, args.repo)
         result = ({"ok": True, **hits[0], **worktree_state(hits[0])} if len(hits) == 1 else
@@ -6049,7 +6201,25 @@ def worktree_command(cfg: dict, args: argparse.Namespace) -> int:
     elif action == "remove":
         print(f"[ok]    removed {result['path']}; {result['note']}")
     elif action == "cleanup":
-        print(f"[ok]    {len(result['removed_from_registry'])} orphan worktree(s) removed from the registry")
+        tag = "[dry-run]" if result.get("dry_run") else "[ok]   "
+        verb = "would remove" if result.get("dry_run") else "removed"
+        print(f"{tag} {len(result['removed_from_registry'])} orphan worktree(s) "
+              f"{'would be removed' if result.get('dry_run') else 'removed'} from the registry")
+        for item in result.get("removed_closed", []):
+            age = f"{item['age_days']}d" if item.get("age_days") is not None else "—"
+            print(f"{tag} {verb} {item['demand']}: {item['path']} "
+                  f"({item['status']}, {age}, {format_bytes(item['bytes'])}; {item['note']})")
+        for item in result.get("skipped_closed", []):
+            print(f"[skip]  {item['demand']}: {item['path']} — {item['reason']}")
+        for item in result.get("pruned_build", []):
+            action_word = "would prune" if result.get("dry_run") else "pruned"
+            print(f"{tag} {action_word} build in {item['demand']}: {item['path']} "
+                  f"({len(item['dirs'])} dir(s), {format_bytes(item['bytes'])})")
+        if args.closed or args.prune_build:
+            free_word = "would free" if result.get("dry_run") else "freed"
+            n_dirs = sum(len(x["dirs"]) for x in result.get("pruned_build", []))
+            print(f"{tag} {free_word} {format_bytes(result.get('freed_bytes', 0))} "
+                  f"({len(result.get('removed_closed', []))} worktree(s), {n_dirs} build dir(s))")
     elif action == "inspect":
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
@@ -9288,7 +9458,16 @@ def main() -> int:
         w = wt.add_parser(name, help=help_text)
         w.add_argument("target", help="worktree path or demand id")
         w.add_argument("--repo", help="repository, when the demand has more than one")
-    wt.add_parser("cleanup", help="removes from the registry the worktrees whose folder is gone")
+    w_clean = wt.add_parser("cleanup", help="cleans orphan registry entries and, with --closed or --prune-build, "
+                                            "closed worktrees or build outputs")
+    w_clean.add_argument("--closed", action="store_true",
+                         help="removes clean, published worktrees of closed demands (done or dropped)")
+    w_clean.add_argument("--older-than", type=int, metavar="DAYS",
+                         help="with --closed or --prune-build: only demands updated at least DAYS days ago")
+    w_clean.add_argument("--prune-build", action="store_true",
+                         help="removes untracked, gitignored bin/ and obj/ folders from registered worktrees")
+    w_clean.add_argument("--dry-run", action="store_true",
+                         help="shows what would be removed without changing disk or the registry")
     w_launch = wt.add_parser("t3-launch", help="T3 Code: the t3_thread_launch payload that opens the demand in its "
                              "own thread, on worktrees T3 creates (shown in its diff panel)")
     w_launch.add_argument("--demand", required=True, help="demand id, e.g. us-1234")

@@ -27,6 +27,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+from datetime import datetime, timedelta
 from pathlib import Path
 
 # ignore_cleanup_errors: doctor runs `claude mcp list`, which may leave MCP servers holding the temporary folder on
@@ -35,14 +36,13 @@ REPO = Path(__file__).resolve().parent.parent
 TESTS = REPO / "tests"
 GOLDEN = TESTS / "golden"
 FIXTURE_CONTEXT = TESTS / "fixtures" / "contexts" / "exemplo"
-SOURCES = ["aidw.py", "aidw_guard.py", "config", "agents", "skills", "orchestrator", "workflows", "mods"]
+SOURCES = ["aidw.py", "aidw_guard.py", "config", "agents", "skills", "orchestrator", "workflows"]
 # Everything apply/install may generate under the root. The old project mode's files stay listed so the reference
 # proves they are no longer written.
 GENERATED = ["CLAUDE.md", "AGENTS.md", ".mcp.json", ".aidw", ".claude", ".codex", ".agents"]
 # What install writes outside the root (the sandbox's homes, next to it), per scenario command.
 OUTSIDE = {"claude": ["claude-home/settings.json"], "codex": ["codex-home/agents", "agents-skills"]}
-# The mods plugin is copied as is from mods/ (its own tests cover it): only its place in the marketplace counts.
-SKIPPED = (".aidw/marketplace/plugins/aidw-mods/",)
+SKIPPED = ()
 UPDATE = os.environ.get("AIDW_UPDATE_GOLDEN") == "1"
 
 # name: (provider, delegation, context). Native → `install`; headless → `apply` (the executor's inputs).
@@ -140,9 +140,7 @@ def snapshot(root: Path, outside: tuple[str, ...] = ()) -> dict[str, str]:
     manifest = ".aidw/install-manifest.json"
     if manifest in files:
         data = json.loads(files[manifest])
-        data["files"] = {k: "<sha>" for k in data.get("files", {}) if not k.startswith("plugins/aidw-mods/")}
-        if "mods_version" in data:
-            data["mods_version"] = "<version>"
+        data["files"] = {k: "<sha>" for k in data.get("files", {})}
         if "codex" in data:
             data["codex"]["files"] = {k: "<sha>" for k in data["codex"].get("files", {})}
         files[manifest] = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
@@ -1222,6 +1220,90 @@ class WorktreeTest(unittest.TestCase):
             self.assertIn("us-broken", proc.stdout)
             self.assertIn("could not check", proc.stdout)
 
+    def test_worktree_cleanup_closed_and_dry_run(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            repo = self.make_repo(tmp)
+            old_ts = (datetime.now() - timedelta(days=20)).isoformat(timespec="seconds")
+            recent_ts = (datetime.now() - timedelta(days=2)).isoformat(timespec="seconds")
+
+            created = {}
+            for did, status, ts in (
+                ("us-10", "done", old_ts),
+                ("us-11", "done", recent_ts),
+                ("us-12", "dropped", old_ts),
+                ("us-13", "active", old_ts),
+            ):
+                code, wt = self.aidw_json(root, "worktree", "create", "--repo", str(repo), "--demand", did, "--json")
+                self.assertEqual(code, 0, wt)
+                created[did] = Path(wt["path"])
+                self.assertEqual(self.aidw_json(root, "demand", "set", did, "--status", status, "--json")[0], 0)
+                df = root / "contexts" / "exemplo" / "demandas" / did / "demand.json"
+                data = json.loads(df.read_text(encoding="utf-8"))
+                data["updated"] = ts
+                df.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+            (created["us-12"] / "dirty.txt").write_text("wip\n", encoding="utf-8")
+
+            code, err = self.aidw_json(root, "worktree", "cleanup", "--older-than", "14", "--json")
+            self.assertEqual(code, 1, err)
+
+            code, dry = self.aidw_json(root, "worktree", "cleanup", "--closed", "--older-than", "14", "--dry-run", "--json")
+            self.assertEqual(code, 0, dry)
+            self.assertTrue(dry["dry_run"])
+            self.assertEqual([x["demand"] for x in dry["removed_closed"]], ["us-10"])
+            self.assertEqual({x["demand"] for x in dry["skipped_closed"]}, {"us-11", "us-12"})
+            self.assertGreater(dry["freed_bytes"], 0)
+            self.assertTrue(created["us-10"].is_dir(), "dry-run must not delete")
+
+            code, real = self.aidw_json(root, "worktree", "cleanup", "--closed", "--older-than", "14", "--json")
+            self.assertEqual(code, 0, real)
+            self.assertFalse(real["dry_run"])
+            self.assertEqual([x["demand"] for x in real["removed_closed"]], ["us-10"])
+            self.assertFalse(created["us-10"].exists())
+            self.assertTrue(created["us-11"].is_dir())
+            self.assertTrue(created["us-12"].is_dir())
+            self.assertTrue(created["us-13"].is_dir())
+            self.assertTrue((repo / "node_modules" / "lib" / "index.js").is_file())
+
+    def test_worktree_cleanup_prune_build(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            repo = self.make_repo(tmp)
+            (repo / ".gitignore").write_text("src/bin/\nsrc/obj/\n", encoding="utf-8")
+            (repo / "Legacy" / "bin").mkdir(parents=True)
+            (repo / "Legacy" / "bin" / "vendor.dll").write_bytes(b"dll")
+            git(repo, "add", ".gitignore", "Legacy/bin/vendor.dll")
+            git(repo, "commit", "-q", "-m", "gitignore and tracked vendor dll")
+
+            code, wt = self.aidw_json(root, "worktree", "create", "--repo", str(repo), "--demand", "us-20", "--json")
+            self.assertEqual(code, 0, wt)
+            path = Path(wt["path"])
+            (path / "src" / "bin" / "Debug").mkdir(parents=True)
+            (path / "src" / "bin" / "Debug" / "app.dll").write_bytes(b"x" * 2048)
+            (path / "src" / "obj" / "Debug").mkdir(parents=True)
+            (path / "src" / "obj" / "Debug" / "app.pdb").write_bytes(b"y" * 1024)
+            (path / "Extra" / "bin").mkdir(parents=True)
+            (path / "Extra" / "bin" / "keep.txt").write_text("keep\n", encoding="utf-8")
+
+            code, dry = self.aidw_json(root, "worktree", "cleanup", "--prune-build", "--dry-run", "--json")
+            self.assertEqual(code, 0, dry)
+            self.assertEqual(dry["pruned_build"][0]["dirs"], ["src/bin", "src/obj"])
+            self.assertEqual(dry["freed_bytes"], 3072)
+            self.assertTrue((path / "src" / "bin" / "Debug" / "app.dll").is_file())
+
+            code, real = self.aidw_json(root, "worktree", "cleanup", "--prune-build", "--json")
+            self.assertEqual(code, 0, real)
+            self.assertEqual(real["pruned_build"][0]["dirs"], ["src/bin", "src/obj"])
+            self.assertEqual(real["freed_bytes"], 3072)
+            self.assertFalse((path / "src" / "bin").exists())
+            self.assertFalse((path / "src" / "obj").exists())
+            self.assertTrue((path / "Legacy" / "bin" / "vendor.dll").is_file(), "tracked files in bin/ must stay")
+            self.assertTrue((path / "Extra" / "bin" / "keep.txt").is_file(), "unignored files in bin/ must stay")
+            self.assertTrue((repo / "node_modules" / "lib" / "index.js").is_file())
+
     def t3_mock(self, tmp: Path, projects: list) -> tuple[Path, Path]:
         """A T3 MCP bridge (`T3_ACP_MCP_CALL`) over a JSON file: project list/create/update."""
         state = tmp / "t3-projects.json"
@@ -1886,15 +1968,8 @@ class SessionModeTest(unittest.TestCase):
                                           "WorktreeRemove"})
             self.assertEqual(hooks["SessionStart"][0]["matcher"], "startup|compact|resume")
             self.assertIn("aidw_guard.py", hooks["UserPromptSubmit"][0]["hooks"][0]["command"])
-            # Claude Code mods: their own plugin in the marketplace, without the tests, with this machine's AiDW root
-            self.assertEqual(plug["mods"]["plugin"], "aidw-mods")
-            self.assertIn("plugins/aidw-mods/hooks/register.tsx", files)
-            self.assertFalse([k for k in files if k.startswith("plugins/aidw-mods/tests/")], "the tests do not go")
-            mods_meta = json.loads(files["plugins/aidw-mods/.claude-plugin/plugin.json"])
-            self.assertEqual(mods_meta["userConfig"]["aidwRoot"]["default"], root.as_posix())
-            self.assertEqual(mods_meta["version"], plug["mods"]["version"])
             market = json.loads(files[".claude-plugin/marketplace.json"])
-            self.assertEqual([p["name"] for p in market["plugins"]], ["aidw-mods", "aidw"])
+            self.assertEqual([p["name"] for p in market["plugins"]], ["aidw"])
             skill = files["plugins/aidw/skills/aidw/SKILL.md"].decode("utf-8")
             mode = lambda m: files[f"plugins/aidw/skills/aidw/modes/{m}.md"].decode("utf-8")  # noqa: E731
             orq = mode("go")
@@ -2061,7 +2136,7 @@ class RouterTest(unittest.TestCase):
                          r"exit|diff)\b|\$aidw-(?:go|survey|fix|ask|investigate|card|kb-review|refine|explain|exit)\b")
         sources = [REPO / "README.md", REPO / "README.pt-BR.md", *sorted((REPO / "docs").rglob("*.md")),
                    *sorted((REPO / "orchestrator").rglob("*.md")), *sorted((REPO / "skills").rglob("*.md")),
-                   REPO / "aidw.py", *sorted((REPO / "mods" / "aidw-mods" / "hooks").glob("*.ts*"))]
+                   REPO / "aidw.py"]
         for path in sources:
             for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 if old.search(line):
@@ -2572,10 +2647,9 @@ class PluginMigrationTest(unittest.TestCase):
             self.assertTrue(ok)
             self.assertIn(["plugin", "uninstall", "aidw-exemplo@aidw-local"], calls)
             self.assertIn(["plugin", "install", "aidw@aidw-local"], calls)
-            self.assertIn(["plugin", "install", "aidw-mods@aidw-local"], calls, "the mods go along")
             manifest = json.loads((root / ".aidw" / "install-manifest.json").read_text(encoding="utf-8"))
             self.assertEqual((manifest["plugins"], manifest["context"]),
-                             (["aidw-mods@aidw-local", "aidw@aidw-local"], "exemplo"), "aidw comes last")
+                             (["aidw@aidw-local"], "exemplo"))
 
 
 class CodexInstallTest(unittest.TestCase):

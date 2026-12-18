@@ -14,8 +14,7 @@ environment or to the board without the user's OK.
 - **Explore** (`EXPLORE`): one {{agent:explorer}} task in survey mode routed with `route --role explorer --demand <dir> --kind survey`
   (*Agents and effort*): it validates each point, maps the flow end to end and returns the size signals in
   `exploration-survey.md`.
-- **Estimate** (`ESTIMATE`): apply the rubric and write `survey-<id>.md` in the reference's model exactly (the
-  panel reads its tables).
+- **Estimate** (`ESTIMATE`): apply the rubric and write `survey-<id>.md` in the reference's model.
 - **End:** show the estimate and the open questions, offer the card comment (a locked action), then `FINAL_REVIEW`
   with status `active`: the demand waits there while questions are open. It goes to `DONE` only by `/aidw:done` or
   when `/aidw go` takes it into implementation. Never change the card's state or fields. A demand whose folder has
@@ -126,8 +125,7 @@ For whoever will answer (PO, Tech Lead, another team), not for whoever read the 
   detail ones.
 - Do not ask what the code already answered; that goes as a fact in the survey.
 - **Answered:** it leaves the theme and goes to the group `**Answered on <dd/mm>**`, at the end, in one line with the
-  answer and who decided (`- **D3.** Only the card's 5 fields are handled (PO and TL, 20/10). *For:* PO`); the panel
-  shows this group collapsed and counts only the open ones.
+  answer and who decided (`- **D3.** Only the card's 5 fields are handled (PO and TL, 20/10). *For:* PO`).
 
 Example of tone:
 
@@ -191,9 +189,7 @@ confirm it; never in the sections above>
 summary-<id>.md · points-<id>.md · exploration-survey.md
 ```
 
-The AiDW panels (*Card × code* and *Estimate* in General, *Open questions* in the Open questions panel) read exactly
-these tables and markers: keep the headings, the columns and the labels `**Risks:**`, `*For:*` and
-`*Changes the estimate:*` as they are.
+Keep the headings, the columns and the labels `**Risks:**`, `*For:*` and `*Changes the estimate:*` as they are.
 
 ## 7. Close
 

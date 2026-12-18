@@ -30,10 +30,6 @@ moments: `/aidw:list` and `/aidw:done`.
 | `/aidw <context mode> …` | `$aidw <context mode> …` | A mode the active context adds: one of its skills with `user-invocable: true` (e.g. a support-ticket mode); the router lists it with the others ([skills.md](skills.md)) |
 | `/aidw:list [all\|<days>\|drop <id>…]` | `$aidw-list` | The open demands of the active context (not closed by `/aidw:done` nor `dropped`), grouped: your turn, waiting outside AiDW (code review, QA, UX), paused, idle for more than 14 days; with the PRs and how to resume. Offers to close abandoned ones and tests as `dropped`, only with your OK. Does not enter orchestrator mode |
 | `/aidw:done` | `$aidw-done` | Closes the task: writes what it learned into the context (the demand's note and the knowledge notes it touched; build and environment in `context.toml`), validates, reinstalls, commits and pushes only the context repository and marks the demand `done` |
-| `/strip` | — | Hides or shows the demand strip above the prompt (mod, [mods.md](mods.md)) |
-| `/panel [tab]` | — | Opens the General panel, or the panel that has the tab ([panel.md](panel.md)) |
-| `/metrics` | — | Opens the Metrics panel |
-| `/review-tests` | — | Opens the Tests and Review panel (Questions in a survey); read-only |
 
 `/aidw`, `/aidw:list` and `/aidw:done` run only when you call them, and they are the only AiDW entries in the `/`
 menu on Claude: the skills the modes call (`knowledge`, `context`, a context's) and the ones the agents use are hidden
@@ -50,7 +46,7 @@ With no command, `aidw.py` runs `setup`. Commands that take `--json` print machi
 |---|---|
 | `setup [--reconfigure] [--skip-tools]` | Prerequisites, wizard (only when there is no config, or with `--reconfigure`), folders, plugin installation, MCP registration and `doctor`. `setup.ps1`/`setup.sh` call it |
 | `configure [--defaults [--language <tag>]]` | Only the wizard; rewrites `aidw.config.toml`. `--defaults` writes the default config without asking |
-| `install [--provider claude\|codex\|gemini\|all] [--dry-run] [--force] [--mcp]` | Claude (default): the `aidw` and `aidw-mods` plugins and AiDW's rules in `~/.claude/settings.json`; `--mcp` also registers the catalog MCPs in user scope. Codex: **only** the `aidw-*` agents and skills. Gemini: the `~/.gemini/extensions/aidw/` extension. Without `--provider`: Claude, plus Codex/Gemini when previously installed. `--force` overwrites a generated file edited by hand |
+| `install [--provider claude\|codex\|gemini\|all] [--dry-run] [--force] [--mcp]` | Claude (default): the `aidw` plugin and AiDW's rules in `~/.claude/settings.json`; `--mcp` also registers the catalog MCPs in user scope. Codex: **only** the `aidw-*` agents and skills (`~/.agents/skills`, also discovered by Antigravity). Gemini: the `~/.gemini/extensions/aidw/` extension. Without `--provider`: Claude, plus Codex/Gemini when previously installed. `--force` overwrites a generated file edited by hand |
 | `uninstall [--provider claude\|codex\|gemini\|all] [--dry-run]` | Removes only what `install` added (default `all`) |
 | `apply [--dry-run]` | Validates `aidw.config.toml`, the context and every prompt, and writes only the run-time state under `.aidw/` (`runtime.json`, the agents' definitions for `delegate`); also removes what the old project mode generated at the root. Generates no chat environment: the product is `install`, which runs it too |
 | `doctor` | Core, CLIs and login, context (including `[privacy] terms` leak scan), variables, MCPs, folders, install, the config lines equal to the default and the run-time state; ends with **READY** or **NOT READY** |
@@ -68,7 +64,7 @@ With no command, `aidw.py` runs `setup`. Commands that take `--json` print machi
 | `demand show <id>` · `demand list [--active] [--stale-days N]` | Read the state; `--active` groups the unfinished ones (your turn, waiting outside AiDW, paused, idle for more than N days, default 14) |
 | `session bind [--mode <mode>] [--request <text>] [--demand <id>]` · `session unbind` | Puts this Claude Code session into (or out of) orchestrator mode and binds the demand it drives; the `/aidw` router runs it with the mode it chose (the session resumes with that mode after a compaction); `--session` overrides `$CLAUDE_CODE_SESSION_ID` |
 | `worktree create --repo <dir> --demand <id> [--slug s] [--base b] [--pr n]` | The demand's worktree, branch and junctions (idempotent); `--pr` makes a read-only worktree of someone else's PR |
-| `worktree list` · `inspect <id or path>` · `remove <id or path>` · `cleanup` | Status, safe removal (`--repo` when the demand has several) and registry cleanup |
+| `worktree list` · `inspect <id or path>` · `remove <id or path>` · `cleanup [--closed] [--older-than N] [--prune-build] [--dry-run]` | Status, safe removal (`--repo` when the demand has several), registry cleanup, safe removal of closed demands (`--closed`, optionally `--older-than N` days) and pruning of untracked/ignored `bin/` and `obj/` folders (`--prune-build`) |
 | `worktree t3-launch --demand <id> --repo <dir> [--repo …] [--mode go\|fix\|pr-review] [--slug s] [--base b] [--base-for <repo>=<base>] [--pr n] [--project-id id]` | T3 Code: the `t3_thread_launch` JSON that opens the demand in its own thread, on worktrees T3 creates (same branch and base rules as `create`) |
 | `worktree adopt --demand <id> [--pr n] [--path dir]` | T3 Code, in the demand's thread: registers T3's worktrees, junctions and `demand.json` (idempotent); `--pr` brings the PR in as pending changes on `review/pr-<n>` |
 | `worktree t3-migrate --demand <id> [--mode go\|fix]` | T3 Code: moves an in-progress demand to its own thread — backs up the uncommitted changes in `state/migrations/`, frees the branch; `adopt` restores them |
@@ -118,12 +114,12 @@ With no command, `aidw.py` runs `setup`. Commands that take `--json` print machi
 | `host [--json]` | Detects the current host (`t3-code`, `claude-code`, `codex`, `gemini`) and chat provider |
 | `guard snapshot\|check --worktree <dir> --demand <d> [--label x] [--json]` | Snapshots the worktree before a read-only cross-provider agent runs and verifies nothing changed (`state: "agent_wrote"` if modified) |
 
-### Used by the orchestrator and the mods
+### Used by the orchestrator
 
 | Command | What it does |
 |---|---|
 | `record --agent <name> [--effort e] --label <x> --demand <dir> [--state s] [--provider p] [--host h] [--t3-task id] [--model m] [--level l] [--signals s] (--tokens N --tool-uses N --duration-ms N \| --codex-task <t>)` | Records a delegation in `metrics.md` (with `Level` and `Signals`) and prints the header and summary |
-| `record --orchestrator --demand <dir> --session <id> [--model m] [--step S] …` | Adds a turn of the main chat to `orchestrator-metrics.md` (run by the mod) |
+| `record --orchestrator --demand <dir> --session <id> [--model m] [--step S] …` | Adds a turn of the main chat to `orchestrator-metrics.md` |
 | `delegate [--provider claude\|codex\|gemini] --agent <a> --task <file> --demand <dir> [--worktree <dir>] [--effort e] [--model m] [--label x] [--max-turns n] [--timeout s]` | Cross-provider executor outside T3 Code: runs the provider adapter with automatic read-only `guard` when `--worktree` is passed. `AIDW_DEBUG=1` writes a debug log in the demand |
 
 ## Scripts and tests
@@ -133,6 +129,4 @@ With no command, `aidw.py` runs `setup`. Commands that take `--json` print machi
 .\doctor.ps1                             # ./doctor.sh — checks only, changes nothing
 python tests/run.py                      # the Python tests, in parallel (~1–2 min); one class: python tests/run.py WorktreeTest
 python tests/test_apply.py --update      # rewrites the golden reference files when a prompt change is intended
-claude plugin validate mods/aidw-mods    # validates the Claude Code mods plugin manifest
-claude plugin test mods/aidw-mods        # runs the 115 mod tests (run separately from tests/run.py)
 ```

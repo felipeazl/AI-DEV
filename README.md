@@ -2,11 +2,12 @@
 
 [Português (Brasil)](README.pt-BR.md)
 
-**AiDW** (AI Development Workflow) is an **agentic development** plugin for **Claude Code**: a workflow, a team of
-agents and a set of skills. You talk to **one chat**, the **orchestrator**, the way you would talk to a tech lead. It
-understands the request, sends a cheap agent to read the code, orders a short self-contained plan, brings the plan to
-you for approval, delegates the code, the review and the tests, and calls you at the points that are yours: the plan,
-the review findings, your code review, the manual test steps and the OK for the PR.
+**AiDW** (AI Development Workflow) is a **multi-provider agentic development** workflow for **T3 Code**, **Claude Code**,
+**Codex**, **Gemini CLI** and **Antigravity**: a workflow, a team of agents and a set of skills. You talk to **one chat**,
+the **orchestrator**, the way you would talk to a tech lead. It understands the request, sends a cheap agent to read the
+code, orders a short self-contained plan, brings the plan to you for approval, delegates the code, the review and the
+tests, and calls you at the points that are yours: the plan, the review findings, your code review, the manual test
+steps and the OK for the PR.
 
 ```text
  You ─► /aidw go 1234
@@ -24,10 +25,11 @@ the review findings, your code review, the manual test steps and the OK for the 
      your code review ─► qa tests (API, browser) + you run the manual steps ─► PR with one OK ─► done
 ```
 
-> **Built for Claude Code and multi-provider execution.** Claude Code is the primary platform (with full hooks, mods,
-> and permission rules). AiDW also supports **Gemini CLI** (`install --provider gemini`), **Codex CLI**
-> (`install --provider codex`, agents and skills only), and cross-provider routing inside **T3 Code** (`delegate_task`)
-> or outside T3 (`aidw.py delegate --provider`). See [docs/claude-and-codex.md](docs/claude-and-codex.md).
+> **Multi-provider by design.** Works inside **T3 Code** (cross-provider `delegate_task` + diff panel per demand
+> thread), **Claude Code** (`aidw` plugin with hooks, permission rules and `/aidw diff`), **Codex CLI** (`install
+> --provider codex`, agents and `~/.agents/skills/aidw-*` skills — also discovered by **Antigravity**), and
+> **Gemini CLI** (`install --provider gemini` extension). Outside T3 Code, `aidw.py delegate --provider` bridges
+> providers. See [docs/claude-and-codex.md](docs/claude-and-codex.md).
 
 ## Why
 
@@ -58,9 +60,10 @@ the review findings, your code review, the manual test steps and the OK for the 
 | **Python 3.11+** | `aidw.py` (standard library only, no `pip install`) | `winget install Python.Python.3.13` (`setup.ps1` offers it) |
 | **Git** | repositories, worktrees and AiDW itself | `winget install Git.Git` |
 | **Node.js LTS** | local MCP servers through `npx` | `winget install OpenJS.NodeJS.LTS` |
-| **Claude Code** | primary chat, orchestrator, native subagents and mods | `irm https://claude.ai/install.ps1 \| iex` |
-| **Gemini CLI** (optional) | secondary provider (review and docs) | `npm i -g @google/gemini-cli` |
-| **Codex CLI** (optional) | fallback provider / standalone agents and skills | `npm i -g @openai/codex` |
+| **Claude Code** | orchestrator, native subagents, hooks, `/aidw diff` and permission rules | `irm https://claude.ai/install.ps1 \| iex` |
+| **T3 Code** (optional) | multi-provider desktop UI (Claude, Codex, Gemini/Antigravity) with per-demand threads and diff panel | — |
+| **Gemini CLI / Antigravity** (optional) | secondary provider (review and docs) or skills via `~/.agents/skills` | `npm i -g @google/gemini-cli` |
+| **Codex CLI** (optional) | standalone provider, agents (`~/.codex/agents`) and skills (`~/.agents/skills`) | `npm i -g @openai/codex` |
 
 No API key is needed: everything runs on the CLI login (Claude subscription, Google/Gemini account, or ChatGPT account).
 
@@ -80,8 +83,8 @@ python aidw.py install                          # makes /aidw available in any f
 | Step | What it does |
 |---|---|
 | `setup` | Makes sure Python is there, runs the **wizard** and writes `aidw.config.toml`. Checks Git, Node, the CLIs and the login (offers to install what is missing), creates missing folders, installs the plugin, offers to register the context's MCPs and ends with `doctor`. |
-| `install` | Builds the **`aidw`** plugin (7 base agents, skills, commands, hooks) and the **`aidw-mods`** plugin ([mods](docs/mods.md)) and installs both in Claude Code (CLI and desktop app). Adds AiDW's own rules to `~/.claude/settings.json`, only its items. Also updates Codex and Gemini when previously installed (or with `--provider gemini\|codex\|all`). |
-| `install --provider codex \| gemini` | Optional. Installs the `aidw-*` agents and skills for Codex (`~/.codex/agents`, `~/.agents/skills`) or the Gemini CLI extension (`~/.gemini/extensions/aidw/`). |
+| `install` | Builds the **`aidw`** plugin (7 base agents, skills, commands, hooks) and installs it in Claude Code (CLI and desktop app). Adds AiDW's own rules to `~/.claude/settings.json`, only its items. Also updates Codex and Gemini when previously installed (or with `--provider gemini\|codex\|all`). |
+| `install --provider codex \| gemini` | Optional. Installs the `aidw-*` agents and skills for Codex and Antigravity (`~/.codex/agents`, `~/.agents/skills`) or the Gemini CLI extension (`~/.gemini/extensions/aidw/`). |
 | `doctor` | Checks core, CLIs, login, context, environment variables, MCPs, folders and install. Changes nothing. |
 
 **The wizard**, on a first install, offers the **recommended setup** (Claude Code, the default models and agents):
@@ -134,7 +137,6 @@ findings, your code review, manual steps, PR), locked actions, real doubts and a
 | `/aidw <mode or text>` | `$aidw <mode or text>` | The single entry. Modes: `go`, `fix`, `survey`, `pr-review`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`, `diff` (Claude), `knowledge`, `context` and the ones the active context adds |
 | `/aidw:list` | `$aidw-list` | Lists the open demands, grouped by whose turn it is |
 | `/aidw:done` | `$aidw-done` | Closes the task: writes what it learned into the context and commits the context |
-| `/strip` · `/panel [tab]` · `/metrics` · `/review-tests` | — | Mods: hide/show the demand strip; open the General, Metrics and Tests and Review panels |
 
 What each mode does, and every command and flag: [docs/commands.md](docs/commands.md). Before v4 each mode was a
 command of its own (`/aidw:go`, `/aidw:survey`…): now `/aidw go`, `/aidw survey`…
@@ -225,7 +227,7 @@ Three layers, each one on top of the previous:
 
 ```toml
 [ui]
-language = "en"                     # language of the chat and the mods (BCP-47: "en", "pt-BR", ...)
+language = "en"                     # language of the chat (BCP-47: "en", "pt-BR", ...)
 
 [workspace]
 project_dirs = ["C:/Repos"]         # where your repositories live
@@ -271,8 +273,6 @@ On Codex, AiDW installs none of this: only Codex's own approvals apply. Details:
 | [docs/contexts.md](docs/contexts.md) | A context's structure, `context.toml`, policies, knowledge base, `[privacy]`, creating one |
 | [docs/demands-and-worktrees.md](docs/demands-and-worktrees.md) | Demand folder, worktrees, several repositories, `/aidw diff`, resume and clean up |
 | [docs/skills.md](docs/skills.md) | Each skill, `skills` × `preload`, context skills, writing one |
-| [docs/mods.md](docs/mods.md) | The Claude Code mods (`aidw-mods`): strip, metrics, `routes.json` delegation locks, secret filter |
-| [docs/panel.md](docs/panel.md) | What each panel shows and where its data comes from |
 | [docs/security.md](docs/security.md) | The protection layers, cross-provider guard, privacy guard, and core policies |
-| [docs/claude-and-codex.md](docs/claude-and-codex.md) | Claude Code, Codex CLI, Gemini CLI, T3 Code cross-provider delegation, and generated files |
+| [docs/claude-and-codex.md](docs/claude-and-codex.md) | T3 Code, Claude Code, Codex CLI, Gemini CLI, Antigravity, cross-provider delegation, and generated files |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Common symptoms and fixes |

@@ -54,7 +54,6 @@ Toda seção é opcional, menos a identificação. Num relance:
 | [`[permissions]`](#permissões) | o que roda sem perguntar, o que sempre pergunta, o que é bloqueado |
 | [`[systems.<chave>]`](#sistemas) | cada sistema: repositórios, stack, comandos de build e teste, dependências |
 | [`[workflows]`](#workflows-por-tipo-de-card) | qual workflow cada tipo de card usa, e as [etapas de fora](#etapas-de-fora) |
-| [`[mods]`](#painéis) | desliga os painéis |
 | [`[agents.<papel>]`](#o-que-cada-agente-recebe) | o que cada agente sempre lê, lê sob demanda, pode ou não pode usar |
 | [`[knowledge]`](#base-de-conhecimento) | a pasta da base de conhecimento |
 | [`[upstream.<nome>]`](#upstream) | um repositório de fora que o contexto resume, para saber quando ele mudou |
@@ -193,19 +192,6 @@ when = "quando a demanda passa por ela e o que acontece antes e depois"   # vai 
   como correção (o caminho curto: sem plano novo, revisão só da mudança).
 - A barra de progresso só mostra a etapa na demanda que passa por ela: marcada com
   `demand set <id> --extra-step UX_VALIDATION` (o orquestrador marca quando o plano diz) ou que já está nela.
-
-### Painéis
-
-```toml
-[mods]
-panel = false                     # desliga os painéis do aidw-mods e os botões da faixa (padrão: ligado)
-```
-
-Os painéis ficam ligados em todo contexto; cada aba só aparece quando há o dado dela. Com `panel = false`, o contexto
-fica com a faixa e o resto dos mods ([mods.md](mods.md#quando-ficam-ligados)).
-
-Não há escala de voto para declarar: na revisão de PR a pergunta é só "Aprovar a PR?" (manual, sim, não); como aprovar
-na sua ferramenta fica na referência de revisão de PR do contexto. Um `[[mods.votes]]` que sobrou só gera um aviso.
 
 ### O que cada agente recebe
 

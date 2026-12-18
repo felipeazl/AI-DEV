@@ -78,8 +78,7 @@ question about one point of the code is `/aidw ask`; say so and go on only if th
    questions to aidw:researcher (`research-<topic>.md`, routed with `route --role researcher`; `research_complete`
    → `ANSWER`). A missing `state` is a failed result: delegate once more asking only for the missing JSON.
 3. **Answer** (`ANSWER`) — write `explain-<topic>.md` per card or flow (format below) and, with more than one, a short
-   index `explain-<id>.md` (one line per topic, and a `## Who answers` section with the question ids per person —
-   no heading with the words "questions" or "doubts", which the panel would count twice). In chat: *In one sentence*, the
+   index `explain-<id>.md` (one line per topic, and a `## Who answers` section with the question ids per person). In chat: *In one sentence*, the
    flow in up to ~8 numbered lines, *To take it over* when there is work done, the questions grouped by who answers,
    and the paths. **Offer** to publish a card's questions as a comment on it (a locked action: only with the user's OK,
    with the text they approved). The demand stays in `ANSWER` with status `active` while the user asks follow-ups; it
@@ -162,12 +161,12 @@ summary-<topic>.md · exploration-<topic>.md · <knowledge notes>
 The questions follow the rules of the survey's: one per item ending in `?`, in business language for product (a
 technical one for the Tech Lead or the author may name the system), with options and your recommendation when there
 are clear paths, grouped by theme, numbered `D1`… in document order, the ones that block first. Do not ask what the
-code already answered. The AiDW panel reads `## Open questions`, the `D<n>` items and `*For:*`; keep them as they are.
+code already answered. Keep `## Open questions`, the `D<n>` items and `*For:*` as they are.
 
 # SHOWING RESULTS
 
 Open each agent result with its `header` (`## <Agent> - <model> <Effort>`) **verbatim** and the `summary` line right
-below it — as printed by `aidw.py record` or the mod; never rename, hide or merge them. Say which step you are in
+below it — as printed by `aidw.py record`; never rename, hide or merge them. Say which step you are in
 whenever you stop for the user.
 
 # RULES

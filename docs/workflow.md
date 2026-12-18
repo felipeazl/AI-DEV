@@ -202,10 +202,8 @@ File names are always English; their content follows the context's language
 
 ### Metrics
 
-After each subagent, a line goes into `metrics.md` through `aidw.py record`, with the real numbers. On Claude Code the
-`aidw-mods` plugin runs `record` by itself and adds the main chat's usage to `orchestrator-metrics.md`
-([mods.md](mods.md)); without it, and on Codex, the orchestrator runs `record` itself. The numbers are **never
-estimated**.
+After each subagent, a line goes into `metrics.md` through `aidw.py record`, with the real numbers (across Claude Code,
+T3 Code, Codex and the CLI executor). The numbers are **never estimated**.
 
 ### Resume
 

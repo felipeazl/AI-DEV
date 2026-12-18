@@ -1,6 +1,6 @@
 ---
 name: aidw-to-spec
-description: [AiDW] Only inside a demand run by the AiDW orchestrator. Turn a request into a persistent, self-contained specification (spec-driven development) that becomes the source of truth for the task and the coder's own task, with its deliveries in the same pass. Use at the start of any feature, bugfix or refactor, and again to adjust the plan.
+description: "[AiDW] Only inside a demand run by the AiDW orchestrator. Turn a request into a persistent, self-contained specification (spec-driven development) that becomes the source of truth for the task and the coder's own task, with its deliveries in the same pass. Use at the start of any feature, bugfix or refactor, and again to adjust the plan."
 ---
 
 # to-spec

@@ -1,6 +1,6 @@
 ---
 name: prepare-worktree
-description: [AiDW] Only inside a demand run by the AiDW orchestrator. Create, inspect and remove the git worktree of a demand with `aidw.py worktree` — right base (including an unmerged branch it depends on, or an old commit for a simulation/rework), feature branch, junctions for untracked build dependencies (packages/, node_modules/), registry and demand.json; also the read-only worktree of someone else's pull request (`--pr`). Use whenever a demand changes code or reviews a PR.
+description: "[AiDW] Only inside a demand run by the AiDW orchestrator. Create, inspect and remove the git worktree of a demand with `aidw.py worktree` — right base (including an unmerged branch it depends on, or an old commit for a simulation/rework), feature branch, junctions for untracked build dependencies (packages/, node_modules/), registry and demand.json; also the read-only worktree of someone else's pull request (`--pr`). Use whenever a demand changes code or reviews a PR."
 user-invocable: false
 ---
 

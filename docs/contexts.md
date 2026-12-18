@@ -54,7 +54,6 @@ Every section is optional except the identity. At a glance:
 | [`[permissions]`](#permissions) | what runs without asking, what always asks, what is blocked |
 | [`[systems.<key>]`](#systems) | each system: repositories, stack, build and test commands, dependencies |
 | [`[workflows]`](#workflows-by-card-type) | which workflow each card type uses, and [outside steps](#outside-steps) |
-| [`[mods]`](#panels) | turns the panels off |
 | [`[agents.<role>]`](#what-each-agent-gets) | what each agent always reads, reads on demand, may use or may not use |
 | [`[knowledge]`](#knowledge-base) | the knowledge base folder |
 | [`[upstream.<name>]`](#upstream) | an outside repository the context summarizes, to detect when it changed |
@@ -191,19 +190,6 @@ when = "when a demand goes through it and what happens before and after"   # goe
   a fix (the short path: no new plan, a review of only the change).
 - The progress bar shows the step only for a demand that goes through it: marked with
   `demand set <id> --extra-step UX_VALIDATION` (the orchestrator does it when the plan says so) or already in it.
-
-### Panels
-
-```toml
-[mods]
-panel = false                     # turns off the aidw-mods panels and the strip buttons (default: on)
-```
-
-The panels are on in every context; each tab only appears when its data exists. With `panel = false`, the context keeps
-the strip and the other mods ([mods.md](mods.md#when-they-are-on)).
-
-There is no vote scale to declare: in a PR review the only question is "Approve the PR?" (manual, yes, no); how to
-approve in your tool goes in the context's PR review reference. A leftover `[[mods.votes]]` only produces a warning.
 
 ### What each agent gets
 

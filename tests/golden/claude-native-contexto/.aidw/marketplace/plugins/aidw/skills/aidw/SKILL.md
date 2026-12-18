@@ -52,7 +52,7 @@ User request (may be empty): $ARGUMENTS
 
 ## 2. Start the mode
 
-- **Orchestrator modes** (the ones with a file): `python "<ROOT>/aidw.py" session bind --mode <mode> --request "<the request, up to 200 characters, without quotes>"`, which turns on orchestrator mode in this session (status band, metrics and the mods' locks) in any client; then read the mode's file, `<ROOT>/.aidw/marketplace/plugins/aidw/skills/aidw/modes/<mode>.md`, and follow it with the request. `pr-review` is `go` with the request `pr <request>` (`--mode go`).
+- **Orchestrator modes** (the ones with a file): `python "<ROOT>/aidw.py" session bind --mode <mode> --request "<the request, up to 200 characters, without quotes>"`, which turns on orchestrator mode in this session; then read the mode's file, `<ROOT>/.aidw/marketplace/plugins/aidw/skills/aidw/modes/<mode>.md`, and follow it with the request. `pr-review` is `go` with the request `pr <request>` (`--mode go`).
 - **`exit` and `diff`:** read the file the same way and follow it; they do not enter orchestrator mode.
 - **Skill modes** (`context`, `knowledge`, `suporte-exemplo`): call the skill `aidw:<name>` with the Skill tool, the request as its `args`. No orchestrator mode.
 - `/aidw:list` and `/aidw:done` are commands of their own, not modes.
@@ -93,10 +93,6 @@ python "<ROOT>/aidw.py" record --agent <name> [--effort <effort>] --label <label
 ```
 
   `--agent` is the `subagent_type` you used; the numbers are the ones in the Agent result (`subagent_tokens`, `tool_uses`, `duration_ms`). Never estimate.
-- With the `aidw-mods` plugin loaded (Claude Code only, on in orchestrator mode; docs/mods.md):
-  - The record is automatic: the Agent result (or, for a background agent, a note when it finishes) carries `AiDW: delegation recorded…` with the `header` and `summary` to show. Then do **not** run `record` for it; run it yourself only when that line is missing or says the mod could not record.
-  - An Agent call that breaks the delegation rules (missing `route`, `model`/`effort` that disagrees with `route`, disabled/unknown agent, missing folder, a pasted input) comes back denied with `AiDW (delegation lock)` and the reason: fix the call, never work around it.
-  - The AiDW panels (`/panel`, `/metrics`, `/review-tests`) only show the demand: every decision (findings, manual steps, what to publish, PR approval, doubts) is asked and answered in chat.
 - Code exploration: the `explorer` agent (*Agents and effort*), not this chat and not a generic explorer — it knows *Systems* and the policies, writes `exploration-<topic>.md` in the demand folder (the plan and the tickets reuse it) and answers numbered questions with `file:line`. Ask only what the next step needs; one exploration per topic, reused, not repeated.
 
 ### In T3 Code

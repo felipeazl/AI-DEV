@@ -1,6 +1,6 @@
 ---
 name: done
-description: [AiDW] AiDW administration. Closes the task: records in the active context what the demand discovered that is worth keeping for the next ones — in the knowledge base (the demand's note and the system, integration, concept and decision notes it touched, linked without duplicating) and, for build and environment, in context.toml —, validates, reinstalls the AiDW and commits and pushes the context's repository. Only when the user calls it.
+description: "[AiDW] AiDW administration. Closes the task: records in the active context what the demand discovered that is worth keeping for the next ones — in the knowledge base (the demand's note and the system, integration, concept and decision notes it touched, linked without duplicating) and, for build and environment, in context.toml —, validates, reinstalls the AiDW and commits and pushes the context's repository. Only when the user calls it."
 disable-model-invocation: true
 ---
 

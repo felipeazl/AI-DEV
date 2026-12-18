@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: [AiDW] Only inside a demand run by the AiDW orchestrator. Review a diff against its spec in one pass — quality, real behavior defects (with a failure scenario) and exploitable vulnerabilities (with an attack path) — and return structured findings with stable IDs and a keep/discard recommendation. Use when the Reviewer receives SPEC + DIFF + BUILD/TEST RESULTS.
+description: "[AiDW] Only inside a demand run by the AiDW orchestrator. Review a diff against its spec in one pass — quality, real behavior defects (with a failure scenario) and exploitable vulnerabilities (with an attack path) — and return structured findings with stable IDs and a keep/discard recommendation. Use when the Reviewer receives SPEC + DIFF + BUILD/TEST RESULTS."
 user-invocable: false
 ---
 

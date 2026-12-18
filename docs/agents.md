@@ -116,7 +116,7 @@ complexity matrix, optional floors, a model family ruler per provider and a loca
    - `custom`: reads explicit per-role lists from `[routing]` in `aidw.config.toml`.
 3. **Model family ruler (`config/models.toml` + `aidw.py models`):** resolves each tier to the newest model version of that
    family available in the live catalog (or `t3-capabilities.json`). Chat-only families (`fable`, `astra`) are **never**
-   picked for agents. `aidw.py route` writes the decision into `<demand>/routes.json` (which `aidw-mods` validates).
+   picked for agents. `aidw.py route` writes the decision into `<demand>/routes.json`.
 
 **The orchestrator runs with the model and effort of the chat it is opened in — `[agents.orchestrator]` only sets
 the recommendation shown in the Runtime section.**
@@ -156,7 +156,7 @@ inside `aidw.config.toml` (`top = "<family>"`, `mid = ...`, `fast = ...`, or `ch
 **The orchestrator** — pick the model and effort in the chat itself (Claude Code's model picker or `/model`).
 
 **For one task** — tell the orchestrator ("use Opus for the coder on this ticket"). It passes `model` in that
-delegation only because you asked; the `aidw-mods` lock checks `routes.json` and rejects unrequested model overrides.
+delegation only because you asked.
 
 ### Model family equivalence
 

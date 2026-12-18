@@ -107,7 +107,7 @@ Two settings, one inheriting the other:
 
 | Setting | Where | Default | Controls |
 |---|---|---|---|
-| `[ui] language` | `aidw.config.toml` | `en` | the language the orchestrator talks to you in, and the `aidw-mods` strip and panels (any `pt*` tag shows them in Portuguese; anything else in English) |
+| `[ui] language` | `aidw.config.toml` | `en` | the language the orchestrator talks to you in (BCP-47 tag, e.g. `en`, `pt-BR`) |
 | `language` | top level of `contexts/<name>/context.toml` | the `[ui] language` | the content of the context and of the demand artifacts (plans, reports, reviews, task files) |
 
 - **File names are always English** (`plan-<id>.md`, `metrics.md`…), whatever the language.

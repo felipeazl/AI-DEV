@@ -132,6 +132,9 @@ python aidw.py worktree list            # every worktree (folder, branch, change
 python aidw.py worktree inspect us-1234
 python aidw.py worktree remove us-1234  # only with a clean worktree and pushed commits; the branch stays
 python aidw.py worktree cleanup         # removes from the registry what is gone from disk
+python aidw.py worktree cleanup --closed --older-than 14 --dry-run   # preview closed demands older than 14 days
+python aidw.py worktree cleanup --closed --older-than 14             # safely removes clean, published ones
+python aidw.py worktree cleanup --prune-build --older-than 7         # removes gitignored bin/ and obj/ outputs
 python aidw.py status                   # includes worktrees of finished demands and orphans
 ```
 

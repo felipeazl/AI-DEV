@@ -135,10 +135,7 @@ user asks is a fix, not a new demand: the short path of the reference *short-pat
   source and the note it belongs to. Never a secret or personal data.
 - **End:** the user runs `/aidw:done`; it starts from `kb collect <id>`, which gathers all of that in one file.
 
-**Panel** (Claude Code, `aidw-mods`; docs/panel.md) — it reads the files the flow already writes; keep the step
-current and nothing else. The panel only shows: every decision (keep or discard a finding, a manual step's result,
-what to publish, approving a PR, a doubt's answer) is asked and answered in chat, by you or the agent whose step it
-is. **Outside steps** (`CODE_REVIEW`, `QA_TEST` and the context's own, e.g.
+**Outside steps** (`CODE_REVIEW`, `QA_TEST` and the context's own, e.g.
 `UX_VALIDATION` — `demand set <id> --extra-step <STEP>` when the plan says the demand goes through one): only the user
 moves a demand into or out of them, never on your own — PR open → `CODE_REVIEW`; the team asked for changes → the fix
 step, by the short path; sent to QA → `QA_TEST`; QA returned a bug → the fix step again; accepted → `DONE`.
@@ -199,7 +196,7 @@ to `IMPLEMENT`), `CODE_REVIEW` and `QA_TEST` (outside the AiDW: wait for the use
 # SHOWING RESULTS
 
 Open each agent result with its `header` (`## <Agent> - <model> <Effort>`) **verbatim** and the `summary` line right
-below it — as printed by `aidw.py record`/`delegate` or the mod, also for several delegations in one answer and for
+below it — as printed by `aidw.py record`/`delegate`, also for several delegations in one answer and for
 failures; never rename, hide or merge them. Say which workflow step you are in whenever you stop for the user.
 
 # RULES

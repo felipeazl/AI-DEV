@@ -17,8 +17,6 @@ only Codex's own approvals and sandbox apply ([claude-and-codex.md](claude-and-c
 | **Per-agent scope** | Each role has only the tools and MCP servers it needs (`tools`/`disallowedTools` of the subagent). The context can block tools per role (e.g. only the orchestrator comments on a card, after your OK) |
 | **Context validators** | Risky operations go through scripts that refuse what is not allowed (e.g. read-only SQL, run inside a `ROLLBACK`) |
 | **Locked action → proposal** | An agent that needs a locked action returns the exact command or text with `policy_requires_approval`; the orchestrator batches the proposals and asks your OK once. A denial is never worked around with another tool, script or command |
-| **Delegation locks (mod)** | `aidw-mods` validates `Agent` calls against `<demand>/routes.json` and the 7 base agents, refusing an unrequested `model`, missing demand folder or pasted input ([mods.md](mods.md#delegation-locks)) |
-| **Secret filter (mod)** | Tool results are masked before they enter the conversation: only the secret's name and length remain ([mods.md](mods.md#secret-filter)) |
 | **Private contexts & privacy guard** | The context repository is its own and ignored by AiDW's Git; `doctor`, `context check`, and `tests/run.py` fail if that stops being true or if any `[privacy] terms` word leaks into tracked AiDW files |
 | **Secrets** | Never in a file, log, plan, review or comment. `doctor` only checks that variables exist; `context list` shows the remote only by host |
 

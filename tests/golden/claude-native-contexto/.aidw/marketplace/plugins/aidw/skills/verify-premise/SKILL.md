@@ -1,6 +1,6 @@
 ---
 name: verify-premise
-description: [AiDW] Only inside a demand run by the AiDW orchestrator. Verify a premise with first-hand evidence before accepting it — "it can't be fixed here", "this covers every case", "it's the repo's convention", "that value never happens", "the other system already does X". Use before triaging, planning or reporting on such a claim, yours or another agent's.
+description: "[AiDW] Only inside a demand run by the AiDW orchestrator. Verify a premise with first-hand evidence before accepting it — \"it can't be fixed here\", \"this covers every case\", \"it's the repo's convention\", \"that value never happens\", \"the other system already does X\". Use before triaging, planning or reporting on such a claim, yours or another agent's."
 user-invocable: false
 ---
 

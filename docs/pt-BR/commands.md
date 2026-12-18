@@ -30,10 +30,6 @@ Tudo passa por **uma entrada**, o `/aidw` (Codex: `$aidw`), mais dois comandos p
 | `/aidw <modo do contexto> …` | `$aidw <modo do contexto> …` | Um modo que o contexto ativo acrescenta: uma skill dele com `user-invocable: true` (ex.: um modo de chamado de suporte); o roteador lista junto com os outros ([skills.md](skills.md)) |
 | `/aidw:list [all\|<dias>\|drop <id>…]` | `$aidw-list` | As demandas abertas do contexto ativo (não fechadas pelo `/aidw:done` nem `dropped`), em grupos: sua vez, esperando fora do AiDW (code review, QA, UX), pausadas, paradas há mais de 14 dias; com as PRs e como retomar. Oferece fechar as abandonadas e os testes como `dropped`, só com o seu OK. Não entra no modo orquestrador |
 | `/aidw:done` | `$aidw-done` | Fecha a tarefa: grava no contexto o que ela ensinou (a nota da demanda e as notas da base que ela tocou; build e ambiente no `context.toml`), valida, reinstala, faz commit e push só do repositório do contexto e marca a demanda como `done` |
-| `/strip` | — | Esconde ou mostra a faixa da demanda acima do prompt (mod, [mods.md](mods.md)) |
-| `/panel [aba]` | — | Abre o painel Geral, ou o painel que tem a aba pedida ([panel.md](panel.md)) |
-| `/metrics` | — | Abre o painel Métricas |
-| `/review-tests` | — | Abre o painel Testes e Review (Dúvidas no levantamento); só informativo |
 
 `/aidw`, `/aidw:list` e `/aidw:done` só rodam quando você chama, e são as únicas entradas do AiDW no menu `/` do
 Claude: as skills que os modos chamam (`knowledge`, `context`, as do contexto) e as que os agentes usam ficam ocultas
@@ -50,7 +46,7 @@ Sem comando, o `aidw.py` roda o `setup`. Os comandos com `--json` imprimem a sa�
 |---|---|
 | `setup [--reconfigure] [--skip-tools]` | Pré-requisitos, wizard (só sem config, ou com `--reconfigure`), pastas, instalação do plugin, registro dos MCPs e `doctor`. É o que o `setup.ps1`/`setup.sh` chamam |
 | `configure [--defaults [--language <tag>]]` | Só o wizard; reescreve o `aidw.config.toml`. `--defaults` grava a configuração padrão sem perguntar |
-| `install [--provider claude\|codex\|gemini\|all] [--dry-run] [--force] [--mcp]` | Claude (padrão): os plugins `aidw` e `aidw-mods` e as regras do AiDW no `~/.claude/settings.json`; `--mcp` também registra os MCPs do catálogo no escopo do usuário. Codex: **só** os agentes e as skills `aidw-*`. Gemini: a extensão `~/.gemini/extensions/aidw/`. Sem `--provider`: o Claude, e o Codex/Gemini quando já foram instalados. `--force` sobrescreve um arquivo gerado editado à mão |
+| `install [--provider claude\|codex\|gemini\|all] [--dry-run] [--force] [--mcp]` | Claude (padrão): o plugin `aidw` e as regras do AiDW no `~/.claude/settings.json`; `--mcp` também registra os MCPs do catálogo no escopo do usuário. Codex: **só** os agentes e as skills `aidw-*` (`~/.agents/skills`, descobertas também pelo Antigravity). Gemini: a extensão `~/.gemini/extensions/aidw/`. Sem `--provider`: o Claude, e o Codex/Gemini quando já foram instalados. `--force` sobrescreve um arquivo gerado editado à mão |
 | `uninstall [--provider claude\|codex\|gemini\|all] [--dry-run]` | Remove só o que o `install` acrescentou (padrão `all`) |
 | `apply [--dry-run]` | Valida o `aidw.config.toml`, o contexto e cada prompt, e grava só o estado de execução em `.aidw/` (`runtime.json`, as definições dos agentes para o `delegate`); também remove o que o antigo modo projeto gerou na raiz. Não gera ambiente de chat: o produto é o `install`, que também o roda |
 | `doctor` | Núcleo, CLIs e login, contexto (inclusive verificação de vazamento `[privacy] terms`), variáveis, MCPs, pastas, instalação, as linhas da config iguais ao padrão e o estado de execução; termina com **READY** ou **NOT READY** |
@@ -68,7 +64,7 @@ Sem comando, o `aidw.py` roda o `setup`. Os comandos com `--json` imprimem a sa�
 | `demand show <id>` · `demand list [--active] [--stale-days N]` | Consulta o estado; `--active` agrupa as não concluídas (sua vez, esperando fora do AiDW, pausadas, paradas há mais de N dias, padrão 14) |
 | `session bind [--mode <modo>] [--request <texto>] [--demand <id>]` · `session unbind` | Põe esta sessão do Claude Code no (ou tira do) modo orquestrador e liga a demanda que ela conduz; o roteador do `/aidw` roda com o modo que escolheu (a sessão retoma nesse modo depois de uma compactação); `--session` substitui o `$CLAUDE_CODE_SESSION_ID` |
 | `worktree create --repo <pasta> --demand <id> [--slug s] [--base b] [--pr n]` | Worktree da demanda, branch e junctions (idempotente); `--pr` cria o worktree só leitura da PR de outra pessoa |
-| `worktree list` · `inspect <id ou pasta>` · `remove <id ou pasta>` · `cleanup` | Situação, remoção segura (`--repo` quando a demanda tem vários) e limpeza do registro |
+| `worktree list` · `inspect <id ou pasta>` · `remove <id ou pasta>` · `cleanup [--closed] [--older-than N] [--prune-build] [--dry-run]` | Situação, remoção segura (`--repo` quando a demanda tem vários), limpeza do registro, remoção segura de demandas encerradas (`--closed`, opcionalmente `--older-than N` dias) e limpeza de pastas `bin/` e `obj/` não rastreadas/ignoradas (`--prune-build`) |
 | `worktree t3-launch --demand <id> --repo <pasta> [--repo …] [--mode go\|fix\|pr-review] [--slug s] [--base b] [--base-for <repo>=<base>] [--pr n] [--project-id id]` | T3 Code: o JSON do `t3_thread_launch` que abre a demanda numa thread própria, em worktrees que o T3 cria (mesmas regras de branch e base do `create`) |
 | `worktree adopt --demand <id> [--pr n] [--path pasta]` | T3 Code, na thread da demanda: registra as worktrees do T3, as junctions e o `demand.json` (idempotente); `--pr` traz a PR como alterações pendentes em `review/pr-<n>` |
 | `worktree t3-migrate --demand <id> [--mode go\|fix]` | T3 Code: leva uma demanda em andamento para uma thread própria — guarda as alterações não commitadas em `state/migrations/` e libera a branch; o `adopt` as restaura |
@@ -118,12 +114,12 @@ Opções do `demand set`:
 | `host [--json]` | Detecta o host atual (`t3-code`, `claude-code`, `codex`, `gemini`) e o provedor do chat |
 | `guard snapshot\|check --worktree <pasta> --demand <d> [--label x] [--json]` | Tira o retrato do worktree antes de um agente só-leitura de outro provedor e verifica se algo mudou (`state: "agent_wrote"` se modificou) |
 
-### Usados pelo orquestrador e pelos mods
+### Usados pelo orquestrador
 
 | Comando | O que faz |
 |---|---|
 | `record --agent <nome> [--effort e] --label <x> --demand <pasta> [--state s] [--provider p] [--host h] [--t3-task id] [--model m] [--level l] [--signals s] (--tokens N --tool-uses N --duration-ms N \| --codex-task <t>)` | Registra uma delegação no `metrics.md` (com `Level` e `Signals`) e imprime o cabeçalho e o resumo |
-| `record --orchestrator --demand <pasta> --session <id> [--model m] [--step S] …` | Soma um turno do chat principal no `orchestrator-metrics.md` (rodado pelo mod) |
+| `record --orchestrator --demand <pasta> --session <id> [--model m] [--step S] …` | Soma um turno do chat principal no `orchestrator-metrics.md` |
 | `delegate [--provider claude\|codex\|gemini] --agent <a> --task <arquivo> --demand <pasta> [--worktree <pasta>] [--effort e] [--model m] [--label x] [--max-turns n] [--timeout s]` | Executor entre provedores fora do T3 Code: roda o adaptador do provedor com `guard` automático de só leitura quando `--worktree` é passado. `AIDW_DEBUG=1` grava um log de depuração na demanda |
 
 ## Scripts e testes
@@ -133,6 +129,4 @@ Opções do `demand set`:
 .\doctor.ps1                             # ./doctor.sh — só verifica, não altera nada
 python tests/run.py                      # os testes Python, em paralelo (~1–2 min); uma classe: python tests/run.py WorktreeTest
 python tests/test_apply.py --update      # regrava as referências golden quando a mudança no prompt é intencional
-claude plugin validate mods/aidw-mods    # valida o manifesto do plugin de mods no Claude Code
-claude plugin test mods/aidw-mods        # roda os 115 testes do mod (rodar separado do tests/run.py)
 ```

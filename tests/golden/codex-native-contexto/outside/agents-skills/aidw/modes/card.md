@@ -83,7 +83,7 @@ the draft, and again only for the user's adjustments or to create the approved i
 # SHOWING RESULTS
 
 Open each agent result with its `header` (`## <Agent> - <model> <Effort>`) **verbatim** and the `summary` line right
-below it — as printed by `aidw.py record` or the mod; never rename, hide or merge them. Say which step you are in
+below it — as printed by `aidw.py record`; never rename, hide or merge them. Say which step you are in
 whenever you stop for the user.
 
 # RULES
