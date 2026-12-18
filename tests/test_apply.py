@@ -1593,6 +1593,87 @@ class WorktreeTest(unittest.TestCase):
             code, lst = self.aidw_json(root, "worktree", "list", "--json")
             self.assertIn(old31.as_posix(), [w["path"] for w in lst["worktrees"]], "still registered")
 
+    def test_t3_migrate_multi_repo_distinct_branches(self) -> None:
+        """`t3-migrate` + `adopt` when a demand has multiple repositories on different branches."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            portal = self.make_repo(tmp)
+            api_origin = tmp / "api-origin"
+            api_origin.mkdir()
+            git(api_origin, "init", "-q", "-b", "main")
+            (api_origin / "api.txt").write_text("base\n", encoding="utf-8")
+            git(api_origin, "add", ".")
+            git(api_origin, "commit", "-q", "-m", "initial")
+            api = tmp / "repos" / "Api"
+            api.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["git", "clone", "-q", str(api_origin), str(api)], check=True, capture_output=True)
+            self.add_system(root, portal, api)
+            mock, _ = self.t3_mock(tmp, [])
+            env = self.t3_env(tmp, mock)
+
+            code, w0 = self.aidw_json(root, "worktree", "create", "--repo", str(portal), "--demand", "m-32",
+                                      "--slug", "portal", "--json")
+            self.assertEqual(code, 0, w0)
+            old_portal = Path(w0["path"])
+            (old_portal / "app.txt").write_text("portal commit\n", encoding="utf-8")
+            git(old_portal, "commit", "-q", "-am", "portal local")
+            (old_portal / "app.txt").write_text("portal dirty\n", encoding="utf-8")
+            (old_portal / "portal-extra.txt").write_text("untracked portal\n", encoding="utf-8")
+            head_portal = git(old_portal, "rev-parse", "HEAD")
+
+            code, w1 = self.aidw_json(root, "worktree", "create", "--repo", str(api), "--demand", "m-32",
+                                      "--slug", "api", "--json")
+            self.assertEqual(code, 0, w1)
+            old_api = Path(w1["path"])
+            (old_api / "api.txt").write_text("api commit\n", encoding="utf-8")
+            git(old_api, "commit", "-q", "-am", "api local")
+            (old_api / "api.txt").write_text("api dirty\n", encoding="utf-8")
+            (old_api / "api-extra.txt").write_text("untracked api\n", encoding="utf-8")
+            head_api = git(old_api, "rev-parse", "HEAD")
+
+            code, mig = self.aidw_json(root, "worktree", "t3-migrate", "--demand", "m-32", "--json",
+                                       env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertEqual(code, 0, mig)
+            ws = mig["launch"]["workspaceStrategy"]
+            self.assertEqual((ws["branch"], ws["baseRef"], ws["startFromOrigin"]),
+                             ("feature/32-portal", "main", False))
+            self.assertEqual(len(ws["repositories"]), 2)
+            self.assertEqual(git(old_portal, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD")
+            self.assertEqual(git(old_api, "rev-parse", "--abbrev-ref", "HEAD"), "HEAD")
+
+            # Idempotent second call keeps the same shared baseRef and backup
+            code, mig2 = self.aidw_json(root, "worktree", "t3-migrate", "--demand", "m-32", "--json",
+                                        env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+            self.assertEqual((code, mig2["backup"]), (0, mig["backup"]))
+            self.assertEqual(mig2["launch"]["workspaceStrategy"]["baseRef"], "main")
+
+            # T3 creates `<launch_branch>-2` in portal (since branch already exists) and `<launch_branch>` in api
+            task = tmp / "t3wt" / "workspace" / "feature-32-portal-x"
+            new_portal, new_api = task / "repos" / "Aplicação", task / "repos" / "Api"
+            git(portal, "worktree", "add", "-q", "-b", "feature/32-portal-2", str(new_portal), "main")
+            git(api, "worktree", "add", "-q", "-b", "feature/32-portal", str(new_api), "main")
+
+            code, ad = self.aidw_json(root, "worktree", "adopt", "--demand", "m-32", "--path", str(new_portal),
+                                      "--json", env_extra=env)
+            self.assertEqual(code, 0, ad)
+            self.assertEqual(sorted(ad["migrated"]), sorted([old_portal.as_posix(), old_api.as_posix()]))
+            self.assertEqual(git(new_portal, "rev-parse", "--abbrev-ref", "HEAD"), "feature/32-portal")
+            self.assertEqual(git(new_api, "rev-parse", "--abbrev-ref", "HEAD"), "feature/32-api")
+            self.assertEqual(git(portal, "branch", "--list", "feature/32-portal-2"), "")
+            self.assertEqual(git(api, "branch", "--list", "feature/32-portal"), "")
+            self.assertEqual(git(new_portal, "rev-parse", "HEAD"), head_portal)
+            self.assertEqual(git(new_api, "rev-parse", "HEAD"), head_api)
+            self.assertEqual((new_portal / "app.txt").read_text(encoding="utf-8"), "portal dirty\n")
+            self.assertEqual((new_portal / "portal-extra.txt").read_text(encoding="utf-8"), "untracked portal\n")
+            self.assertEqual((new_api / "api.txt").read_text(encoding="utf-8"), "api dirty\n")
+            self.assertEqual((new_api / "api-extra.txt").read_text(encoding="utf-8"), "untracked api\n")
+            self.assertFalse(old_portal.exists())
+            self.assertFalse(old_api.exists())
+            demand = json.loads((root / "contexts" / "exemplo" / "demandas" / "m-32" / "demand.json")
+                                .read_text(encoding="utf-8"))
+            self.assertEqual(demand["t3_migration"]["status"], "done")
+
     def test_context_refuses_code_in_demand_folder(self) -> None:
         """`context check` (and so `/aidw:done`) refuses a .git, a gitlink or a junction under the context's
         demand folder."""
