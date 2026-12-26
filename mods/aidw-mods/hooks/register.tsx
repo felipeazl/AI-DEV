@@ -621,6 +621,18 @@ function notice(header: string | null, p: Pending): string {
 }
 
 /**
+ * The window the conversation is compacted at, which the app's own meter divides by; it may be smaller than the model's.
+ * `model` is the model window it was read with: a change of model reads it again. `tokens` 0: the engine did not say.
+ */
+let compactionWindow: { model: number; tokens: number } | null = null
+
+/** The context as a % of the compaction window, or of the model's while that one is unknown. */
+function contextPercent(c: SessionContextUsage): number {
+  const known = compactionWindow?.model === c.window ? compactionWindow.tokens : 0
+  return Math.round(known > 0 && c.tokens !== undefined ? Math.min(100, (c.tokens / known) * 100) : c.percent ?? 0)
+}
+
+/**
  * Stores the context and the plan usage windows (5h, 7d) for the strip, only when something it shows changed (the % or the
  * thousand of tokens, a window): each write redraws it. Returns the context tokens.
  */
@@ -629,7 +641,7 @@ async function setUsage($: EngineInterface, u: { context: SessionContextUsage; r
   const limits = (u.rateLimits ?? [])
     .filter(l => l.kind === 'five_hour' || l.kind === 'seven_day')
     .map(l => ({ kind: l.kind === 'five_hour' ? ('5h' as const) : ('7d' as const), percent: l.percentUsed, resetsAt: l.resetsAt ?? '' }))
-  const next = { percent: Math.round(u.context.percent ?? 0), tokens, limits }
+  const next = { percent: contextPercent(u.context), tokens, limits }
   const before = await read($, usage)
   const same = before !== null && before.percent === next.percent && Math.round(before.tokens / 1000) === Math.round(tokens / 1000) &&
     JSON.stringify(before.limits) === JSON.stringify(limits)
@@ -641,7 +653,9 @@ async function setUsage($: EngineInterface, u: { context: SessionContextUsage; r
 /** The context (in tokens) and the plan usage windows (5h, 7d) for the strip, read now. */
 async function measure($: EngineInterface): Promise<number | null> {
   try {
-    return await setUsage($, await $.session.usage())
+    const u = await $.session.usage({ breakdown: 'summary' }) // estimated locally, no tokens spent
+    compactionWindow = { model: u.context.window, tokens: u.context.breakdown?.rawMaxTokens ?? 0 }
+    return await setUsage($, u)
   } catch {
     return null // no usage measured on this surface
   }
@@ -896,7 +910,10 @@ export const register: Register = (on, options) => {
 
   // The context and the plan windows, pushed by the engine when they change (even mid-turn).
   on('session.measure', async ($, e, next) => {
-    if (await read($, active)) await setUsage($, e)
+    if (await read($, active)) {
+      if (compactionWindow?.model === e.context.window) await setUsage($, e)
+      else await measure($)
+    }
     return next(e)
   })
 

@@ -33,7 +33,7 @@ US 1234  Revisão  Espera você                    Contexto ▰▰▱▱▱ 41%,
 
 1. **A demanda e o consumo:** AiDW, o id, a etapa atual (com o uso na frente quando não é desenvolvimento: "Revisão de
    PR · Revisão final") e **Espera você** quando a etapa é sua (`HUMAN_APPROVAL`, aprovação do plano, triagem, sua
-   revisão de código, teste manual, PR, revisão final); do outro lado, o contexto em % da janela real do modelo com os
+   revisão de código, teste manual, PR, revisão final); do outro lado, o contexto em % da janela em que o Claude compacta a conversa (a mesma conta do medidor do app) com os
    tokens, e as janelas 7d e 5h.
 2. **Os agentes rodando**, uma linha por agente (nome, modelo e effort, label da tarefa, tokens da última resposta,
    tempo), com o ponto laranja. Quando não cabem na altura, a última linha resume o resto. Sem agente, nada aparece.

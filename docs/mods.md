@@ -64,7 +64,7 @@ US 1234  Review  Waits for you                    Context ▰▰▱▱▱ 41%, 8
 ```
 
 1. **Demand and usage:** the id, the step, **Waits for you** when the step is yours (approval, triage, your code
-   review, manual test, PR, final review) and, on the other side, this chat's context as a % of the model's window,
+   review, manual test, PR, final review) and, on the other side, this chat's context as a % of the window Claude compacts the conversation at,
    and the plan's usage windows (7d and 5h). The context has a thin bar; a window only gets one near its limit.
 2. **Running agents**, one line each: name, model and effort, label, last action (DeepSeek runs), tokens and elapsed
    time. With no agent, nothing appears. When they do not fit in the height, the last line sums up the rest.

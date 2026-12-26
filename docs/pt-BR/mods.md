@@ -62,7 +62,7 @@ US 1234  Revisão  Espera você                    Contexto ▰▰▱▱▱ 41%,
 ```
 
 1. **A demanda e o consumo:** o id, a etapa, **Espera você** quando a etapa é sua (aprovação, triagem, sua revisão de
-   código, teste manual, PR, revisão final) e, do outro lado, o contexto deste chat em % da janela do modelo e as
+   código, teste manual, PR, revisão final) e, do outro lado, o contexto deste chat em % da janela em que o Claude compacta a conversa e as
    janelas de uso do plano (7d e 5h). O contexto tem uma barra fina; a janela só ganha uma perto do limite.
 2. **Os agentes rodando**, uma linha por agente: nome, modelo e effort, label, última ação (nas execuções do DeepSeek),
    tokens e tempo. Sem agente, nada aparece. Quando não cabem na altura, a última linha resume o resto.

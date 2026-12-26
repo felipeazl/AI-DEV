@@ -121,7 +121,7 @@ const providersJson = (providers: unknown[], error = '') => JSON.stringify({ pro
 /** `fake` is the folder where the session opens. `panel: false` is a context without the panel. */
 function fake(
   on: On,
-  opts: { orchestrating: boolean; demand: string; folder?: string; cwd?: string; contextTokens?: number; panel?: boolean; background?: boolean; toolText?: string; toolError?: string; stdoutPrefix?: string; language?: string | null; providers?: string; providersUsage?: string; onProcess?: (argv: readonly string[]) => unknown },
+  opts: { orchestrating: boolean; demand: string; folder?: string; cwd?: string; contextTokens?: number; compactAt?: number; panel?: boolean; background?: boolean; toolText?: string; toolError?: string; stdoutPrefix?: string; language?: string | null; providers?: string; providersUsage?: string; onProcess?: (argv: readonly string[]) => unknown },
 ): Fake {
   const files: Record<string, string> = {
     'C:/AiDW/.aidw/runtime.json': JSON.stringify({ ...RUNTIME, panel: opts.panel ?? true }),
@@ -148,7 +148,10 @@ function fake(
   on('session.usage', () => ({
     value: {
       startedAt: 0,
-      context: { percent: 41, tokens: opts.contextTokens ?? 82_000 },
+      context: {
+        percent: 41, tokens: opts.contextTokens ?? 82_000, window: 200_000,
+        ...(opts.compactAt ? { breakdown: { rawMaxTokens: opts.compactAt } } : {}),
+      },
       rateLimits: [
         { kind: 'seven_day', percentUsed: 58 },
         { kind: 'five_hour', percentUsed: 91, resetsAt: '2026-10-14T16:40:00Z' },
@@ -618,6 +621,26 @@ test('depois de uma compactação, o estado da demanda vai com a próxima mensag
   expect(f.contexts.at(-1)).toContain('Pasta da demanda')
   await say('e agora?')
   expect(f.contexts.at(-1)).not.toContain('Pasta da demanda')
+})
+
+test('faixa: o contexto é a % da janela de compactação, como no medidor do app', async ($, on) => {
+  const opts = { orchestrating: true, demand: 'us-1', contextTokens: 100_000, compactAt: 120_000 }
+  fake(on, opts)
+  await $.session.start(START('us-1'))
+  let band = await $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'AbovePrompt', props: PROPS_BAND })
+  await has(band, /^83%, 100k$/)
+  await band.unmount()
+  // pushed by the engine without the breakdown: the window already read still counts
+  await $.session.measure({ context: { window: 200_000, tokens: 108_000, percent: 54 }, rateLimits: [], changed: ['context'] } as never)
+  band = await $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'AbovePrompt', props: PROPS_BAND })
+  await has(band, /^90%, 108k$/)
+  await band.unmount()
+  // another model, another window: read again
+  opts.compactAt = 160_000
+  await $.session.measure({ context: { window: 1_000_000, tokens: 100_000, percent: 10 }, rateLimits: [], changed: ['context'] } as never)
+  band = await $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'AbovePrompt', props: PROPS_BAND })
+  await has(band, /^63%, 100k$/)
+  await band.unmount()
 })
 
 test('faixa ao vivo: o contexto anda a cada resposta do orquestrador e com o session.measure', async ($, on) => {

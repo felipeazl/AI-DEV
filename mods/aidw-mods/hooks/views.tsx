@@ -569,7 +569,7 @@ export function Band(ui: UI, s: Snapshot, running: RunningAgent[], usage: Usage 
     )
   }
   if (usage) {
-    // the context in the model's real window, as Claude shows it (compaction is yours, or by idleness)
+    // the context in the window it is compacted at, the same % as the app's own meter
     add('ctx', t('band.context'), usage.percent, `${usage.percent}%, ${compact(usage.tokens)}`, level(usage.percent))
     for (const kind of ['7d', '5h'] as const) {
       const l = usage.limits.find(x => x.kind === kind)

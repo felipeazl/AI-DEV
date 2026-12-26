@@ -33,7 +33,7 @@ US 1234  Review  Waits for you                    Context ▰▰▱▱▱ 41%, 8
 
 1. **Demand and usage:** AiDW, the id, the current step (with the use in front when it is not development: "PR review ·
    Final review") and **Waits for you** when the step is yours (`HUMAN_APPROVAL`, plan approval, triage, your code
-   review, manual test, PR, final review); on the other side, the context as a % of the model's real window with the
+   review, manual test, PR, final review); on the other side, the context as a % of the window Claude compacts the conversation at (the same figure as the app's meter) with the
    tokens, and the 7d and 5h windows.
 2. **Running agents**, one line each (name, model and effort, task label, tokens of the latest response, time), with
    the orange dot. When they do not fit in the height, the last line sums up the rest. With no agent, nothing is shown.
