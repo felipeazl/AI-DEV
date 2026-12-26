@@ -133,8 +133,8 @@ These rules replace "each agent runs once".
   next to a running coder gets `--worktree <the repository's main checkout>`, never the coder's worktree: its guard
   would return `agent_wrote` for the coder's changes. If the provider starts refusing runs, make the wave smaller.
 - **Splitting a delivery** (only the wide and loose ones, see step *Implement*): list the files of each part first; two
-  parts of the same wave never share one. Up to 3 coders at a time, fewer when the machine is short of memory or you
-  cannot keep up with reading the diffs. Each part gets its own route, `--delivery E1-P1` and label, and its own
+  parts of the same wave never share one. As many coders at a time as there are
+  independent parts: there is no fixed limit. Each part gets its own route, `--delivery E1-P1` and label, and its own
   worktree next to the demand's: `git worktree add --detach <demand worktree>-p1 HEAD`; when the demand's worktree
   already has changes, apply its `git diff --binary` there with `git apply --index` (`git add -N .` first, so new files
   enter the diff). The task tells the coder to touch only its files and to stop if it needs another one. Read each
