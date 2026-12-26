@@ -160,6 +160,10 @@ confirm it; never in the sections above>
 summary-<topic>.md · exploration-<topic>.md · <knowledge notes>
 ```
 
+When the subject involves two or more services, `## Systems and contracts` carries **one** Mermaid diagram (flow or
+sequence, up to ~12 nodes, real names); leave it out when only one component is in play. An HTML page only when the
+user asks.
+
 The questions follow the rules of the survey's: one per item ending in `?`, in business language for product (a
 technical one for the Tech Lead or the author may name the system), with options and your recommendation when there
 are clear paths, grouped by theme, numbered `D1`… in document order, the ones that block first. Do not ask what the
