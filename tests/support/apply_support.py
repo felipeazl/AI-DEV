@@ -246,6 +246,7 @@ class WorktreeSupport:
         state.write_text(json.dumps({"projects": projects}), encoding="utf-8")
         mock_py = tmp / "mock_t3_mcp.py"
         mock_py.write_text(
+            f"#!{sys.executable}\n"
             "import json, sys\n"
             "from pathlib import Path\n"
             f"state_path = Path({repr(str(state))})\n"
