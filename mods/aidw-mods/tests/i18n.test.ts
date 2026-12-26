@@ -77,6 +77,19 @@ describe('English UI strings', () => {
     const why = checkDelegation({ subagentType: 'aidw:coder-high', prompt: 'Task: a.md. Demand folder: C:/d/us-1.', runtime, userPrompts: [] })
     expect(why).toContain('AiDW (delegation lock)')
     expect(why).toContain('is not in the Agents and effort table')
+    expect(viewTitle('providers', 'survey')).toBe('Providers')
+    expect(t('providers.on')).toBe('Turn on')
+    expect(t('providers.off')).toBe('Turn off')
+    const cli = checkDelegation({
+      subagentType: 'aidw:coder',
+      prompt: 'Task: a.md. Demand folder: C:/d/us-1.',
+      route: { role: 'coder', agent: 'coder', provider: 'codex', method: 'cli' },
+      runtime: { ...runtime, routeMode: true },
+      userPrompts: [],
+    })
+    expect(cli).toContain('--provider codex --agent coder')
+    expect(cli).not.toContain('DeepSeek')
+    expect(t('guard.cli', { role: 'coder', agent: 'coder', provider: 'codex' })).toContain('--provider codex')
     const r = redact('Server=a;Pass' + 'word=S3nh@Forte!;')
     expect(r.text).toContain('«secret hidden: Password, 11 characters»')
     // an old Portuguese mask is already masked: it passes through unchanged

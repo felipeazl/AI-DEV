@@ -370,6 +370,8 @@ describe('painel v3', () => {
     expect(viewFor('survey', 'decisoes')).toEqual({ view: 'decide', tab: '' })
     expect(viewFor('survey', 'agentes')).toEqual({ view: 'metrics', tab: '' })
     expect(viewFor('development', 'diffs')).toEqual({ view: 'general', tab: '' })
+    expect(viewFor('survey', 'providers')).toEqual({ view: 'providers', tab: '' })
+    expect(viewFor('ask', 'provedores')).toEqual({ view: 'providers', tab: '' })
   })
 })
 

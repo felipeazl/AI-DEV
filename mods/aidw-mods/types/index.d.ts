@@ -233,6 +233,8 @@ export type RunningAgent = {
   tokens?: number
   /** A CLI worker's last finished action, already in words (`editing calc.py`). */
   action?: string
+  /** The CLI provider of the run (`opencode`, `codex`, `antigravity`). */
+  provider?: string
 }
 
 /** The latest run of a CLI worker on a delivery that had failures (`worker-runs.jsonl`). */
@@ -240,6 +242,8 @@ export type WorkerFailure = {
   agent: string
   delivery: string
   model: string
+  /** The CLI provider of the run (`opencode`, `codex`, `antigravity`). */
+  provider: string
   /** Failures in a row; 0 when the latest run recovered. */
   failures: number
   /** From this many in a row, `route` moves from High to Max. */
@@ -262,11 +266,31 @@ export type TokenUsage = {
 }
 
 export type Limit = { kind: '5h' | '7d'; percent: number; resetsAt: string }
-/** OpenCode Go on this machine (`aidw.py workers --usage`): tokens and model calls. */
+/** OpenCode Go on this machine (`aidw.py providers --usage`): tokens and model calls. */
 export type GoUse = { tokens: number; calls: number }
 export type GoQuota = Record<'5h' | '7d' | '30d', { percent: number; resetsAt: string }>
 export type GoUsage = { today: GoUse; week: GoUse; quota?: GoQuota }
 export type Usage = { percent: number; tokens: number; limits: Limit[] }
+
+/** A CLI provider on this machine (`aidw.py providers --json`). */
+export type ProviderState = 'on' | 'off' | 'not_installed' | 'blocked'
+export type ProviderInfo = {
+  name: 'claude' | 'opencode' | 'codex' | 'antigravity' | string
+  label: string
+  active: boolean
+  state: ProviderState
+  reason: string
+  /** Present in `providers --usage` answers. */
+  usage?: ProviderUsage
+}
+export type ProviderWindows = Partial<Record<'5h' | '7d' | '30d', { percent: number; resetsAt: string }>>
+/** A provider's plan, quotas and tokens (`aidw.py providers --usage`). */
+export type ProviderUsage = {
+  plan?: string
+  windows?: ProviderWindows
+  error?: string
+  tokens?: { today: GoUse; week: GoUse }
+}
 
 /** The Review filters: what is switched off leaves the list. */
 export type ReviewFilter = { severities: string[]; sources: string[]; statuses: string[]; open: boolean }
@@ -292,8 +316,14 @@ declare module 'claude-code' {
       tick: number
       reviewRound: number
       usage: Usage | null
-      /** OpenCode Go's use, shown on hover; null with the native agents. */
-      goUsage: GoUsage | null
+      /** CLI providers of this machine, from `aidw.py providers --json`; null before the first read. */
+      providers: ProviderInfo[] | null
+      /** Quotas and tokens per provider, from `aidw.py providers --usage --json`; null before the first read. */
+      providersUsage: Record<string, ProviderUsage> | null
+      /** Providers with an on/off command running right now. */
+      providersBusy: Record<string, boolean>
+      /** Last on/off failure per provider, shown until the next action. */
+      providersErrors: Record<string, string>
       /** The largest context (tokens) seen since your last message: compaction is measured against it. */
       contextPeak: number
       codeReads: number

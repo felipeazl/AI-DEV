@@ -116,10 +116,14 @@ describe('travas da delegação pelo route (plano v4)', () => {
     expect(checkDelegation(v4({ route, model: 'opus', effort: 'medium', userPrompts: ['use Opus no codificador'] }))).toBe(null)
   })
 
-  test('modo DeepSeek: papel do chat ou da CLI não roda como subagente, nem com modelo pedido', async () => {
+  test('modo CLI: papel do chat ou da CLI não roda como subagente, nem com modelo pedido', async () => {
     const route = { role: 'coder', agent: 'codificador', model: 'opencode-go/deepseek-v4.1-flash', effort: 'high' }
-    expect(checkDelegation(v4({ route: { ...route, method: 'cli' } }))).toContain('delegate --provider opencode --agent coder')
-    expect(checkDelegation(v4({ route: { ...route, method: 'cli' }, userPrompts: ['use o modelo opus'] }))).toContain('DeepSeek')
+    const msg = checkDelegation(v4({ route: { ...route, method: 'cli' } })) ?? ''
+    expect(msg).toContain('delegate --provider opencode --agent coder')
+    expect(msg).not.toContain('DeepSeek')
+    expect(checkDelegation(v4({ route: { ...route, method: 'cli' }, userPrompts: ['use o modelo opus'] }))).toContain('--provider opencode')
+    expect(checkDelegation(v4({ route: { role: 'coder', agent: 'codificador', provider: 'codex', method: 'cli' } }))).toContain('delegate --provider codex --agent coder')
+    expect(checkDelegation(v4({ route: { role: 'coder', agent: 'codificador', provider: 'gemini', method: 'cli' } }))).toContain('delegate --provider antigravity --agent coder')
     expect(checkDelegation(v4({ route: { ...route, method: 'inline' } }))).toContain('roda neste chat')
   })
 
