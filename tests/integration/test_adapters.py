@@ -492,6 +492,7 @@ class Phase5AdaptersAndT3Test(WorktreeSupport, unittest.TestCase):
             # 3. Auto-fetch t3-capabilities.json inside T3 Code WITH ACP bridge
             mock_py = Path(tmp).resolve() / "mock_t3_caps.py"
             mock_py.write_text(
+                f"#!{sys.executable}\n"
                 "import json, sys\n"
                 "assert sys.argv[1] == 'orchestrator_capabilities', sys.argv\n"
                 f"print(json.dumps({caps_payload!r}))\n",
