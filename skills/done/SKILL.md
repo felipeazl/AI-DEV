@@ -17,6 +17,7 @@ Calling this skill authorizes commit and push of the **current branch of the con
 - Use this session's demand/request. If unclear, use `python "{{root}}/aidw.py" project detect --json` (`demand`) and `python "{{root}}/aidw.py" demand list --active --json`. Maintenance and investigation without a demand use the conversation.
 - Read `[knowledge] dir` in the context `context.toml`; its conventions are in `<context>/<dir>/README.md`. Without `[knowledge]`, use `context.toml` and `reference/` as below.
 - Start with `python "{{root}}/aidw.py" kb collect <id>` and this conversation. Open a full exploration/plan/review/survey only to add needed context; inspect only relevant worktree diffs. Use `python "{{root}}/aidw.py" kb show <note> --brief` before its full version.
+- Before writing notes, run `python "{{root}}/aidw.py" kb affected --demand <id>` and review those notes first. A new or rechecked note that describes code behavior gets `python "{{root}}/aidw.py" kb stamp <note> <repo:path> [<repo:path>…]` with the 1 to 5 files that support the fact (not every cited file). A file not merged into the base branch yet makes `kb stamp` fail: leave the note without the stamp and say so in the report.
 
 Keep a fact only when it is useful to a later demand, verified (`file:line`, query or run), new/corrective after `kb search`/`kb show`, and concise. Record system facts as facts, not recommendations; team rules belong in `shared/` or `policies/`. Never record secrets, connection strings, PINs, personal/customer data, including from the card.
 
