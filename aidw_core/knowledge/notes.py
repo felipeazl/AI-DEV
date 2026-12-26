@@ -41,7 +41,8 @@ def kb_load(base: Path) -> tuple[dict[str, dict], dict[str, list[str]]]:
         relp = p.relative_to(base)
         if any(part.startswith(".") for part in relp.parts):
             continue
-        meta, body = kb_frontmatter(p.read_text(encoding="utf-8"))
+        raw = p.read_text(encoding="utf-8").replace("\r\n", "\n")
+        meta, body = kb_frontmatter(raw)
         title = next((ln[2:].strip() for ln in body.splitlines() if ln.startswith("# ")), p.stem)
         links = []
         for m in WIKILINK_RE.finditer(body):
@@ -51,7 +52,7 @@ def kb_load(base: Path) -> tuple[dict[str, dict], dict[str, list[str]]]:
             if kb_key(target) not in links:
                 links.append(kb_key(target))
         note = {"key": p.stem.lower(), "path": p, "rel": relp.as_posix(), "meta": meta, "body": body,
-                "title": title, "links": links}
+                "raw": raw, "title": title, "links": links}
         if note["key"] in notes:
             dups.setdefault(note["key"], [notes[note["key"]]["rel"]]).append(note["rel"])
         else:
@@ -106,23 +107,46 @@ def kb_brief(n: dict) -> dict:
     return {"key": n["key"], "path": n["path"].as_posix(), "tipo": n["meta"].get("tipo"),
             "resumo": n["meta"].get("resumo", "")}
 
+def _search_hit(n: dict, raw: str, text: str, words: list[str]) -> dict:
+    head = kb_norm(" ".join([n["key"], n["title"], *kb_list(n["meta"], "aliases"),
+                             *kb_list(n["meta"], "palavras-chave")]))
+    score = sum(text.count(w) for w in words) + 20 * sum(w in head for w in words)
+    lines = [(i, ln.strip()) for i, ln in enumerate(raw.splitlines(), 1)
+             if any(w in kb_norm(ln) for w in words) and not ln.startswith("---")]
+    return {**kb_brief(n), "score": score, "lines": [{"line": i, "text": t[:200]} for i, t in lines[:4]]}
+
 def kb_search(notes: dict[str, dict], term: str, limit: int = 15) -> list[dict]:
-    """Notes that have all the words (accent- and case-insensitive); title, alias and name weigh more."""
+    """Notes that have all the words (accent- and case-insensitive); title, alias and name weigh more. When no
+    note has every word and the term has two or more words, returns the partial matches with the most words found."""
     words = [kb_norm(w) for w in term.split() if w.strip()]
-    hits = []
+    if not words:
+        return []
+    partial_words = [w for w in words if len(w) >= 3]
+    hits, partial = [], []
     for n in notes.values():
         if n["key"] == "index":
             continue
-        raw = n["path"].read_text(encoding="utf-8").replace("\r\n", "\n")
+        raw = n.get("raw")
+        if raw is None:
+            raw = n["path"].read_text(encoding="utf-8").replace("\r\n", "\n")
         text = kb_norm(raw)
-        if not words or not all(w in text for w in words):
+        if all(w in text for w in words):
+            hits.append(_search_hit(n, raw, text, words))
+        elif len(words) >= 2 and partial_words:
+            found = [w for w in partial_words if w in text]
+            if found:
+                partial.append((len(found), n, raw, text))
+    if hits:
+        return sorted(hits, key=lambda h: -h["score"])[:limit]
+    if not partial:
+        return []
+    most = max(count for count, *_ in partial)
+    results = []
+    for count, n, raw, text in partial:
+        if count != most:
             continue
-        head = kb_norm(" ".join([n["key"], n["title"], *kb_list(n["meta"], "aliases"),
-                                 *kb_list(n["meta"], "palavras-chave")]))
-        score = sum(text.count(w) for w in words) + 20 * sum(w in head for w in words)
-        lines = [(i, ln.strip()) for i, ln in enumerate(raw.splitlines(), 1)
-                 if any(w in kb_norm(ln) for w in words) and not ln.startswith("---")]
-        hits.append({**kb_brief(n), "score": score,
-                     "lines": [{"line": i, "text": t[:200]} for i, t in lines[:4]]})
-    return sorted(hits, key=lambda h: -h["score"])[:limit]
+        hit = _search_hit(n, raw, text, partial_words)
+        hit.update(partial=True, missing=[w for w in partial_words if w not in text])
+        results.append(hit)
+    return sorted(results, key=lambda h: -h["score"])[:limit]
 
