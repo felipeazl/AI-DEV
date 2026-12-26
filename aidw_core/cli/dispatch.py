@@ -288,13 +288,16 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     p_oc.add_argument("action", nargs="?", choices=("check", "update", "schedule", "unschedule"),
                       help="check only | update now | update by itself every few hours (Windows task) | stop doing it")
     p_rec = sub.add_parser("record", help="records a delegation made with a native subagent (--orchestrator: a "
-                           "turn of the main chat)")
+                           "turn of the main chat; --accepted: accepts a delivery)")
     p_rec.add_argument("--orchestrator", action="store_true", help="adds a main chat turn to the orchestrator metrics "
                        "file instead (written by the mod): --demand, --session, --model, --step and the tokens")
+    p_rec.add_argument("--accepted", action="store_true", help="records the acceptance of a delivery and regenerates "
+                       "delivery-metrics.md: --delivery and --demand")
     p_rec.add_argument("--agent", help="name, role or variant (e.g. coder-high); required without --orchestrator")
     p_rec.add_argument("--effort", choices=efforts, help="requested effort for this delegation")
     p_rec.add_argument("--label", help="label, e.g. t1-r1; required without --orchestrator")
     p_rec.add_argument("--demand", required=True, help="demand folder (metrics.md)")
+    p_rec.add_argument("--delivery", help="plan delivery, e.g. E1: uses that delivery's route")
     p_rec.add_argument("--state", help="state of the agent's final JSON")
     p_rec.add_argument("--tokens", type=int, help="Claude: subagent_tokens from the Agent result")
     p_rec.add_argument("--tool-uses", type=int, help="Claude: tool_uses from the Agent result")
@@ -340,7 +343,7 @@ from aidw_core.installation.provider_state import (
     WORKER_PROVIDERS, allowed, check_ready, clear_state, read_state, set_active,
 )
 from aidw_core.knowledge.commands import kb_command
-from aidw_core.execution.metrics import record, record_orchestrator
+from aidw_core.execution.metrics import record, record_accepted, record_orchestrator
 from aidw_core.installation.migration import migrate_command
 from aidw_core.infra.prompts import confirm
 from aidw_core.execution.providers import delegate
@@ -459,6 +462,8 @@ def dispatch(args):
             print(json.dumps({"ok": False, "error": "record --orchestrator needs --session"}))
             return 1
         return record_orchestrator(args)  # on every turn: without loading the catalog or the configuration
+    if command == "record" and args.accepted:
+        return record_accepted(args)
     if command == "migrate":
         return migrate_command(args.apply, args.json)
     if command == "workers":
@@ -471,7 +476,7 @@ def dispatch(args):
     if command == "host":
         return host_command(load_config(), args)
     if command == "record" and not (args.agent and args.label):
-        print(json.dumps({"ok": False, "error": "record needs --agent and --label (or --orchestrator)"}))
+        print(json.dumps({"ok": False, "error": "record needs --agent and --label (or --orchestrator/--accepted)"}))
         return 1
 
     catalog = load_catalog()

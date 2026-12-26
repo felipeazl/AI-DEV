@@ -118,6 +118,44 @@ class T3EffortRoutingTest(unittest.TestCase):
                                capabilities={"opencode": {"cross_provider": True}}, provider_info=limited)
         self.assertFalse(route["ok"])
 
+    def test_t3_effort_escalates_to_max_after_consecutive_failures(self) -> None:
+        with patch.object(sys, "path", [str(REPO), *sys.path]):
+            from aidw_core.routing.policy import evaluate_route
+
+        info = provider_info()
+        info["tiers"]["fast"]["efforts"] = ["high", "max"]
+        common = dict(cfg={}, routing=t3_routing(), role="coder", host="t3-code", chat_provider="claude",
+                      ctx_signals={"files": 3, "systems": 1, "signals": []},
+                      capabilities={"opencode": {"cross_provider": True}}, provider_info=info)
+        for failures, effort in ((0, "high"), (1, "high"), (2, "max"), (3, "max"), (4, "max")):
+            route = evaluate_route(**common, worker_failures=failures)
+            self.assertEqual((route["effort"], route["variant"], route["escalated"], route["worker_failures"]),
+                             (effort, effort, failures >= 2, failures), failures)
+        stop = evaluate_route(**common, worker_failures=4)
+        self.assertTrue(any("take it to the user" in warning for warning in stop["warnings"]))
+        self.assertTrue(any("Flash Max" in warning for warning in evaluate_route(**common, worker_failures=2)["warnings"]))
+
+    def test_t3_without_max_stays_on_high_with_warning(self) -> None:
+        with patch.object(sys, "path", [str(REPO), *sys.path]):
+            from aidw_core.routing.policy import evaluate_route
+
+        common = dict(cfg={}, routing=t3_routing(), role="coder", host="t3-code", chat_provider="claude",
+                      ctx_signals={"files": 3, "systems": 1, "signals": []},
+                      capabilities={"opencode": {"cross_provider": True}}, provider_info=provider_info())
+        for failures in (2, 4):
+            route = evaluate_route(**common, worker_failures=failures)
+            self.assertEqual((route["effort"], route["variant"], route["escalated"], route["worker_failures"]),
+                             ("high", "high", False, failures), failures)
+            self.assertTrue(route["warnings"], "staying on High is warned")
+            self.assertIn("High", " ".join(route["warnings"]))
+            if failures == 4:
+                self.assertIn("Flash High keeps failing", route["warnings"][-1])
+        missing_high = provider_info()
+        missing_high["tiers"]["fast"]["efforts"] = ["max"]
+        route = evaluate_route(**{**common, "provider_info": missing_high}, worker_failures=0)
+        self.assertFalse(route["ok"])
+        self.assertIn("requires variant high", route["error"])
+
     def test_invalid_t3_effort_entries_are_rejected(self) -> None:
         with patch.object(sys, "path", [str(REPO), *sys.path]):
             from aidw_core.routing import config

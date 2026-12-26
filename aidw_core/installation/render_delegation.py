@@ -39,7 +39,8 @@ def effort_table(resolved: dict, routing: dict, cfg: dict, ns: str = "") -> str:
         "[--round N]` — it computes the complexity level from the delivery's *Complexity* block, applies the local "
         "execution profile and floor, resolves the provider's newest model for the tier and saves the decision to "
         "`routes.json`.", "",
-        "This table shows native defaults. T3 workers use DeepSeek Flash High via `route`. Inline tasks keep the chat settings.", "",
+        "This table shows native defaults. T3 workers use DeepSeek Flash High, moving to Max after consecutive "
+        "failures on the same delivery via `route`. Inline tasks keep the chat settings.", "",
         *rows, "",
         f"Pass the `model` and `effort` returned by `route` to the base agent (`{len(roles)}` agents total; no variant copies). "
         "You may raise at most **one** level with `--raise-to <level> --reason \"<why>\"` and never go below the "
@@ -172,7 +173,8 @@ def cross_provider_delegation_section(global_mode: bool = False) -> str:
         "including review rounds; do not spawn them. Read the installed role contract (portable T3: .aidw/t3/agents/<route.agent>.md) and follow "
         "its role instructions and output contract.",
         "On T3 or with DeepSeek CLI workers, for QA use --qa-task plan|manual|data|automated (default plan): plan and manual run in the current chat; "
-        "data and automated use DeepSeek. All T3 workers use OpenCode Go DeepSeek Flash High. For T3 delegation obtain orchestrator_capabilities and save its JSON to "
+        "data and automated use DeepSeek. All T3 workers use OpenCode Go DeepSeek Flash High, moving to Max after "
+        "consecutive failures on the same delivery via `route`. For T3 delegation obtain orchestrator_capabilities and save its JSON to "
         "<State dir>/t3-capabilities.json before routing. Call delegate_task with "
         "target.providerInstanceId=route.t3_provider and target.model=route.model_id. When effort is supplied set "
         "target.options[route.effort_option]=route.effort; otherwise omit options.",
@@ -187,9 +189,11 @@ def cross_provider_delegation_section(global_mode: bool = False) -> str:
         f"Give the child its standing instructions, task file, demand and worktree paths and required output. "
         f"Record actual metrics using `{cmd} record --agent <name> --provider <route.provider> --model "
         "<route.model_id> [--effort <route.effort>] --host t3 --t3-task <taskId> "
-        "[--executed-model <executedModel>] --demand <demand dir> --label <label> --state <state>`. "
-        "Use executedModel from the completed task. Omit unconfirmed values. Request options do not confirm "
-        "execution. Report mismatches from execution in the record result. Never estimate tokens.",
+        "[--executed-model <executedModel>] --demand <demand dir> --label <label> --delivery <E1> "
+        "--state <state>`. Use executedModel from the completed task. `--state` is the state of the result, or "
+        "`failed` when the task brought no valid JSON; it feeds the High to Max escalation on that delivery. Omit "
+        "unconfirmed values. Request options do not confirm execution. Report mismatches from execution in the record "
+        "result. Never estimate tokens.",
         "", "**Demand threads in T3 Code:** " + t3_demand_steps(cmd),
     ])
 

@@ -13,8 +13,9 @@ from datetime import date
 from aidw_core.config.agents import attach_variants, resolve
 from aidw_core.config.base import slugify
 from aidw_core.config.context_data import available_skills, load_context
-from aidw_core.routing.config import load_routing
+from aidw_core.routing.config import escalate_after, load_routing
 from aidw_core.routing.models import EFFORTS
+from aidw_core.execution.contracts import ROLE_STATES
 from aidw_core.config.paths import (
     CODEX_HOME,
 )
@@ -23,7 +24,7 @@ from aidw_core.config.defaults import (
     ORCHESTRATOR,
 )
 from aidw_core.infra.report import Report, header
-from aidw_core.routing.state import load_demand_routes
+from aidw_core.routing.state import load_demand_routes, record_worker_run, route_for
 
 
 def fmt_window(w: dict | None, fmt: str) -> str:
@@ -114,6 +115,164 @@ def append_metrics(demand: Path, row: dict) -> None:
         line = "\n" + line  # file edited by hand without the trailing newline
     with f.open("a", encoding="utf-8", newline="\n") as fh:
         fh.write(line)
+    append_delivery_usage(demand, row)
+
+
+def append_delivery_usage(demand: Path, row: dict) -> None:
+    """One line per run of a delivery, the source of `delivery-metrics.md`. Append-only: runs end in parallel."""
+    delivery = str(row.get("delivery") or "").strip().upper()
+    if delivery:
+        entry = {"at": datetime.now().isoformat(timespec="seconds"), "delivery": delivery,
+                 "agent": row.get("agent"), "model": row.get("model"), "label": row.get("label"),
+                 "state": row.get("state"), "kind": row.get("kind") or "default",
+                 "duration_s": row.get("duration_s"), "tokens_in": row.get("tokens_in"),
+                 "tokens_out": row.get("tokens_out"), "cost_usd": row.get("cost_usd")}
+        with (demand / DELIVERY_USAGE_FILE).open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+DELIVERY_USAGE_FILE = "delivery-usage.jsonl"
+DELIVERY_METRICS_FILE = "delivery-metrics.md"
+FAILED_RUN_STATES = frozenset({"implementation_failed", "environment_blocked", "missing_state",
+                               "agent_wrote", "failed", ""})
+
+
+def delivery_from_label(history: list[dict], label: str) -> str:
+    """The routed delivery a label starts with; the longest wins (`E10-r1` is E10, not E1)."""
+    text = str(label or "").strip().lower()
+    best, match = "", ""
+    for entry in history or []:
+        if not isinstance(entry, dict):
+            continue
+        delivery = str(entry.get("delivery") or "").strip()
+        low = delivery.lower()
+        if not text or not low:
+            continue
+        if text == low or text.startswith(low + "-"):
+            if len(low) > len(best):
+                best, match = low, delivery.upper()
+    return match
+
+
+def record_delivery(routes: dict, role: str, label: str, requested: str = "") -> str:
+    """Named by the call, else by the label, else the role's active route (parallel deliveries overwrite that one)."""
+    wanted = str(requested or "").strip().upper()
+    if wanted:
+        return wanted
+    history = routes.get("history") if isinstance(routes.get("history"), list) else []
+    matched = delivery_from_label(history, label)
+    if matched:
+        return matched
+    active = routes.get("active") if isinstance(routes.get("active"), dict) else {}
+    entry = active.get(role) if isinstance(active.get(role), dict) else {}
+    return str(entry.get("delivery") or "").strip().upper()
+
+
+def load_delivery_usage(path: Path) -> list[dict]:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    entries = []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(entry, dict):
+            entries.append(entry)
+    return entries
+
+
+def delivery_runs(entries: list[dict], delivery: str) -> list[dict]:
+    """The runs of a delivery and of the parts it was split into (`E1-P1`)."""
+    own = re.compile(rf"{re.escape(delivery)}(-P\d+)?", re.IGNORECASE)
+    return [e for e in entries if not e.get("accepted") and own.fullmatch(str(e.get("delivery") or "").strip())]
+
+
+def summarize_delivery(runs: list[dict]) -> dict:
+    prices = [run["cost_usd"] for run in runs if run.get("cost_usd")]  # 0 or none: a subscription, not a free run
+    return {"runs": len(runs),
+            "fix_runs": sum(run.get("kind") == "fix" for run in runs),
+            "failed_runs": sum((run.get("state") or "") in FAILED_RUN_STATES for run in runs),
+            **{key: sum(run.get(key) or 0 for run in runs) for key in ("duration_s", "tokens_in", "tokens_out")},
+            "cost_usd": round(sum(prices), 4) if prices else None, "unpriced_runs": len(runs) - len(prices)}
+
+
+def orchestrator_cost_from_text(text: str) -> float | None:
+    total, found = 0.0, False
+    for line in text.split("## By step", 1)[0].splitlines():
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if len(cells) != len(ORCH_COLS):
+            continue
+        try:
+            total += float(cells[-1])
+            found = True
+        except ValueError:
+            continue
+    return round(total, 4) if found else None
+
+
+def render_delivery_metrics(accepted: dict[str, str], usage: list[dict], chat_cost: float | None) -> str:
+    lines = [
+        "# Delivery metrics", "",
+        "Cost per accepted delivery, for the runs that built, reviewed and corrected it.", "",
+        "| Delivery | Accepted at | Runs | Fix runs | Failed runs | Agent time | Input tokens (with cache) | "
+        "Output tokens | Equiv. cost (USD) | Runs without a price |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for delivery, accepted_at in accepted.items():
+        stats = summarize_delivery(delivery_runs(usage, delivery))
+        cost = f"{stats['cost_usd']:.4f}" if stats["cost_usd"] is not None else "—"
+        lines.append(f"| {delivery} | {accepted_at} | {stats['runs']} | {stats['fix_runs']} | "
+                     f"{stats['failed_runs']} | {stats['duration_s']}s | {stats['tokens_in']:,} | "
+                     f"{stats['tokens_out']:,} | {cost} | {stats['unpriced_runs']} |")
+    if chat_cost is not None:
+        lines += ["", f"Chat cost in this demand (`orchestrator-metrics.md`): US$ {chat_cost:.2f} — "
+                      "not divided by delivery."]
+    return "\n".join(lines) + "\n"
+
+
+def record_accepted(args: argparse.Namespace) -> int:
+    """The user approved a delivery: rewrites the table of the accepted ones."""
+    demand = Path(args.demand).resolve()
+    delivery = str(getattr(args, "delivery", None) or "").strip().upper()
+    if not delivery:
+        print(json.dumps({"ok": False, "error": "record --accepted needs --delivery"}, ensure_ascii=False))
+        return 2
+    usage_path = demand / DELIVERY_USAGE_FILE
+    entries = load_delivery_usage(usage_path)
+    runs = delivery_runs(entries, delivery)
+    if not runs:
+        print(json.dumps({"ok": False, "error": f"no runs recorded for delivery {delivery}"}, ensure_ascii=False))
+        return 2
+    accepted_at = datetime.now().isoformat(timespec="seconds")
+    with usage_path.open("a", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps({"at": accepted_at, "delivery": delivery, "accepted": True},
+                            ensure_ascii=False) + "\n")
+    entries.append({"at": accepted_at, "delivery": delivery, "accepted": True})
+    accepted: dict[str, str] = {}
+    for entry in entries:
+        if entry.get("accepted"):
+            name = str(entry.get("delivery") or "").strip().upper()
+            if name:
+                accepted[name] = str(entry.get("at") or "")
+    chat_cost = None
+    chat_file = demand / ORCH_METRICS
+    if chat_file.is_file():
+        try:
+            chat_cost = orchestrator_cost_from_text(chat_file.read_text(encoding="utf-8"))
+        except OSError:
+            chat_cost = None
+    text = render_delivery_metrics(accepted, entries, chat_cost)
+    metrics_path = demand / DELIVERY_METRICS_FILE
+    metrics_path.write_text(text, encoding="utf-8", newline="\n")
+    stats = summarize_delivery(runs)
+    print(json.dumps({"ok": True, "file": metrics_path.as_posix(), "delivery": delivery, **stats},
+                     ensure_ascii=False))
+    return 0
 
 
 def recorded_by_mod(demand: Path, row: dict) -> dict | None:
@@ -317,7 +476,11 @@ def record(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     a = resolved[role]
     demand = Path(args.demand).resolve()
     demand.mkdir(parents=True, exist_ok=True)
-    active_route = (load_demand_routes(demand).get("active") or {}).get(role) or {}
+    routes = load_demand_routes(demand)
+    active_route = (routes.get("active") or {}).get(role) or {}
+    delivery = record_delivery(routes, role, args.label, getattr(args, "delivery", None))
+    if delivery:
+        active_route = route_for(demand, role, delivery) or active_route
     if getattr(args, "model", None):
         req_m = args.model.strip()
         if req_m in catalog:
@@ -347,7 +510,8 @@ def record(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     row = {"date": date.today().isoformat(), "agent": a["name"], "model": model["model_id"],
            "effort": effort, "label": args.label, "state": args.state or "missing_state", "turns": None,
            "duration_s": round((args.duration_ms or 0) / 1000), "tokens_in": args.tokens,
-           "tokens_out": None, "cost_usd": None, "limits": "—", "level": level, "signals": signals}
+           "tokens_out": None, "cost_usd": None, "limits": "—", "level": level, "signals": signals,
+           "delivery": delivery, "kind": active_route.get("kind") or "default"}
     if args.tool_uses is not None:
         row["turns"] = args.tool_uses  # in the Claude subagent, the column holds the tool calls
     if args.usage_model:  # the mod added up the usage of each subagent response: the equivalent cost at API price
@@ -362,13 +526,22 @@ def record(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         else:
             rep.warn(f"session of subagent {args.codex_task!r} not found in {CODEX_HOME / 'sessions'}")
         row["limits"] = codex_limits()
+    rec_provider = (getattr(args, "provider", None) or active_route.get("provider") or provider).strip().lower()
+    is_t3 = bool(getattr(args, "t3_task", None)) or getattr(args, "host", None) in ("t3", "t3-code")
     known = recorded_by_mod(demand, row) if args.tokens is None and not args.codex_task else None
     if known:
         row.update(known)
         rep.warn("the aidw-mods mod already recorded this delegation: nothing was written")
     else:
         append_metrics(demand, row)
-    rec_provider = (getattr(args, "provider", None) or active_route.get("provider") or provider).strip().lower()
+        if is_t3 and rec_provider == "opencode":
+            state = row["state"]
+            record_worker_run(demand, {
+                "role": role, "agent": a["display"], "delivery": delivery,
+                "kind": row["kind"], "provider": "opencode", "model_id": model["model_id"],
+                "label": args.label, "state": state,
+                "ok": state in ROLE_STATES.get(role, ()) and state != "implementation_failed",
+            }, escalate_after(routing))
     observed_model = getattr(args, "executed_model", None) or ""
     observed_effort = getattr(args, "executed_effort", None) or ""
     source = "explicit" if observed_model or observed_effort else "unknown"
@@ -381,7 +554,6 @@ def record(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
             observed_effort = codex_usage["effort"]
             if source == "unknown":
                 source = "codex_turn_context"
-    is_t3 = bool(getattr(args, "t3_task", None)) or getattr(args, "host", None) in ("t3", "t3-code")
     execution = execution_record(requested_model, requested_effort, observed_model, observed_effort, source,
                                  rec_provider, is_t3)
     for field in ("model", "effort"):

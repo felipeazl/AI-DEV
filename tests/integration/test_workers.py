@@ -286,11 +286,11 @@ class WorkersTest(unittest.TestCase):
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
                                 errors="replace")
 
-    def write_route(self, role: str, provider: str, model_id: str, effort: str) -> None:
+    def write_route(self, role: str, provider: str, model_id: str, effort: str, delivery: str = "") -> None:
         self.demand.mkdir(parents=True, exist_ok=True)
         (self.demand / "routes.json").write_text(json.dumps({
             "active": {role: {"provider": provider, "method": "cli", "model_id": model_id, "effort": effort,
-                              "delivery": "", "kind": "default", "level": "standard", "signals": []}},
+                              "delivery": delivery, "kind": "default", "level": "standard", "signals": []}},
             "history": [],
         }), encoding="utf-8")
 
@@ -605,11 +605,11 @@ class WorkersTest(unittest.TestCase):
             with self.subTest(provider=provider):
                 marker = self.tmp / f"marker-{provider}"
                 if provider == "codex":
-                    self.write_route("coder", "codex", "gpt-6.2-sol", "high")
+                    self.write_route("coder", "codex", "gpt-6.2-sol", "high", "E1")
                     code, out = self.delegate_codex(f"to-{provider}", "--timeout", "1",
                                                     env={"CODEX_STUB_MODE": "timeout", "STUB_MARKER": str(marker)})
                 else:
-                    self.write_route("reviewer", "antigravity", "gemini-4-neon-medium", "medium")
+                    self.write_route("reviewer", "antigravity", "gemini-4-neon-medium", "medium", "E1")
                     code, out = self.delegate_agy(f"to-{provider}", "reviewer", "--timeout", "1",
                                                   env={"AGY_STUB_MODE": "timeout", "STUB_MARKER": str(marker)})
                 self.assertEqual((code, out["state"]), (1, "environment_blocked"))
@@ -619,6 +619,8 @@ class WorkersTest(unittest.TestCase):
                 self.assertEqual(list(self.demand.glob(".lock-*")), [])
                 self.assertEqual(list(self.demand.glob(".prompt-*")), [])
                 self.assertEqual(list(self.demand.glob("worker-live-*")), [])
+        usage = [json.loads(x) for x in (self.demand / "delivery-usage.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(u["delivery"], u["state"], u["cost_usd"]) for u in usage], [("E1", "failed", None)] * 2)
 
     def test_providers_usage_asks_codex_and_antigravity(self) -> None:
         self.stub_cli("codex", CODEX_USAGE_STUB)

@@ -26,7 +26,7 @@ from aidw_core.config.context_data import available_skills, code_dirs, load_cont
 from aidw_core.config.serialization import toml_value
 from aidw_core.routing.config import escalate_after, load_routing
 from aidw_core.infra.guard import guard_check, guard_snapshot, snapshot_file
-from aidw_core.execution.metrics import append_metrics, claude_limits, codex_limits
+from aidw_core.execution.metrics import append_delivery_usage, append_metrics, claude_limits, codex_limits
 from aidw_core.routing.models import CLI_EFFORTS, EFFORTS
 from aidw_core.config.paths import (
     CLAUDE_AGENTS_JSON,
@@ -634,6 +634,10 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
             if guard_res and guard_res.get("changed"):
                 print(json.dumps({"state": "agent_wrote", "guard": guard_res, "error": res.get("error")}))
                 return 1
+            # A run that died brings no usage, but it still counts as a failed run of the delivery.
+            append_delivery_usage(demand, {"agent": a["name"], "model": model["model_id"], "label": label,
+                                           "state": "failed", "delivery": expected_delivery,
+                                           "kind": active_route.get("kind") or "default"})
             reason = res.get("reason") or failure_reason(str(res.get("error") or ""),
                                                          str(res.get("stderr") or ""))
             print(json.dumps({"header": head, "state": "environment_blocked", "agent": a["name"],
@@ -654,7 +658,8 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
                "effort": effort, "label": label, "state": state, "turns": res["turns"],
                "duration_s": res["duration_s"], "tokens_in": res["tokens_in"], "tokens_out": res["tokens_out"],
                "cost_usd": res["cost_usd"], "limits": res["limits"],
-               "level": active_route.get("level") or "", "signals": active_route.get("signals") or []}
+               "level": active_route.get("level") or "", "signals": active_route.get("signals") or [],
+               "delivery": expected_delivery, "kind": active_route.get("kind") or "default"}
         append_metrics(demand, row)
         cost = f"US$ {res['cost_usd']:.2f}" if res["cost_usd"] is not None else "subscription"
         resumo = " | ".join([f"{a['display']} ({label})", model["name"], f"effort {effort or '—'}",

@@ -93,14 +93,15 @@ fields.
 
 ## Models and routing
 
-In T3 the chat plans, reviews, defines QA criteria and guides manual testing. Search, research, documentation, implementation, test data and automation use DeepSeek Flash through OpenCode Go with `variant=high`. Missing support stops delegation. In Codex and Antigravity the host chat plans and reviews. Codex routes implementation to Luna, Terra or Sol by increasing complexity. Antigravity uses Helium at medium or high.
+In T3 the chat plans, reviews, defines QA criteria and guides manual testing. Search, research, documentation, implementation, test data and automation use DeepSeek Flash through OpenCode Go at `variant=high`; after 2 consecutive failures of the role on the same delivery `route` moves it to `variant=max` when the catalog offers it (otherwise it stays on High with a warning). Missing support stops delegation. In Codex and Antigravity the host chat plans and reviews. Codex routes implementation to Luna, Terra or Sol by increasing complexity. Antigravity uses Helium at medium or high.
 
 On Claude Code the chat orchestrates. The providers are turned on in Claude Code for the machine with `/aidw providers`
 (or the Providers panel). With **OpenCode** on, the chat also keeps planning, review and QA planning inline; **Codex**
 gives the reviewer a second opinion on standard and complex deliveries (once per delivery, first round, read-only, in
 parallel with the review) and **Antigravity** does the researcher's web research (read-only). OpenCode runs the
 explorer, the coder, the documenter and the QA's test data and automated tests (DeepSeek Flash High; Max after 2
-consecutive failures of the role on the same delivery). With OpenCode off, the planner, reviewer and the other roles run
+consecutive failures of the role on the same delivery). Each accepted delivery has its usage and cost in
+`delivery-metrics.md` (`record --accepted --delivery E1`). With OpenCode off, the planner, reviewer and the other roles run
 as native Claude agents; Codex and Antigravity still take their roles when on, and without Antigravity the researcher
 runs on a cheaper Claude model. With OpenCode on, the orchestrator uses as many workers as the work asks for (parallel
 explorers, one coder per worktree). It splits a delivery between coders (as many as there are independent parts, each in its own worktree)

@@ -18,6 +18,12 @@ class WorkerModeTest(unittest.TestCase):
                "other/deepseek-v8-flash"]
         cap = {"available": True, "models": [{"slug": slug, "efforts": ["high"]} for slug in ids]}
         self.assertEqual(resolve_t3_flash_capability({"opencode": cap})["tiers"]["fast"]["model_id"], ids[1])
+        self.assertEqual(resolve_t3_flash_capability({"opencode": cap})["tiers"]["fast"]["efforts"], ["high"])
+        cap["models"][1]["efforts"] = ["max"]
+        self.assertFalse(resolve_t3_flash_capability({"opencode": cap})["available"])
+        cap["models"][1]["efforts"] = ["max", "low", "high"]
+        self.assertEqual(resolve_t3_flash_capability({"opencode": cap})["tiers"]["fast"]["efforts"],
+                         ["high", "max"], "only CLI efforts the catalog advertises, in order")
         cap["models"][1]["efforts"] = ["low"]
         self.assertFalse(resolve_t3_flash_capability({"opencode": cap})["available"])
 
@@ -71,10 +77,9 @@ class WorkerModeTest(unittest.TestCase):
     def test_escalates_to_max_and_never_swaps_silently(self):
         cfg = {"execution": {"workers": "deepseek"}}
         cap = {"opencode": {"available": True, "models": [
-            {"slug": "opencode-go/deepseek-v4.1-flash", "efforts": ["high"]}]}}
+            {"slug": "opencode-go/deepseek-v4.1-flash", "efforts": ["high", "max"]}]}}
         flash = resolve_t3_flash_capability(cap)
-        self.assertEqual(flash["tiers"]["fast"]["efforts"], ["high"], "T3 stays on High")
-        flash["tiers"]["fast"]["efforts"] = ["high", "max"]
+        self.assertEqual(flash["tiers"]["fast"]["efforts"], ["high", "max"], "T3 keeps the catalog Max")
 
         def route(failures, info=flash, routing=None):
             with patch("aidw_core.execution.opencode.cli_flash", return_value=info), \

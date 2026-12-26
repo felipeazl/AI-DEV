@@ -175,18 +175,8 @@ def evaluate_route(*, cfg: dict, routing: dict, role: str, host: str, chat_provi
     # A CLI worker starts on Flash High and moves to Flash Max after consecutive failures on the same delivery.
     limit = escalate_after(routing)
     opencode_cli = method == "cli" and chosen_provider == "opencode"
-    escalated = opencode_cli and worker_failures >= limit
-    model_tier = "fast" if (opencode_cli or method == "t3") else tier
-    if escalated:
-        warnings.append(f"{worker_failures} consecutive failures on this delivery: DeepSeek Flash Max instead of High")
-        if worker_failures >= 2 * limit:
-            warnings.append("DeepSeek Flash Max keeps failing too: stop, find the cause and take it to the user before "
-                            "another round")
-    if opencode_cli:
-        # A fixed worker contract, not a complexity matrix.
-        effort = CLI_EFFORTS[escalated]
-    elif method == "t3":
-        effort = T3_FLASH_VARIANT
+    flash = opencode_cli or method == "t3"
+    model_tier = "fast" if flash else tier
     if method == "t3" and (not capabilities or T3_FLASH_PROVIDER not in capabilities):
         return {"ok": False, "error": "T3 delegation requires capabilities containing OpenCode DeepSeek Flash High"}
     if method == "t3" and capabilities[T3_FLASH_PROVIDER].get("cross_provider") is False:
@@ -210,9 +200,22 @@ def evaluate_route(*, cfg: dict, routing: dict, role: str, host: str, chat_provi
     if not inline and not chosen_model:
         return {"ok": False, "error": f"{chosen_provider} model for {model_tier!r} unavailable for {method}: "
                 f"{info['reason'] or 'configured family absent from capabilities or catalog'}"}
-    if (method == "t3" or opencode_cli) and "high" not in chosen_model.get("efforts", []):
+    if flash and "high" not in chosen_model.get("efforts", []):
         return {"ok": False, "error": f"{chosen_model['name']} requires variant high"}
-    eff_final = clamp_effort(effort, chosen_model.get("efforts") or []) if chosen_model.get("efforts") else ""
+    efforts = chosen_model.get("efforts") or []
+    escalated = flash and worker_failures >= limit and "max" in efforts
+    if flash:
+        # A fixed worker contract, not a complexity matrix.
+        effort = CLI_EFFORTS[1 if escalated else 0]
+        if escalated:
+            warnings.append(f"{worker_failures} consecutive failures on this delivery: DeepSeek Flash Max instead of High")
+        elif worker_failures >= limit:
+            warnings.append(f"{worker_failures} consecutive failures on this delivery: catalog does not offer "
+                            "DeepSeek Flash Max, staying on High")
+        if worker_failures >= 2 * limit:
+            warnings.append(f"DeepSeek Flash {effort.capitalize()} keeps failing too: stop, find the cause and take it to the user before "
+                            "another round")
+    eff_final = clamp_effort(effort, efforts) if efforts else ""
     model_id = chosen_model["model_id"]
     if chosen_provider in ("gemini", "antigravity") and eff_final:
         model_id = chosen_model.get("effort_ids", {}).get(eff_final, model_id)
@@ -252,7 +255,7 @@ def evaluate_route(*, cfg: dict, routing: dict, role: str, host: str, chat_provi
         "provider": chosen_provider,
         "t3_provider": info.get("t3_provider", ""),
         "effort_option": info.get("effort_option", ""),
-        "variant": eff_final if opencode_cli else info.get("variant", T3_FLASH_VARIANT if method == "t3" else ""),
+        "variant": eff_final if flash else info.get("variant", T3_FLASH_VARIANT if method == "t3" else ""),
         "model": chosen_model["family"] if chosen_provider == "claude" else model_id,
         "model_id": model_id,
         "model_label": chosen_model["label"],
@@ -261,7 +264,7 @@ def evaluate_route(*, cfg: dict, routing: dict, role: str, host: str, chat_provi
         "subagent_type": (f"{ns}{agent_info['name']}" if method == "native" else agent_info["name"] if method == "t3" else ""),
         "skipped": skipped,
         "warnings": warnings,
-        **({"worker_failures": worker_failures, "escalated": escalated} if opencode_cli else {}),
+        **({"worker_failures": worker_failures, "escalated": escalated} if flash else {}),
         "reason": "; ".join(reason_parts),
     }
     return decision

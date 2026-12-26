@@ -217,7 +217,7 @@ whenever you stop for the user.
 
 Before **every** delegation, run `python "<ROOT>/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]` — it computes the complexity level from the delivery's *Complexity* block, applies the local execution profile and floor, resolves the provider's newest model for the tier and saves the decision to `routes.json`.
 
-This table shows native defaults. T3 workers use DeepSeek Flash High via `route`. Inline tasks keep the chat settings.
+This table shows native defaults. T3 workers use DeepSeek Flash High, moving to Max after consecutive failures on the same delivery via `route`. Inline tasks keep the chat settings.
 
 | Agent | Role | Light | Standard | Complex | Floor |
 |---|---|---|---|---|---|

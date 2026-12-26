@@ -236,5 +236,135 @@ class RoutingAndRulerTest(WorktreeSupport, unittest.TestCase):
                              (1, 1, 1, 1))
             self.assertGreater(row["cost_usd"], 0)
 
+    def test_t3_record_feeds_high_to_max_and_other_providers_do_not(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            caps = Path(tmp) / "caps.json"
+            caps.write_text(json.dumps({"providers": [
+                {"providerInstanceId": "opencode", "canRunChildTask": True,
+                 "models": [{"id": "opencode-go/deepseek-v4.1-flash",
+                             "options": [{"id": "variant", "values": ["high", "max"]}]}]},
+            ]}), encoding="utf-8")
+            demand = root / "contexts" / "exemplo" / "demandas" / "t3-record"
+            demand.mkdir(parents=True)
+            wt = self
 
+            def route(delivery: str, *extra: str) -> dict:
+                code, result = wt.aidw_json(root, "route", "--host", "t3-code", "--chat-provider", "claude",
+                                            "--role", "coder", "--demand", str(demand), "--delivery", delivery,
+                                            "--capabilities", str(caps), "--json", *extra)
+                self.assertEqual(code, 0, result)
+                return result
 
+            first = route("E1")
+            self.assertEqual((first["method"], first["effort"], first["variant"], first["escalated"]),
+                             ("t3", "high", "high", False))
+            route("E2", "--kind", "fix")
+
+            def record(label: str, state: str) -> dict:
+                code, out = wt.aidw_json(root, "record", "--agent", "coder", "--label", label, "--demand",
+                                         str(demand), "--provider", "opencode", "--host", "t3", "--t3-task",
+                                         "task-1", "--model", "opencode-go/deepseek-v4.1-flash", "--effort",
+                                         "high", "--delivery", "E1", "--state", state)
+                self.assertEqual(code, 0, out)
+                return out
+
+            record("e1-r1", "implementation_failed")
+            record("e1-r2", "failed")
+            runs = [json.loads(line) for line in (demand / "worker-runs.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([(r["role"], r["provider"], r["delivery"], r["kind"], r["state"], r["ok"]) for r in runs],
+                             [("coder", "opencode", "E1", "default", "implementation_failed", False),
+                              ("coder", "opencode", "E1", "default", "failed", False)])
+            escalated = route("E1")
+            self.assertEqual((escalated["effort"], escalated["variant"], escalated["escalated"],
+                              escalated["worker_failures"]), ("max", "max", True, 2))
+            other_delivery = route("E2")
+            self.assertEqual((other_delivery["effort"], other_delivery["escalated"], other_delivery["worker_failures"]),
+                             ("high", False, 0))
+
+            other = root / "contexts" / "exemplo" / "demandas" / "other-provider"
+            other.mkdir()
+            for provider, host in (("claude", "claude-code"), ("codex", "codex")):
+                code, out = wt.aidw_json(root, "record", "--agent", "coder", "--label", f"{provider}-r1", "--demand",
+                                         str(other), "--provider", provider, "--host", host, "--state",
+                                         "implementation_complete", "--tokens", "10")
+                self.assertEqual(code, 0, out)
+            self.assertFalse((other / "worker-runs.jsonl").exists(), "Claude and Codex never feed worker-runs")
+            self.assertFalse((other / "delivery-usage.jsonl").exists(), "nor delivery usage without a delivery")
+
+    def test_delivery_usage_label_resolution_and_accepted_metrics(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            demand = root / "contexts" / "exemplo" / "demandas" / "delivery-metrics"
+            demand.mkdir(parents=True)
+            wt = self
+            for delivery in ("E1", "E10"):
+                code, out = wt.aidw_json(root, "route", "--host", "claude-code", "--chat-provider", "claude",
+                                         "--role", "coder", "--demand", str(demand), "--delivery", delivery, "--json")
+                self.assertEqual(code, 0, out)
+
+            def record(label: str, state: str, *extra: str, folder: Path = demand) -> dict:
+                code, out = wt.aidw_json(root, "record", "--agent", "coder", "--label", label, "--demand", str(folder),
+                                         "--state", state, *extra)
+                self.assertEqual(code, 0, out)
+                return out
+
+            record("E10-r1", "implementation_complete", "--tokens", "100", "--duration-ms", "1000",
+                   "--usage-model", "claude-opus-5-5", "--input", "1000000")
+            usage = [json.loads(line) for line in (demand / "delivery-usage.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(usage), 1)
+            self.assertEqual(usage[0]["delivery"], "E10", "E10-r1 must not fall on E1")
+            self.assertEqual(set(usage[0]), {"at", "delivery", "agent", "model", "label", "state", "kind",
+                                             "duration_s", "tokens_in", "tokens_out", "cost_usd"})
+
+            plain = root / "contexts" / "exemplo" / "demandas" / "no-delivery"
+            record("plain", "implementation_complete", "--tokens", "5", folder=plain)
+            self.assertFalse((plain / "delivery-usage.jsonl").exists(), "no route and no label: no usage row")
+
+            record("e1-r1", "implementation_complete", "--tokens", "1000", "--duration-ms", "1000",
+                   "--usage-model", "claude-opus-5-5", "--input", "1000000")
+            record("e1-r2", "implementation_complete", "--tokens", "500", "--duration-ms", "2000",
+                   "--usage-model", "claude-opus-5-5", "--input", "0", "--output", "0")
+            record("e1-fail-r1", "implementation_failed", "--tokens", "300", "--duration-ms", "4000")
+            code, out = wt.aidw_json(root, "route", "--host", "claude-code", "--chat-provider", "claude",
+                                     "--role", "coder", "--demand", str(demand), "--delivery", "E1",
+                                     "--kind", "fix", "--json")
+            self.assertEqual(code, 0, out)
+            record("e1-fix-r1", "implementation_complete", "--tokens", "200", "--duration-ms", "1000")
+            code, out = wt.aidw_json(root, "record", "--orchestrator", "--demand", str(demand), "--session",
+                                     "abcdef12", "--model", "claude-opus-5-5", "--input", "1000000",
+                                     "--output", "0", "--duration-ms", "1000")
+            self.assertEqual(code, 0, out)
+
+            code, accepted = wt.aidw_json(root, "record", "--accepted", "--delivery", "e1", "--demand", str(demand))
+            self.assertEqual(code, 0, accepted)
+            self.assertEqual((accepted["ok"], accepted["delivery"], accepted["runs"], accepted["fix_runs"],
+                              accepted["failed_runs"], accepted["duration_s"], accepted["tokens_in"],
+                              accepted["tokens_out"], accepted["cost_usd"], accepted["unpriced_runs"]),
+                             (True, "E1", 4, 1, 1, 8, 2000, 0, 4.0, 3), accepted)
+            text = (demand / "delivery-metrics.md").read_text(encoding="utf-8")
+            self.assertIn("| Delivery | Accepted at | Runs | Fix runs | Failed runs | Agent time | "
+                          "Input tokens (with cache) | Output tokens | Equiv. cost (USD) | Runs without a price |", text)
+            self.assertEqual(sum(1 for line in text.splitlines() if line.startswith("| E1 |")), 1)
+            self.assertIn("| E1 |", text)
+            self.assertIn("| 4 | 1 | 1 | 8s | 2,000 | 0 | 4.0000 | 3 |", text)
+            self.assertIn("US$ 4.00", text)
+            self.assertIn("not divided by delivery", text)
+            code, again = wt.aidw_json(root, "record", "--accepted", "--delivery", "E1", "--demand", str(demand))
+            self.assertEqual((code, again["ok"], again["runs"]), (0, True, 4))
+            text = (demand / "delivery-metrics.md").read_text(encoding="utf-8")
+            self.assertEqual(sum(1 for line in text.splitlines() if line.startswith("| E1 |")), 1,
+                             "accepting again updates the same line")
+
+            empty = root / "contexts" / "exemplo" / "demandas" / "empty-delivery"
+            code, refused = wt.aidw_json(root, "record", "--accepted", "--delivery", "E1", "--demand", str(empty))
+            self.assertEqual((code, refused["ok"]), (2, False), refused)
+            self.assertFalse((empty / "delivery-metrics.md").exists())
+            self.assertFalse((empty / "delivery-usage.jsonl").exists())
+
+            metrics = (demand / "metrics.md").read_text(encoding="utf-8")
+            self.assertIn("| Date | Agent | Model | Effort | Label | State | Turns or tools | Duration | "
+                          "Input tokens (with cache) | Output tokens | Cost (USD) | Plan limits | Level | Signals |",
+                          metrics)
+            self.assertNotIn("Delivery", metrics)
+            self.assertNotIn("Kind", metrics)

@@ -64,7 +64,9 @@ Each step is routed dynamically per delegation with `aidw.py route`: complexity 
 computed from the delivery's `Complexity:` signals (`files`, `systems`, `signals` in `plan-<id>.md`), optional floors,
 the host routing policy. There are
 only 7 base delegated agents and no variant copies; every decision is saved to `<demand>/routes.json`, and `metrics.md`
-records the resolved `Level` and `Signals` (`aidw.py route --report` aggregates them across demands). See
+records the resolved `Level` and `Signals` (`aidw.py route --report` aggregates them across demands). T3 workers start
+on DeepSeek Flash High and move to Max after 2 consecutive failures of the role on the same delivery (`route`); when
+the catalog does not offer Max, they stay on High with a warning. See
 [agents.md](agents.md#models-and-routing).
 
 ## Review and triage
@@ -204,6 +206,7 @@ Everything about a demand lives in `<state dir>/<id>/`:
 | `pr-<id>.md` | commit, PR and pending items for QA |
 | `learnings-<id>.md` | what was born in the chat and matters for the next demands |
 | `metrics.md` · `orchestrator-metrics.md` | one line per delegation (agent, model, effort, tokens, tools, duration) and the main chat's usage |
+| `delivery-usage.jsonl` · `delivery-metrics.md` | each run's delivery usage and the cost per accepted delivery |
 
 File names are always English; their content follows the context's language
 ([configuration.md](configuration.md#language)). Demands created before the English rename (`resumo-`, `plano-`,
@@ -214,7 +217,9 @@ File names are always English; their content follows the context's language
 After each subagent, a line goes into `metrics.md` through `aidw.py record`, with the real numbers. On Claude Code the
 `aidw-mods` plugin runs `record` by itself and adds the main chat's usage to `orchestrator-metrics.md`
 ([mods.md](mods.md)); without it, and on Codex, the orchestrator runs `record` itself. The numbers are **never
-estimated**.
+estimated**. When the user approves a delivery, `record --accepted --delivery E1` writes its totals to
+`delivery-metrics.md` (runs, fixes, failures, time, tokens and cost); the chat's cost is shown below, not divided by
+delivery.
 
 ### Resume
 

@@ -12,11 +12,11 @@ AiDW is a multi-provider workflow supporting **T3 Code** (cross-provider orchest
 
 ## Host routing
 
-In T3 the chat plans, reviews, defines QA criteria and guides manual testing. Search, research, documentation, implementation, test data and automation use DeepSeek Flash through OpenCode Go with `variant=high`. Missing support stops delegation. In Codex and Antigravity the host chat plans and reviews. Codex routes implementation to Luna, Terra or Sol by increasing complexity. Antigravity uses Helium at medium or high.
+In T3 the chat plans, reviews, defines QA criteria and guides manual testing. Search, research, documentation, implementation, test data and automation use DeepSeek Flash through OpenCode Go at `variant=high`; after 2 consecutive failures of the role on the same delivery `route` moves it to `variant=max` when the catalog offers it (otherwise it stays on High with a warning). Missing support stops delegation. In Codex and Antigravity the host chat plans and reviews. Codex routes implementation to Luna, Terra or Sol by increasing complexity. Antigravity uses Helium at medium or high.
 
 On Claude Code the chat orchestrates. Three CLI providers can be turned on for the machine with `/aidw providers` (or `python aidw.py providers on <name>`, or the Providers panel):
 
-- **OpenCode** runs the explorer, coder, documenter and the QA's test data and automated tests, on DeepSeek Flash High (Max after 2 consecutive failures of the role on the same delivery). With it on, the chat also keeps planning, review and QA planning inline.
+- **OpenCode** runs the explorer, coder, documenter and the QA's test data and automated tests, on DeepSeek Flash High (Max after 2 consecutive failures of the role on the same delivery). With it on, the chat also keeps planning, review and QA planning inline. Each accepted delivery has its usage and cost in `delivery-metrics.md` (`record --accepted --delivery E1`).
 - **Codex** gives the reviewer a second opinion on standard and complex deliveries: once per delivery, first round, read-only, in parallel with the review.
 - **Antigravity** does the researcher's web research, read-only (`agy`).
 

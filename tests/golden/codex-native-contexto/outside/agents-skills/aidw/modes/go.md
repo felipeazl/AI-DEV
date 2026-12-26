@@ -161,7 +161,9 @@ outside the demand) before the plan. Until then, tell each agent that reads thos
    Kept findings → a coder fixes them (`route --role coder --kind fix`), then the chat when routed inline or a fresh delegated reviewer rechecks the
    fixes (`route --role reviewer --round <N>`). No finding left to decide → `USER_REVIEW`. There is no round limit.
 7. **User review** (`USER_REVIEW`) — the user reviews the code (the diff in the app's Changes). A change they ask for
-   → `CODER_FIX` and a review of only that change. Approved → `TEST`.
+   → `CODER_FIX` and a review of only that change. Approved → for each delivery, run
+   `python "<ROOT>/aidw.py" record --accepted --delivery <E1> --demand <demand dir>` (again if it is approved after a
+   fix) and go to `TEST`.
 8. **Test** (`TEST`) - when QA planning routes inline, the current chat checks the final diff and script, decides regression coverage and validates results and evidence. Route only authorized automatic backend/web steps and regression checks with `--qa-task automated`; for a manual-only script, do not delegate to QA. The user operates manual steps with the chat's guidance; the chat records evidence in the script. With native QA, aidw-qa checks the script against the final diff, runs approved writes, automatic steps and regression, and records results. Then `MANUAL_TEST` for manual steps (reference *testing*). A failure triggers `CODER_FIX` with the evidence, a review of only the fix, and a retest of only the affected steps.
 9. **PR** (`PR`) — the adjustments are gone (reference *testing*), then the aidw-documenter in pr mode updates
    `readme-<id>.md` and writes `pr-<id>.md`. Show the user the commit message, the PR title and description, the
@@ -312,7 +314,7 @@ Before acting as planner or reviewer, read the demand summary, exploration and p
 
 Before **every** delegation, run `python "<ROOT>/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]` — it computes the complexity level from the delivery's *Complexity* block, applies the local execution profile and floor, resolves the provider's newest model for the tier and saves the decision to `routes.json`.
 
-This table shows native defaults. T3 workers use DeepSeek Flash High via `route`. Inline tasks keep the chat settings.
+This table shows native defaults. T3 workers use DeepSeek Flash High, moving to Max after consecutive failures on the same delivery via `route`. Inline tasks keep the chat settings.
 
 | Agent | Role | Light | Standard | Complex | Floor |
 |---|---|---|---|---|---|

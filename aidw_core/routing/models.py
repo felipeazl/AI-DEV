@@ -121,11 +121,12 @@ def resolve_t3_flash_capability(capabilities: dict | None, source: str = "T3 cap
     if T3_FLASH_VARIANT not in (model.get("efforts") or []):
         return {"available": False,
                 "reason": f"{model_id} does not advertise variant {T3_FLASH_VARIANT!r}"}
+    efforts = [effort for effort in CLI_EFFORTS if effort in (model.get("efforts") or [])]
     return {
         "available": True,
         "reason": "",
         "tiers": {"fast": {"family": "deepseek-flash", "model_id": model_id, "label": "deepseek-flash",
-                           "name": "DeepSeek Flash", "variant": T3_FLASH_VARIANT, "efforts": [T3_FLASH_VARIANT]}},
+                           "name": "DeepSeek Flash", "variant": T3_FLASH_VARIANT, "efforts": efforts}},
         "t3_provider": cap.get("provider_instance_id") or T3_FLASH_PROVIDER,
         "effort_option": "variant",
         "variant": T3_FLASH_VARIANT,

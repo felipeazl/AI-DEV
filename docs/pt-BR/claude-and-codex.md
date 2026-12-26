@@ -12,11 +12,11 @@ demanda), **Claude Code**, **Codex CLI**, **Gemini CLI** e **Antigravity** (alé
 
 ## Roteamento por host
 
-No T3, o chat planeja, revisa, define o roteiro de QA e acompanha os testes manuais. Busca, pesquisa, documentação, implementação, massas e testes automáticos usam DeepSeek Flash pelo OpenCode Go com `variant=high`. Sem essa capacidade, a delegação para. No Codex e Antigravity, o chat do host planeja e revisa. Por complexidade crescente, o Codex usa Luna, Terra e Sol para implementar. O Antigravity usa Helium em medium ou high.
+No T3, o chat planeja, revisa, define o roteiro de QA e acompanha os testes manuais. Busca, pesquisa, documentação, implementação, massas e testes automáticos usam DeepSeek Flash pelo OpenCode Go em `variant=high`; depois de 2 falhas seguidas do papel na mesma entrega, o `route` sobe para `variant=max` quando o catálogo oferece (senão fica em High com aviso). Sem essa capacidade, a delegação para. No Codex e Antigravity, o chat do host planeja e revisa. Por complexidade crescente, o Codex usa Luna, Terra e Sol para implementar. O Antigravity usa Helium em medium ou high.
 
 No Claude Code, o chat sempre orquestra. Com o OpenCode ligado, ele também planeja e revisa. Três provedores de CLI podem ser ligados para a máquina com `/aidw providers` (ou `python aidw.py providers on <nome>`, ou o painel Provedores):
 
-- O **OpenCode** roda o explorer, o coder, o documenter e a massa de testes e os testes automáticos do QA, no DeepSeek Flash High (Max depois de 2 falhas seguidas do papel na mesma entrega).
+- O **OpenCode** roda o explorer, o coder, o documenter e a massa de testes e os testes automáticos do QA, no DeepSeek Flash High (Max depois de 2 falhas seguidas do papel na mesma entrega). Com ele ligado, o chat também mantém planejamento, revisão e planejamento de QA inline. Cada entrega aceita tem o uso e o custo em `delivery-metrics.md` (`record --accepted --delivery E1`).
 - O **Codex** dá a segunda opinião do revisor em entregas de nível padrão e complexo: uma vez por entrega, na 1ª rodada, só leitura, em paralelo com a revisão.
 - O **Antigravity** faz a pesquisa na web do pesquisador, só leitura (`agy`).
 
