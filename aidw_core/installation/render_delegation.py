@@ -288,7 +288,7 @@ def delegation_section(cfg: dict, resolved: dict, global_mode: bool = False) -> 
             "`route.model` and pass `route.effort` as `reasoning_effort` only when nonempty. If the role fixes "
             "these values, report any mismatch before delegating. Never claim an unverified override took effect.",
             "- `fork_turns: \"none\"` (a full-history fork rejects `agent_type`).",
-            "- `task_name`: `<route.subagent_type>-<label>`, unique in the demand.",
+            "- `task_name`: `<agent>_<label>` (e.g. `coder_e1_r1`), unique in the demand: Codex only accepts lowercase letters, digits and underscores.",
             "- `message`: `Task: <task file>. Demand folder: <demand dir>. Worktree: <path>. Finish with the JSON "
             "of your OUTPUT section.` plus the MCP choice.",
             "- Sub-agents inherit your sandbox, rules and MCP servers. The writable folders are this session's folder "
@@ -305,7 +305,7 @@ def delegation_section(cfg: dict, resolved: dict, global_mode: bool = False) -> 
     lines = [
         "## How to delegate", "",
         "The agents are **native Codex sub-agents**: spawn them with `spawn_agent` (multi-agent).", "",
-        "- `task_name`: `<agent>-<label>` (e.g. `coder-t1-r1`), unique in the demand.",
+        "- `task_name`: `<agent>_<label>` (e.g. `coder_t1_r1`), unique in the demand: Codex only accepts lowercase letters, digits and underscores.",
         "- Agent type/role: the agent's default from *Agents and effort*, or one of its exceptions when its reason "
         "applies — each role in `.codex/agents/` has its model and effort pinned. That is how you choose the "
         "effort: never pass `model` or `reasoning_effort` (another model only when the user asks for it).",

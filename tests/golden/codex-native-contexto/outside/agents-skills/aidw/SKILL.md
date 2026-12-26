@@ -86,7 +86,7 @@ The agents are **native Codex sub-agents** installed as roles (`~/.codex/agents/
 - First, run `python "<ROOT>/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]` to resolve the model and reasoning effort for this task.
 - Set `agent_type` to `route.subagent_type`. When the role accepts overrides, set `model` to `route.model` and pass `route.effort` as `reasoning_effort` only when nonempty. If the role fixes these values, report any mismatch before delegating. Never claim an unverified override took effect.
 - `fork_turns: "none"` (a full-history fork rejects `agent_type`).
-- `task_name`: `<route.subagent_type>-<label>`, unique in the demand.
+- `task_name`: `<agent>_<label>` (e.g. `coder_e1_r1`), unique in the demand: Codex only accepts lowercase letters, digits and underscores.
 - `message`: `Task: <task file>. Demand folder: <demand dir>. Worktree: <path>. Finish with the JSON of your OUTPUT section.` plus the MCP choice.
 - Sub-agents inherit your sandbox, rules and MCP servers. The writable folders are this session's folder and its `--add-dir` folders (`python aidw.py open --provider codex --demand <id>` opens the session in the demand's worktree and adds the AiDW root); writing anywhere else asks for the sandbox's approval. Only the agents allowed to edit code may edit it (their definition says so).
 - Wait for the sub-agent to finish. Then record it — this reads the real token usage of the sub-agent session, appends `metrics.md` and prints the `header` and `summary` you must show:
