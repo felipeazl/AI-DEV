@@ -35,7 +35,7 @@ class CodexNativeModelsTest(unittest.TestCase):
 
     def test_native_install_matches_delegated_roles_and_keeps_inline_contracts(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-codex-models-") as tmp:
-            root = make_sandbox(Path(tmp), "codex", "native", "exemplo")
+            root = make_sandbox(Path(tmp).resolve(), "codex", "native", "exemplo")
             write_cache(root, {
                 "gpt-7.9-terra": ("low", "medium", "high"),
                 "gpt-6-luna": ("low", "medium"),
@@ -67,7 +67,7 @@ class CodexNativeModelsTest(unittest.TestCase):
 
     def test_without_models_cache_uses_catalog_fallback_consistently(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-codex-models-") as tmp:
-            root = make_sandbox(Path(tmp), "codex", "native", "exemplo")
+            root = make_sandbox(Path(tmp).resolve(), "codex", "native", "exemplo")
             install = run_aidw(root, "install", "--provider", "codex")
             self.assertEqual(install.returncode, 0, install.stdout + install.stderr)
             routed = run_aidw(root, "route", "--session", "--host", "codex",
@@ -87,7 +87,7 @@ class CodexNativeModelsTest(unittest.TestCase):
 
     def test_explicit_codex_pin_is_preserved_in_native_agent_toml(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-codex-models-") as tmp:
-            root = make_sandbox(Path(tmp), "codex", "native", "exemplo")
+            root = make_sandbox(Path(tmp).resolve(), "codex", "native", "exemplo")
             write_cache(root, {"gpt-6-sol": ("low", "medium", "high"),
                                "gpt-6-terra": ("low", "medium", "high"),
                                "gpt-6-luna": ("low", "medium")})
@@ -105,7 +105,7 @@ class CodexNativeModelsTest(unittest.TestCase):
 
     def test_context_routing_override_changes_standard_codex_route(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-codex-models-") as tmp:
-            root = make_sandbox(Path(tmp), "codex", "native", "exemplo")
+            root = make_sandbox(Path(tmp).resolve(), "codex", "native", "exemplo")
             write_cache(root, {"gpt-7-sol": ("low", "medium", "high"),
                                "gpt-7-terra": ("low", "medium", "high"),
                                "gpt-7-luna": ("low", "medium")})
@@ -123,7 +123,7 @@ class CodexNativeModelsTest(unittest.TestCase):
 
     def test_partial_cache_missing_required_family_fails_without_writing_agents(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-codex-models-") as tmp:
-            root = make_sandbox(Path(tmp), "codex", "native", "exemplo")
+            root = make_sandbox(Path(tmp).resolve(), "codex", "native", "exemplo")
             write_cache(root, {"gpt-7-sol": ("low", "medium", "high"),
                                "gpt-7-terra": ("low", "medium", "high")})
             install = run_aidw(root, "install", "--provider", "codex")

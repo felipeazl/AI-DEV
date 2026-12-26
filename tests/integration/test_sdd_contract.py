@@ -33,7 +33,7 @@ class SddContractIntegrationTest(unittest.TestCase):
 
     def test_real_agent_states_are_exactly_the_rules_states(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-sdd-contract-") as tmp:
-            root = make_sandbox(Path(tmp), "claude", "native", "exemplo")
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             rules = tomllib.loads((root / "orchestrator" / "config" / "routing.toml").read_text(encoding="utf-8"))["rules"]
             expected = set(rules)
             self.assertTrue(expected)
@@ -50,7 +50,7 @@ class SddContractIntegrationTest(unittest.TestCase):
 
     def test_generated_claude_codex_and_gemini_prompts_keep_sdd_contract(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-sdd-contract-") as tmp:
-            base = Path(tmp)
+            base = Path(tmp).resolve()
             root = make_sandbox(base, "claude", "native", "exemplo")
             home = base / "gemini-home"
             home.mkdir()
@@ -76,7 +76,7 @@ class SddContractIntegrationTest(unittest.TestCase):
     def test_t3_profile_contract_is_explicit_and_has_no_provider_fallback(self) -> None:
         """The SDD must describe the fixed T3 target and leave chat-owned roles inline."""
         with tempfile.TemporaryDirectory(prefix="aidw-sdd-t3- contract-") as tmp:
-            root = make_sandbox(Path(tmp), "claude", "native", "exemplo")
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             routing = (root / "orchestrator" / "config" / "routing.toml").read_text(encoding="utf-8")
             self.assertIn('provider_instance_id = "opencode"', routing)
             self.assertIn('variant = "high"', routing)

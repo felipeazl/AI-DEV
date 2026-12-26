@@ -42,7 +42,7 @@ from aidw_core.config.defaults import (
 )
 from aidw_core.installation.render_mcp import codex_mcp_table, mcp_for_role, resolve_mcp
 from aidw_core.infra.report import Report, header, model_tag, rel, win
-from aidw_core.routing.state import record_worker_run, route_for
+from aidw_core.routing.state import load_demand_routes, record_worker_run, route_for
 
 
 def debug_dump(demand: Path, name: str, cmd: list[str], proc: subprocess.CompletedProcess) -> None:
@@ -515,6 +515,11 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     active_route = route_for(demand, route_role, delivery) if role else {}
     if second_opinion and role == "reviewer" and not active_route:
         rep.error("Run route --role reviewer --second-opinion for this delivery first")
+    elif role and delivery and not active_route and not getattr(args, "provider", None) \
+            and load_demand_routes(demand).get("history"):
+        # never fall back in silence to the chat's provider: it is another model, with another cost
+        rep.error(f"no route saved for {role} on delivery {delivery}: run route --role {role} --delivery {delivery} "
+                  "first, or pass --provider")
     requested_provider = (getattr(args, "provider", None) or active_route.get("provider")
                           or cfg["provider"]["name"]).strip().lower()
     provider = provider_key(requested_provider)

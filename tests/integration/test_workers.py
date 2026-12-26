@@ -347,6 +347,22 @@ class WorkersTest(unittest.TestCase):
                          "a fix that ends well keeps the count until it is accepted")
         self.assertEqual(list(self.demand.glob("worker-live-*")), [], "the live file ends with the run")
 
+    def test_parallel_routes_are_all_kept_and_a_missing_one_never_falls_back(self) -> None:
+        deliveries = [f"T{n}" for n in range(1, 7)]
+        procs = [self.spawn_aidw("route", "--host", "claude-code", "--role", "coder", "--delivery", d,
+                                 "--demand", str(self.demand), "--json", env_extra=self.env) for d in deliveries]
+        for proc in procs:
+            out, err = proc.communicate(timeout=60)
+            self.assertEqual(proc.returncode, 0, f"{out}{err}")
+        history = json.loads((self.demand / "routes.json").read_text(encoding="utf-8"))["history"]
+        self.assertEqual(sorted(h["delivery"] for h in history), deliveries)
+        self.assertFalse((self.demand / "routes.json.lock").exists())
+
+        proc = run_aidw(self.root, "delegate", "--agent", "coder", "--task", str(self.demand / "task.md"), "--demand",
+                        str(self.demand), "--worktree", str(self.wt), "--delivery", "T9", env_extra=self.env)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("no route saved for coder on delivery T9", proc.stdout + proc.stderr)
+
     def test_invalid_result_is_failure_and_preserves_evidence(self) -> None:
         run_aidw(self.root, "workers", "deepseek")
         self.route("coder", "--delivery", "E1")

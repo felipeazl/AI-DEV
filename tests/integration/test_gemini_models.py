@@ -11,7 +11,7 @@ from support.apply_support import make_sandbox, run_aidw
 class GeminiNativeModelsTest(unittest.TestCase):
     def test_no_gemini_cache_or_environment_fails_without_writing_extension(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-gemini-models-") as tmp:
-            root = make_sandbox(Path(tmp), "claude", "native", "exemplo")
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             result = run_aidw(root, "install", "--provider", "gemini", env_extra={"AIDW_GEMINI_MODELS": None})
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("Gemini catalog unavailable", result.stdout)
@@ -19,7 +19,7 @@ class GeminiNativeModelsTest(unittest.TestCase):
 
     def test_partial_gemini_cache_missing_family_fails_without_writing_extension(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-gemini-models-") as tmp:
-            root = make_sandbox(Path(tmp), "claude", "native", "exemplo")
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             home = root.parent / "gemini-home"
             home.mkdir(parents=True)
             (home / "models_cache.json").write_text(json.dumps({"models": [
@@ -32,7 +32,7 @@ class GeminiNativeModelsTest(unittest.TestCase):
 
     def test_complete_simple_cache_installs_and_suffixed_models_route_exactly(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-gemini-models-") as tmp:
-            root = make_sandbox(Path(tmp), "claude", "native", "exemplo")
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             home = root.parent / "gemini-home"
             home.mkdir(parents=True)
             (home / "models_cache.json").write_text(json.dumps({"models": [

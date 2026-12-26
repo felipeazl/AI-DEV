@@ -11,7 +11,7 @@ from support.apply_support import WorktreeSupport, make_sandbox
 class ExecutionTraceIntegrationTest(WorktreeSupport, unittest.TestCase):
     def test_record_emits_and_persists_execution_trace_for_t3_match(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-execution-trace-") as tmp:
-            root = make_sandbox(Path(tmp), "claude", "native", "exemplo")
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             demand = root / "contexts" / "exemplo" / "demandas" / "trace-match"
             code, out = self.aidw_json(
                 root, "record", "--agent", "coder", "--label", "t3-match", "--demand", str(demand),
@@ -36,7 +36,7 @@ class ExecutionTraceIntegrationTest(WorktreeSupport, unittest.TestCase):
 
     def test_record_marks_model_mismatch_and_unknown_without_evidence(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-execution-trace-") as tmp:
-            root = make_sandbox(Path(tmp), "claude", "native", "exemplo")
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             demand = root / "contexts" / "exemplo" / "demandas" / "trace-status"
             base = ("record", "--agent", "coder", "--demand", str(demand), "--provider", "gemini",
                     "--host", "t3", "--model", "gemini-4-hydrogen", "--effort", "low", "--state", "x")
@@ -57,7 +57,7 @@ class ExecutionTraceIntegrationTest(WorktreeSupport, unittest.TestCase):
 
     def test_claude_alias_and_codex_session_evidence(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-trace-") as tmp:
-            root = make_sandbox(Path(tmp), "claude", "native", "exemplo")
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             demand = root / "state" / "trace"
             base = ("record", "--agent", "explorer", "--demand", str(demand), "--effort", "medium")
             code, out = self.aidw_json(root, *base, "--label", "claude", "--model", "haiku",

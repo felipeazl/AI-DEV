@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from aidw_core.config.context_data import state_dir
-from aidw_core.infra.filesystem import write_json_atomic
+from aidw_core.infra.filesystem import file_lock, write_json_atomic
 from aidw_core.config.defaults import (
     ROUTES_FILE_NAME,
     WORKER_RUNS_FILE_NAME,
@@ -39,6 +39,12 @@ def load_demand_routes(demand_dir: Path | None) -> dict:
 
 
 def save_demand_route(demand_dir: Path, decision: dict) -> Path:
+    """Parallel deliveries route at the same second: without the lock, one save would drop the other's route."""
+    with file_lock(demand_dir / ROUTES_FILE_NAME):
+        return _save_demand_route(demand_dir, decision)
+
+
+def _save_demand_route(demand_dir: Path, decision: dict) -> Path:
     data = load_demand_routes(demand_dir)
     active = data.get("active") if isinstance(data.get("active"), dict) else {}
     history = data.get("history") if isinstance(data.get("history"), list) else []

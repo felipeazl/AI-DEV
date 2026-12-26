@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+from contextlib import nullcontext
 import os
 import sys
 import unittest
@@ -193,7 +194,8 @@ class ProviderRoutingTest(unittest.TestCase):
             data.update(copy.deepcopy(value))
 
         with patch.object(routing_state, "load_demand_routes", side_effect=load), \
-                patch.object(routing_state, "write_json_atomic", side_effect=write):
+                patch.object(routing_state, "write_json_atomic", side_effect=write), \
+                patch.object(routing_state, "file_lock", lambda path: nullcontext()):
             routing_state.save_demand_route(Path("/demand"), reviewer)
             routing_state.save_demand_route(Path("/demand"), second)
         self.assertEqual(data["active"]["reviewer"]["provider"], "claude")
