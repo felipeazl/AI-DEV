@@ -139,7 +139,10 @@ def recorded_by_mod(demand: Path, row: dict) -> dict | None:
 
 
 def api_cost(model: str, tokens_in: int, cache_write: int, cache_read: int, tokens_out: int) -> float | None:
-    price = next((p for p in API_PRICES if model.startswith(p[0])), None)
+    model = re.sub(r"-\d{8}$", "", model)  # dated id
+    # a prefix ending in a version does not cover the next one: claude-opus-5 is not claude-opus-5-7
+    price = next((p for p in API_PRICES if model.startswith(p[0])
+                  and not (p[0][-1].isdigit() and re.match(r"-\d", model[len(p[0]):]))), None)
     if price is None:
         return None
     _, inp, out, read = price
@@ -416,8 +419,18 @@ def record(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     return 0
 
 
-API_PRICES = (("claude-opus-5-5", 4, 20, 0.2), ("claude-opus", 5, 25, 0.5), ("claude-sonnet-4", 3, 15, 0.3),
-              ("claude-sonnet", 2, 10, 0.2), ("claude-haiku-5-5", 0.1, 0.5, 0.01), ("claude-haiku", 1, 5, 0.1))
+# Checked 2026-12-26 against the official pricing. Known limit: Haiku 5.5 above 100k prompt tokens costs
+# 0.50 / 2.50 / 0.05, which the per-session sum cannot apply.
+API_PRICES = (("claude-opus-5-6", 4, 20, 0.2), ("claude-opus-5-5", 4, 20, 0.2), ("claude-opus-5", 5, 25, 0.5),
+              ("claude-opus-4-", 5, 25, 0.5), ("claude-opus-4", 5, 25, 0.5), ("claude-opus", 4, 20, 0.2),
+              ("claude-sonnet-5-6", 2, 10, 0.1), ("claude-sonnet-5-5", 2, 10, 0.1),
+              ("claude-sonnet-5", 2, 10, 0.2), ("claude-sonnet-4-", 3, 15, 0.3), ("claude-sonnet-4", 3, 15, 0.3),
+              ("claude-sonnet", 2, 10, 0.1),
+              ("claude-haiku-5-5", 0.1, 0.5, 0.01), ("claude-haiku", 1, 5, 0.1),
+              ("claude-fable-5-2", 8, 40, 0.2), ("claude-fable-5-1", 10, 50, 0.25),
+              ("claude-fable-5", 10, 50, 1.0), ("claude-fable", 8, 40, 0.2),
+              ("gemini-4-carbon", 4, 20, 0.2), ("gemini-4-neon", 3, 15, 0.15),
+              ("gemini-4-hydrogen", 1.5, 7.5, 0.075), ("gemini-helium", 1.5, 7.5, 0.075))
 
 
 ORCH_METRICS = "orchestrator-metrics.md"
