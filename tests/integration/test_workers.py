@@ -105,6 +105,55 @@ if os.environ.get("CODEX_STUB_FAIL") == "1":
 sys.exit(0)
 '''
 
+CODEX_USAGE_STUB = '''import json, sys
+if sys.argv[1:] == ["login", "status"]:
+    sys.exit(0)
+if sys.argv[1:] != ["app-server"]:
+    sys.exit(1)
+for line in sys.stdin:
+    message = json.loads(line)
+    if message.get("id") == 1 and message.get("method") == "initialize":
+        print(json.dumps({"id": 1, "result": {"userAgent": "stub"}}), flush=True)
+    elif message.get("id") == 2 and message.get("method") == "account/rateLimits/read":
+        print(json.dumps({"id": 2, "result": {"accountId": "STUB-ACCOUNT-SECRET", "rateLimits": {
+            "primary": {"usedPercent": 12, "windowDurationMins": 300, "resetsAt": 1798306237},
+            "secondary": {"usedPercent": 34, "windowDurationMins": 10080, "resetsAt": 1798392637},
+            "planType": "plus",
+        }}}), flush=True)
+'''
+
+CODEX_HANG_STUB = '''import os, sys, time
+from pathlib import Path
+if sys.argv[1:] == ["login", "status"]:
+    sys.exit(0)
+if sys.argv[1:] != ["app-server"]:
+    sys.exit(1)
+print("STUB-SECRET-STDERR", file=sys.stderr, flush=True)
+base = Path(os.environ["HANG_MARK"]).parent
+child = ("import time; from pathlib import Path; time.sleep(2.5); "
+         f"Path({str(base / 'child')!r}).write_text('x')")
+import subprocess
+subprocess.Popen([sys.executable, "-c", child])
+time.sleep(2.5)
+(base / "parent").write_text("x")
+time.sleep(30)
+'''
+
+AGY_USAGE_STUB = '''import json, sys
+if sys.argv[1:] == ["models"]:
+    print("gemini-4-neon")
+    sys.exit(0)
+if sys.argv[1:] == ["usage", "--output-format", "json"]:
+    print(json.dumps({"command": {"data": {"groups": [{"buckets": [
+        {"id": "gemini-5h", "remaining_fraction": 0.25, "reset_time": "2026-12-26T17:30:40Z"},
+        {"id": "3p-other", "remaining_fraction": 0.5},
+        {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.90,
+         "reset_time": "2027-01-01T21:25:58Z"},
+    ]}]}}}))
+    sys.exit(0)
+sys.exit(1)
+'''
+
 
 class WorkersTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -452,6 +501,61 @@ class WorkersTest(unittest.TestCase):
                 self.assertEqual(list(self.demand.glob(".lock-*")), [])
                 self.assertEqual(list(self.demand.glob(".prompt-*")), [])
                 self.assertEqual(list(self.demand.glob("worker-live-*")), [])
+
+    def test_providers_usage_asks_codex_and_antigravity(self) -> None:
+        self.stub_cli("codex", CODEX_USAGE_STUB)
+        self.stub_cli("agy", AGY_USAGE_STUB)
+        for name in ("codex", "antigravity"):
+            proc = run_aidw(self.root, "providers", "on", name, "--json", env_extra=self.env)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        proc = run_aidw(self.root, "providers", "--usage", "--json", env_extra=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("STUB-ACCOUNT-SECRET", proc.stdout)
+        data = json.loads(proc.stdout.strip())
+        self.assertEqual(data["error"], "")
+        self.assertEqual([row["name"] for row in data["providers"]],
+                         ["claude", "opencode", "codex", "antigravity"])
+        rows = {row["name"]: row for row in data["providers"]}
+        self.assertNotIn("usage", rows["claude"])
+        self.assertNotIn("usage", rows["opencode"], "off providers are not asked")
+        codex = rows["codex"]["usage"]
+        self.assertEqual((codex["plan"], codex["error"]), ("plus", ""))
+        self.assertEqual(codex["windows"]["5h"], {"percent": 12.0, "resetsAt": "2026-12-26T17:30:37Z"})
+        self.assertEqual(codex["windows"]["7d"]["percent"], 34.0)
+        self.assertNotIn("accountId", json.dumps(codex))
+        antigravity = rows["antigravity"]["usage"]
+        self.assertEqual((antigravity["plan"], antigravity["error"]), ("", ""))
+        self.assertEqual(antigravity["windows"], {
+            "5h": {"percent": 75.0, "resetsAt": "2026-12-26T17:30:40Z"},
+            "7d": {"percent": 10.0, "resetsAt": "2027-01-01T21:25:58Z"},
+        })
+        text = run_aidw(self.root, "providers", "--usage", env_extra=self.env)
+        self.assertEqual(text.returncode, 0, text.stdout + text.stderr)
+        self.assertIn("5h", text.stdout)
+        self.assertIn("12.0% used, resets 2026-12-26T17:30:37Z", text.stdout)
+        self.assertIn("10.0% used, resets 2027-01-01T21:25:58Z", text.stdout)
+
+    def test_providers_usage_timeout_ends_processes_without_hiding_others(self) -> None:
+        self.stub_cli("codex", CODEX_HANG_STUB)
+        self.stub_cli("agy", AGY_USAGE_STUB)
+        for name in ("codex", "antigravity"):
+            proc = run_aidw(self.root, "providers", "on", name, "--json", env_extra=self.env)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        mark = self.tmp / "hang"
+        started = time.monotonic()
+        proc = run_aidw(self.root, "providers", "--usage", "--json",
+                        env_extra={**self.env, "AIDW_USAGE_TIMEOUT_S": "1.5", "HANG_MARK": str(mark)})
+        elapsed = time.monotonic() - started
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertLess(elapsed, 10, "the injected limit is short, not the 15 s default")
+        self.assertNotIn("STUB-SECRET-STDERR", proc.stdout)
+        data = json.loads(proc.stdout.strip())
+        rows = {row["name"]: row for row in data["providers"]}
+        self.assertEqual(rows["codex"]["usage"], {"plan": "", "windows": {}, "error": "timed out"})
+        self.assertEqual(rows["antigravity"]["usage"]["windows"]["5h"]["percent"], 75.0)
+        time.sleep(3)
+        self.assertFalse((self.tmp / "child").exists(), "the child process ended with the tree")
+        self.assertFalse((self.tmp / "parent").exists(), "the parent process ended with the tree")
 
 
 if __name__ == "__main__":

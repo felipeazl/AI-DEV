@@ -258,6 +258,8 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     p_prov = sub.add_parser("providers", help="turns CLI providers on or off in Claude Code; without an action, lists them")
     p_prov.add_argument("action", nargs="?", choices=("on", "off"), help="on or off")
     p_prov.add_argument("name", nargs="?", choices=tuple(WORKER_PROVIDERS), help="provider to turn on or off")
+    p_prov.add_argument("--usage", action="store_true",
+                        help="also show each active provider's plan windows and reset times")
     p_prov.add_argument("--json", action="store_true", help="JSON output")
     p_oc = sub.add_parser("opencode", help="keeps the OpenCode CLI up to date. Without an action, shows the schedule and the "
                           "last check")
@@ -385,6 +387,19 @@ def providers_command(args) -> int:
     rows, state_error = _provider_rows(ctx)
     if not error and state_error:
         error = state_error
+    if args.usage:
+        from aidw_core.execution.quotas import usage as quota_usage
+
+        active = [row["name"] for row in rows if row["name"] != "claude" and row["active"]]
+        results = {}
+        if active:
+            try:
+                results = quota_usage(active)
+            except Exception:
+                results = {name: {"plan": "", "windows": {}, "error": "unexpected answer"} for name in active}
+        for row in rows:
+            if row["name"] in results:
+                row["usage"] = results[row["name"]]
     if as_json:
         print(json.dumps({"providers": rows, "error": error}, ensure_ascii=False))
     else:
@@ -393,7 +408,26 @@ def providers_command(args) -> int:
         for row in rows:
             suffix = f" ({row['reason']})" if row["reason"] else ""
             print(f"  {row['name']:<12} {row['label']:<12} {row['state']:<14}{suffix}")
+            if args.usage and "usage" in row:
+                _print_usage(row["usage"])
     return 1 if error else 0
+
+
+def _print_usage(usage_data: dict) -> None:
+    """One line per quota window: how much is used and when it renews."""
+    error = usage_data.get("error")
+    if error:
+        print(f"      error: {error}")
+        return
+    windows = usage_data.get("windows") or {}
+    for name in ("5h", "7d", "30d"):
+        window = windows.get(name)
+        if not isinstance(window, dict):
+            continue
+        resets = window.get("resetsAt") or ""
+        tail = f", resets {resets}" if resets else ""
+        percent = window.get("percent", 0)
+        print(f"      {name:<4} {float(percent):.1f}% used{tail}")
 
 
 def dispatch(args):
