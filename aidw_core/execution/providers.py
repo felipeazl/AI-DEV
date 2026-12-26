@@ -338,7 +338,7 @@ def build_codex_cmd(a: dict, role: str, model: dict, effort: str, prompt: str, a
         if demand.is_dir():
             cmd += ["--add-dir", str(demand)]
     cmd += codex_role_overrides(role, ctx, servers)
-    env = {**({k: str(v) for k, v in ctx.get("env", {}).items()} if ctx else {}), 
+    env = {**({k: str(v) for k, v in ctx.get("env", {}).items()} if ctx else {}),
            **codex_git_env(cfg, ctx, Path(args.worktree).resolve() if getattr(args, "worktree", None) else None)}
     for k, v in env.items():
         cmd += ["-c", f"shell_environment_policy.set.{k}={toml_value(v)}"]
