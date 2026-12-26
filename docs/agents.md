@@ -151,6 +151,20 @@ If the code contradicts the plan, the agent returns `implementation_has_open_que
 Only implemented criteria belong in `covers`. In `notes`, the agent links each criterion to changes, tests and
 pending checks. Manual checks await the user's evidence.
 
+For OpenCode CLI tasks, when all relevant systems are known, start the task file with
+`AiDW-Systems: id1, id2`, using actual context IDs. The detailed system section then includes those systems and
+their transitive dependencies. Omit the line when unsure. The short system index and permissions are unchanged.
+Keep briefs focused and provide a patch path when a patch is needed.
+
+OpenCode CLI tasks can also include `AiDW-MCP: context7, playwright` in the consecutive metadata lines at the
+start of the task. Use actual server IDs authorized for the role, and include every server required by the task
+or policy. Use `AiDW-MCP: none` for a self-contained task that needs no MCP. Omit the line when unsure to keep
+the role's available servers. Malformed, duplicate or unauthorized selections expose no servers for that run.
+References remain available to read when needed. A result rejected by contract validation requires correction
+before acceptance.
+For the headless Claude CLI, an explicit `AiDW-MCP: none` disables MCP loading using
+`--strict-mcp-config`. Named server lists do not change Claude CLI loading. The native Claude chat is unaffected.
+
 ## Turn agents on and off
 
 ```toml

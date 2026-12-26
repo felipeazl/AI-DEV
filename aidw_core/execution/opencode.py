@@ -13,7 +13,9 @@ import urllib.request
 from aidw_core.config.defaults import READ_ONLY_ROLES
 from aidw_core.execution.live import LiveRun, action_of, step_tokens, run_streaming
 from aidw_core.execution.opencode_update import wait_for_update
+from aidw_core.execution.task_headers import task_headers
 from aidw_core.installation.render_mcp import opencode_mcp
+from aidw_core.installation.render_sections import systems_section
 from aidw_core.routing.models import CLI_EFFORTS, resolve_t3_flash_capability
 
 # `Bash(git push *)` → (Bash, git push *): the policies and the context write their rules in Claude's form.
@@ -153,13 +155,72 @@ def worker_permissions(role, demand, cfg, ctx):
     return [{"action": a, "resource": r, "effect": e} for a, r, e in dict.fromkeys(rules)]
 
 
+def _worker_mcp(task, available):
+    """A malformed or unauthorized request disables all MCP servers for the run."""
+    headers = task_headers(task).get("AiDW-MCP", [])
+    if not headers:
+        return available
+    if len(headers) != 1 or not re.fullmatch(r"AiDW-MCP: [\w.-]+(?:,[ \t]*[\w.-]+)*", headers[0]):
+        return {}
+    selected = [name.strip() for name in headers[0].split(":", 1)[1].split(",")]
+    if selected == ["none"]:
+        return {}
+    if "none" in selected or len(selected) != len(set(selected)) or any(key not in available for key in selected):
+        return {}
+    return {key: value for key, value in available.items() if key in selected}
+
+
+def _worker_definition(definition, task, ctx):
+    """Reduce system details only when the task and installed definition agree unambiguously."""
+    lines = task_headers(task).get("AiDW-Systems", [])
+    if len(lines) != 1 or not re.fullmatch(r"AiDW-Systems: [\w.-]+(?:,[ \t]*[\w.-]+)*", lines[0]):
+        return definition
+    selected = [name.strip() for name in lines[0].split(":", 1)[1].split(",")]
+    systems = (ctx or {}).get("systems", {})
+    if len(selected) != len(set(selected)) or not isinstance(systems, dict):
+        return definition
+    pending, included = selected[:], set()
+    while pending:
+        key = pending.pop()
+        if key in included:
+            continue
+        system = systems.get(key)
+        if not isinstance(system, dict):
+            return definition
+        dependencies = system.get("depends_on", [])
+        if not isinstance(dependencies, list) or not all(isinstance(dep, str) for dep in dependencies):
+            return definition
+        included.add(key)
+        pending.extend(dependencies)
+    full = systems_section(ctx, detailed=True)
+    if not full or definition.count(full) != 1:
+        return definition
+    start = definition.index(full)
+    end = start + len(full)
+    if (start and definition[start - 1] != "\n") or (end < len(definition) and definition[end] != "\n"):
+        return definition
+    policies = list(re.finditer(r"(?m)^# POLICIES[ \t]*$", definition))
+    if len(policies) != 1 or end > policies[0].start():
+        return definition
+    scoped = {**ctx, "systems": {key: value for key, value in systems.items() if key in included}}
+    return definition[:start] + systems_section(scoped, detailed=True) + definition[end:]
+
+
+def _worker_prompt(prompt, task_path):
+    task_file = Path(task_path).resolve().as_posix()
+    original = f"Your task is in the file `{task_file}`: read it and execute it."
+    return prompt.replace(original, f"Execute the task text below (source: `{task_file}`).", 1)
+
+
 def run_opencode(agent, role, model, effort, prompt, args, ctx, cfg, servers):
     from aidw_core.config.paths import GEN_AGENTS_DIR
     wait_for_update()
     definition = (GEN_AGENTS_DIR / (agent["name"] + ".md")).read_text(encoding="utf-8")
     task = Path(args.task).read_text(encoding="utf-8")
+    definition = _worker_definition(definition, task, ctx)
+    prompt = _worker_prompt(prompt, args.task)
     demand = Path(args.demand).resolve().as_posix()
-    mcp = opencode_mcp(servers or {}, role, demand)
+    mcp = _worker_mcp(task, opencode_mcp(servers or {}, role, demand))
     note = WORKER_NOTE.format(servers=", ".join(f"`{k}`" for k in mcp) or "none",
                               folders=f"`{demand}`" + ("" if role in READ_ONLY_ROLES else " and the working directory"))
     # --standalone: the background service ignores this process's environment, and with it the permissions below

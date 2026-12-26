@@ -153,6 +153,21 @@ Se o código contradiz o plano, o agente retorna `implementation_has_open_questi
 O campo `covers` contém só os critérios implementados. Em `notes`, o agente relaciona cada critério às mudanças,
 aos testes e às verificações pendentes. Um teste manual aguarda a evidência do usuário.
 
+Nas tarefas da CLI OpenCode, quando todos os sistemas relevantes forem conhecidos, comece o arquivo da tarefa com
+`AiDW-Systems: id1, id2`, usando os IDs reais do contexto. A seção detalhada inclui esses sistemas e suas dependências
+transitivas. Na dúvida, omita a linha. O índice resumido e as permissões continuam iguais. Mantenha a ordem objetiva e
+informe o caminho do patch quando ele for necessário.
+
+Nas tarefas da CLI OpenCode, as linhas consecutivas de metadados no início também aceitam
+`AiDW-MCP: context7, playwright`. Use os IDs reais dos servidores autorizados para o papel e inclua todos os
+servidores exigidos pela tarefa ou pelas políticas. Use `AiDW-MCP: none` para uma tarefa autocontida que não precise
+de MCP. Na dúvida, omita a linha para manter os servidores disponíveis ao papel. Uma seleção malformada, duplicada
+ou não autorizada deixa a execução sem servidores. As referências continuam disponíveis para leitura conforme a
+necessidade. Um retorno rejeitado pela validação do contrato precisa ser corrigido antes do aceite.
+No Claude CLI headless, `AiDW-MCP: none` explícito desativa o carregamento dos MCPs por
+`--strict-mcp-config`. Listas de servidores não alteram o carregamento no Claude CLI. O chat nativo Claude continua
+inalterado.
+
 ## Ligar e desligar agentes
 
 ```toml

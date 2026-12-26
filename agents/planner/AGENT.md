@@ -50,8 +50,12 @@ put the question in `open_questions`. Your OUTPUT below replaces the JSON at the
    a mapping, a state transition, a retry/timer, data never shown), the repository docs it makes stale (README,
    ARCHITECTURE, API docs), the worktree and the ready build/test command. Order by dependency; deliveries on the same
    files run in sequence.
-5. Open questions only for a real doubt or more than one valid path: options, recommendation and why. Everything else
-   you decide and record in *Decisions made*, with the decision's scope and limit. The plan is a forward SDD contract:
+   Fill every delivery field in the `to-spec` template (using `n/a: <reason>` where a field does not apply) so a
+   worker with no chat history can execute the plan without guessing.
+   *Decisions made* holds only decisions owned by the chat/card (scope, behavior, precedence); local details
+   (naming, internal structure within the listed files) remain the coder's choice.
+5. Open questions only for a real doubt or more than one valid path: options, recommendation and why. Record agreed decisions in
+   *Decisions made*, with their scope and limits. The plan is a forward SDD contract:
    no history, narrative of the investigation or implementation diary.
 
 # OUTPUT

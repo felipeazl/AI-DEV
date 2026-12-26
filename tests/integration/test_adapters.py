@@ -124,6 +124,21 @@ class Phase5AdaptersAndT3Test(WorktreeSupport, unittest.TestCase):
             c_dev, _, _ = aidw.build_claude_cmd(resolved["coder"], "coder", resolved["coder"]["model"],
                                                 "high", "code", ns, ctx, cfg, servers, exe="claude")
             self.assertNotIn("--disallowedTools", c_dev)
+            self.assertNotIn("--strict-mcp-config", c_dev)
+            task = demand / "mcp-task.md"
+            ns.task = str(task)
+            for task_text, strict in (("AiDW-MCP: none\nResearch.\n", True),
+                                      ("AiDW-MCP: context7\nResearch.\n", False),
+                                      ("Research.\nAiDW-MCP: none\n", False),
+                                      ("AiDW-MCP: none\nAiDW-MCP: none\nResearch.\n", False)):
+                task.write_text(task_text, encoding="utf-8")
+                cmd, _, _ = aidw.build_claude_cmd(resolved["coder"], "coder", resolved["coder"]["model"],
+                                                   "high", "code", ns, ctx, cfg, servers, exe="claude")
+                self.assertEqual("--strict-mcp-config" in cmd, strict, task_text)
+            ns.task = str(demand / "missing.md")
+            missing, _, _ = aidw.build_claude_cmd(resolved["coder"], "coder", resolved["coder"]["model"],
+                                                  "high", "code", ns, ctx, cfg, servers, exe="claude")
+            self.assertNotIn("--strict-mcp-config", missing)
             c_out = aidw.parse_claude_output(
                 json.dumps({"type": "result", "is_error": False, "result": 'ok\n{"state": "review_approved"}',
                             "num_turns": 4, "duration_ms": 5000, "total_cost_usd": 0.12,
@@ -272,6 +287,22 @@ class Phase5AdaptersAndT3Test(WorktreeSupport, unittest.TestCase):
             runs = [json.loads(x) for x in (demand / "worker-runs.jsonl").read_text(encoding="utf-8").splitlines()]
             self.assertEqual((runs[-1]["provider"], runs[-1]["ok"], runs[-1]["state"]),
                              ("antigravity", True, "review_approved"))
+
+            # A valid state for another role cannot be accepted as this review's result.
+            def invalid_stream(cmd, **kw):
+                stdout, stderr, code = fake_stream(cmd, **kw)
+                return stdout.replace("review_approved", "implementation_complete"), stderr, code
+
+            invalid_buf = io.StringIO()
+            with mock.patch.object(aidw.shutil, "which", return_value="agy"), \
+                 mock.patch.dict(tests_globals, {"run_streaming": invalid_stream}), \
+                 contextlib.redirect_stdout(invalid_buf):
+                invalid_rc = aidw.delegate(cfg, catalog, args)
+            invalid = json.loads(invalid_buf.getvalue())
+            self.assertEqual((invalid_rc, invalid["state"], invalid["is_error"]), (1, "environment_blocked", True))
+            self.assertIsNone(invalid["output"])
+            self.assertIn("Invalid agent output", invalid["error"])
+            self.assertIn("implementation_complete", Path(invalid["result_file"]).read_text(encoding="utf-8"))
 
             # If a read-only cross-provider agent edits the worktree, the guard overrides state to `agent_wrote`
             def fake_stream_dirty(cmd, **kw):
