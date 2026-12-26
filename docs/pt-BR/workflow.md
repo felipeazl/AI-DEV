@@ -63,7 +63,7 @@ Cada etapa é roteada dinamicamente por delegação com o `aidw.py route`: níve
 calculados a partir dos sinais `Complexity:` da entrega (`files`, `systems`, `signals` no `plan-<id>.md`), pisos
 opcionais, perfil `[execution]` local, revisão entre provedores e régua de famílias (`config/models.toml`). São apenas 7
 agentes base, sem cópias de variantes; cada decisão vai para `<demanda>/routes.json`, e o `metrics.md` grava `Level` e
-`Signals` (`aidw.py route --report` consolida entre demandas). Veja [agents.md](agents.md#modelos-e-effort).
+`Signals` (`aidw.py route --report` consolida entre demandas). Veja [agents.md](agents.md#modelos-e-roteamento).
 
 ## Revisão e triagem
 
@@ -202,8 +202,9 @@ Os nomes de arquivo são sempre em inglês; o conteúdo segue o idioma do contex
 
 ### Métricas
 
-Depois de cada subagente, a linha vai para o `metrics.md` pelo `aidw.py record`, com os números reais (no Claude Code,
-T3 Code, Codex e executor CLI). Os números **nunca são estimados**.
+Depois de cada subagente, a linha vai para o `metrics.md` pelo `aidw.py record`, com os números reais. No Claude Code o
+plugin `aidw-mods` roda o `record` sozinho e soma o consumo do chat principal no `orchestrator-metrics.md`
+([mods.md](mods.md)); sem ele, e no Codex, o orquestrador roda o `record`. Os números **nunca são estimados**.
 
 ### Retomar
 

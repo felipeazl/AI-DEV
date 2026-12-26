@@ -1,6 +1,6 @@
 ---
 name: prepare-worktree
-description: Create, inspect and remove the git worktree of a demand with `aidw.py worktree` — right base (including an unmerged branch it depends on, or an old commit for a simulation/rework), feature branch, junctions for untracked build dependencies (packages/, node_modules/), registry and demand.json; also the read-only worktree of someone else's pull request (`--pr`). Use whenever a demand changes code or reviews a PR.
+description: Prepare, adopt, inspect or clean up an AiDW demand worktree, including read-only PR review. Check the host before creating anything. Skip for questions requiring no checkout.
 ---
 
 # prepare-worktree
@@ -10,7 +10,13 @@ working copy (a hook blocks it). Run it by the absolute path of `aidw.py` shown 
 
 1. **Decide the base** — the plan's *Branch and PR*: the development branch, the unmerged branch of
    another demand this one depends on, or (simulation/rework) the commit before the change being redone.
-2. **Create:**
+2. **Choose the host before creating a worktree.** Reuse an assigned worktree. On T3 Code follow the
+   orchestrator's demand thread instructions. Use `worktree t3-launch` to resolve the demand. For `already_here`,
+   adopt in this thread. For `t3_migrate`, ask before migration. For a new thread, follow the returned action
+   and stop after handing over its link. Never run a separate `worktree create` on T3. Continue at step 4
+   after adoption.
+
+   **Native hosts** use:
    ```
    python "<aidw root>/aidw.py" worktree create --repo <repo> --demand <type-id> --slug <slug> --base <base> --json
    ```
@@ -30,17 +36,8 @@ working copy (a hook blocks it). Run it by the absolute path of `aidw.py` shown 
      the Runtime *Session folders* (the active context's folder) with `mcp__ccd_directory__request_directory`, once
      per session, so the plans and reports open in the app.
    - Terminal: `EnterWorktree` with name `<type-id>` (the AiDW hook returns this worktree).
-   - T3 Code: no `worktree create` — T3 creates the worktrees of the demand's own thread (the only ones its diff
-     panel shows). `worktree t3-launch --demand <type-id> --mode <go|fix|pr-review> --repo <main checkout>...` (same
-     `--slug`, `--base`, `--pr` rules; `--base-for <repo>=<base>` for a repository with another base) prints the
-     `t3_thread_launch` JSON; launch it, give the user the `link` and stop in this chat. In the demand's thread,
-     `worktree adopt --demand <type-id>` registers T3's worktrees, makes the junctions, writes `demand.json`,
-     re-points a fresh repository to its own base and, with `--pr <n>`, brings the PR in as pending changes on
-     `review/pr-<n>` (on conflict it falls back to the detached PR worktree above). A demand with AiDW worktrees
-     from before: `worktree t3-migrate --demand <type-id>` (backup, then the same branch in a T3 thread).
-   - Every task still names the absolute path of its worktree.
-4. **Validate** with the build command of *Systems*, pointing at the worktree. A failure here is
-   environment, not code: report it.
+4. **Validate** with the build command of *Systems*, pointing at the worktree. Record any baseline failure
+   before editing. Report the command and evidence without assuming the cause.
 5. **Hand over** the worktree path and branch in every task (`file:line` and build commands use it).
 6. **Inspect / clean up:** `worktree list`, `worktree inspect <type-id>`. At the end, only after the work is
    pushed or explicitly discarded: `worktree remove <type-id>` — it refuses local changes and unpublished

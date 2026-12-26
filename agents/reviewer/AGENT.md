@@ -37,6 +37,11 @@ only what changed: keep the IDs, set each `status` (`fixed` when the author fixe
 
 Use the skill `code-review`.
 
+Review the supplied diff independently against the delivery and its criteria; do not trust the coder's summary. Check
+the touched behavior for regressions as well as the intended change. For each assigned CA/RN, compare the
+boundary example and rule precedence with the actual diff and test evidence. Flag unverified outcomes explicitly. In a fix round, verify only the kept findings and
+the fix diff; in PR review, apply the PR rules above and keep comments limited to regressions of that PR.
+
 # OUTPUT
 
 Always finish with a single JSON block:

@@ -10,6 +10,11 @@ demanda), **Claude Code**, **Codex CLI**, **Gemini CLI** e **Antigravity** (alé
 > — permissões e sandbox continuam com cada CLI. O **Antigravity** descobre automaticamente as skills instaladas em
 > `~/.agents/skills/aidw-*` e é mapeado para o provedor `gemini` (`provider_instance_id: "antigravity"`) dentro do T3 Code.
 
+## Roteamento por host
+
+No T3, o chat planeja, revisa, define o roteiro de QA e acompanha os testes manuais. Busca, pesquisa, documentação, implementação, massas e testes automáticos usam DeepSeek Flash pelo OpenCode Go com `variant=high`. Sem essa capacidade, a delegação para. No Codex e Antigravity, o chat planeja e revisa. Por complexidade crescente, o Codex usa Luna, Terra e Sol para implementar. O Antigravity usa Helium em medium ou high. Claude Code mantém os agentes nativos.
+
+
 ## Comparação
 
 | | Claude Code | Gemini CLI / Antigravity | Codex |
@@ -25,26 +30,9 @@ demanda), **Claude Code**, **Codex CLI**, **Gemini CLI** e **Antigravity** (alé
 | Regras de permissão do AiDW (`~/.claude/settings.json`) | ✅ | — (`--approval-mode plan` em só-leitura) | — (sandbox e aprovações do seu Codex) |
 | Guard: agente só-leitura e `AIDW-TEST` | ✅ hooks do plugin + `aidw.py guard` | ✅ `aidw.py guard` em execução entre provedores | ✅ `aidw.py guard` em execução entre provedores |
 | MCP e ferramentas limitados por agente | ✅ `tools`/`disallowedTools` do subagente | — (config do `~/.gemini`) | — (config do `~/.codex/config.toml`) |
-| Métricas (`metrics.md`) | ✅ `aidw.py record` | ✅ `aidw.py record` (via T3 / executor) | ✅ `aidw.py record --codex-task` |
+| Métricas (`metrics.md`) | ✅ `aidw.py record` | ✅ `aidw.py record` (via T3) | ✅ `aidw.py record --codex-task` |
+| Mods: faixa e painéis, métricas sozinhas, travas pelo `routes.json`, filtro de segredos | ✅ `aidw-mods` ([mods.md](mods.md)) | — | — |
 | Levar o chat ao worktree (`/aidw diff`) | ✅ | — (painel de diff do T3 Code quando no T3) | — (`python aidw.py open --provider codex --demand <id>`, ou painel de diff do T3) |
-
-## Execução entre provedores (no T3 Code vs fora do T3)
-
-O `aidw.py route` escolhe provedor, modelo, effort e método (`native`, `t3` ou `executor`) antes de cada delegação:
-
-- **Mesmo provedor do chat (`native`):** roda como subagente nativo do CLI (`Agent` no Claude com `model`/`effort`,
-  `spawn_agent` no Codex, subagente no Gemini), e o orquestrador registra o `metrics.md` com `aidw.py record`.
-- **Outro provedor dentro do T3 Code (`t3`):**
-  1. O hook `SessionStart` roda `aidw.py host` (detectando `t3-code` em `startup`, ou em `compact`/`resume` só quando está no modo orquestrador).
-  2. `orchestrator_capabilities` é salvo em `state/t3-capabilities.json`, lido automaticamente por `aidw.py models` e `aidw.py route`.
-  3. Para papéis só-leitura (`explorer`, `researcher`, `planner`, `reviewer`, `qa`, `documenter`), o orquestrador tira `aidw.py guard snapshot` antes de `delegate_task` e roda `aidw.py guard check` depois — se houver alteração, retorna `state: "agent_wrote"` (`HUMAN_APPROVAL`).
-  4. `aidw.py record --host t3 --t3-task <id> --provider <p>` grava a delegação no `metrics.md`.
-  5. Uma demanda de código roda numa thread própria do T3, em worktrees que o T3 cria (`worktree t3-launch` /
-     `adopt`; veja [Demandas e worktrees](demands-and-worktrees.md#t3-code-uma-thread-por-demanda)).
-- **Outro provedor fora do T3 Code (`executor`):**
-  O orquestrador roda `aidw.py delegate --provider <claude|codex|gemini> --worktree <wt>`. Adaptadores uniformes executam
-  `claude -p --disallowedTools ...`, `codex exec -s read-only` ou `gemini -p --approval-mode plan`, aplicando
-  `aidw.py guard` automaticamente em papéis só-leitura e gravando o `metrics.md`.
 
 ### Usar no Gemini CLI e no Antigravity
 
@@ -81,11 +69,29 @@ python aidw.py open --provider codex --demand 1234   # a sessão no worktree da 
 - **Métricas:** o orquestrador roda `aidw.py record --codex-task <task_name>`, que lê o consumo real da sessão do
   subagente.
 
+### Catálogo nativo do Antigravity
+
+Para conferir a rota nativa, execute `python aidw.py route --host antigravity --role coder --no-save --json`.
+Quando fornecidas, as capacidades explícitas de Gemini têm prioridade. Em seguida o AiDW consulta
+`~/.gemini/models_cache.json`, a lista `AIDW_GEMINI_MODELS` separada por vírgulas e, no perfil padrão,
+`agy models`. Com `GEMINI_HOME` personalizado, forneça o catálogo desse perfil.
+
+Se o Antigravity listar variantes por esforço, a rota usa o identificador completo anunciado pela CLI,
+como `gemini-4-hydrogen-high`. O T3 continua usando o modelo e a opção `thought_level` separadamente.
+O `install --provider gemini` usa a rota padrão de cada papel. Sem catálogo ou sem a família necessária,
+a instalação para antes de gravar. Confira `agy models` e a configuração `[models.gemini]`.
+
 ### Agentes e effort
 
 O `install` gera apenas os **7 agentes base** (`~/.codex/agents/aidw-<nome>.toml` no Codex, `aidw:<nome>` no Claude,
-`aidw-<nome>` no Gemini). Cada TOML do Codex fixa o equivalente do tier no `config/models.toml` e o effort padrão,
-enquanto o `aidw.py route` escolhe `model` e `effort` dinamicamente por delegação no Claude, no T3 Code ou pelo executor.
+`aidw-<nome>` no Gemini). O Codex grava os padrões de cada papel no momento da instalação.
+A instalação consulta `~/.codex/models_cache.json` e usa o catálogo local quando o cache está ausente.
+Cada papel usa a rota `standard` do contexto, respeitando o piso e os esforços aceitos.
+Um modelo Codex explícito no agente tem preferência. Se faltar uma família necessária no cache,
+a instalação para antes de gravar os agentes.
+O `aidw.py route` calcula a escolha de cada tarefa. Se o host fixar modelo e esforço pelo papel,
+uma rota diferente não garante a troca. Confira as alterações com `install --provider codex --dry-run`
+e reinstale após mudanças no catálogo ou na configuração.
 
 ### Instalação antiga
 
@@ -100,13 +106,6 @@ três (no `hooks.json`, só os grupos do AiDW), e o `doctor` avisa se sobrou alg
   - **Codex:** `spawn_agent` com o papel base (`aidw-<nome>`), exigindo `multi_agent_v2`; o orquestrador roda
     `aidw.py record --codex-task`.
   - **Gemini CLI:** subagente nativo definido em `~/.gemini/extensions/aidw/agents/`.
-
-## Modo executor (`executor`)
-
-Quando um papel usa outro provedor fora do T3 Code, o AiDW executa `aidw.py delegate --provider <claude|codex|gemini>`
-com um adaptador uniforme por provedor (`run_cli_adapter` / `ADAPTERS`). Cada adaptador aplica limites só-leitura nos
-papéis só-leitura (`--disallowedTools` no Claude, `-s read-only` no Codex, `--approval-mode plan` no Gemini), roda
-`aidw.py guard` com `--worktree`, lê a saída JSON estruturada e grava o `metrics.md`.
 
 ## Navegador
 
@@ -143,3 +142,5 @@ Nada disso é versionado.
 
 Garantias: tudo é validado antes de gravar; sem mudança, nada é gravado; só arquivos gerados pelo AiDW são removidos; um
 arquivo gerado editado à mão faz o `install` parar (a não ser com `--force`).
+
+Um destino existente sem registro no manifesto bloqueia a instalação mesmo com conteúdo idêntico. `--force` sobrescreve arquivos alterados ou sem registro e permite que o `uninstall` os remova se permanecerem inalterados. Guarde uma cópia dos arquivos manuais antes de usar essa opção. Manifestos inválidos e links no caminho de destino bloqueiam a instalação mesmo com `--force`.

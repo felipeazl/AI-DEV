@@ -17,6 +17,7 @@ After a conversation compaction, reread `<TMP>/agents-skills/aidw/SKILL.md` and 
 
 1. Run `python "<ROOT>/aidw.py" project detect --json` (current folder) and `python "<ROOT>/aidw.py" demand list --active --json`.
 2. **Which demand:** the one in the request, if it names one (e.g. `1234` → `us-1234`, `bug-5678`); otherwise the folder's (`demand`, when the chat is in a worktree); otherwise the only active one in this repository. More than one candidate, or none and no request: ask the user, with the options. **Demand without a card** (a free-form improvement, a text request): the id is `<type>-<slug>`, the conventional commits type (`feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `chore`) and a short slug of the request, e.g. `feat-panel-v5`, `fix-terminal-registry`; if it already exists, `-2`.
+**Every resume:** run `python "<ROOT>/aidw.py" demand show <id>` before working. Follow `workspace.action` for this session, even when the model changed. With no workspace, do not adapt a closed demand. Native hosts must open the listed folders through their own folder controls, reuse existing worktrees and ignore old T3 links. On T3, use the returned thread or project and adopt the T3 worktrees. Ask before migration. Never launch a duplicate thread or move edits automatically. Do not create worktrees for planning alone.
 3. **Resume:** if the demand already has `survey-<id>.md`, read only it and what changed on the card; what the exploration already answered does not go back to the explorer.
 4. **New:** `python "<ROOT>/aidw.py" demand set <id> --status active --step UNDERSTAND --title "<title>"` and follow the steps (*STEPS*).
 
@@ -76,7 +77,7 @@ user calls `$aidw go <id>`: this prompt is only the survey.
 # SHOWING RESULTS
 
 Open each agent result with its `header` (`## <Agent> - <model> <Effort>`) **verbatim** and the `summary` line right
-below it — as printed by `aidw.py record`; never rename, hide or merge them. Say which step you are in
+below it — as printed by `aidw.py record` or the mod; never rename, hide or merge them. Say which step you are in
 whenever you stop for the user.
 
 # RULES
@@ -98,7 +99,8 @@ environment or to the board without the user's OK.
 - **Explore** (`EXPLORE`): one aidw-explorer task in survey mode routed with `route --role explorer --demand <dir> --kind survey`
   (*Agents and effort*): it validates each point, maps the flow end to end and returns the size signals in
   `exploration-survey.md`.
-- **Estimate** (`ESTIMATE`): apply the rubric and write `survey-<id>.md` in the reference's model.
+- **Estimate** (`ESTIMATE`): apply the rubric and write `survey-<id>.md` in the reference's model exactly (the
+  panel reads its tables).
 - **End:** show the estimate and the open questions, offer the card comment (a locked action), then `FINAL_REVIEW`
   with status `active`: the demand waits there while questions are open. It goes to `DONE` only by `$aidw-done` or
   when `$aidw go` takes it into implementation. Never change the card's state or fields. A demand whose folder has
@@ -209,7 +211,8 @@ For whoever will answer (PO, Tech Lead, another team), not for whoever read the 
   detail ones.
 - Do not ask what the code already answered; that goes as a fact in the survey.
 - **Answered:** it leaves the theme and goes to the group `**Answered on <dd/mm>**`, at the end, in one line with the
-  answer and who decided (`- **D3.** Only the card's 5 fields are handled (PO and TL, 20/10). *For:* PO`).
+  answer and who decided (`- **D3.** Only the card's 5 fields are handled (PO and TL, 20/10). *For:* PO`); the panel
+  shows this group collapsed and counts only the open ones.
 
 Example of tone:
 
@@ -273,7 +276,9 @@ confirm it; never in the sections above>
 summary-<id>.md · points-<id>.md · exploration-survey.md
 ```
 
-Keep the headings, the columns and the labels `**Risks:**`, `*For:*` and `*Changes the estimate:*` as they are.
+The AiDW panels (*Card × code* and *Estimate* in General, *Open questions* in the Open questions panel) read exactly
+these tables and markers: keep the headings, the columns and the labels `**Risks:**`, `*For:*` and
+`*Changes the estimate:*` as they are.
 
 ## 7. Close
 
@@ -298,6 +303,8 @@ If the demand is implemented later, `$aidw go` reuses `summary-<id>.md`, `points
 ## Agents and effort
 
 Before **every** delegation, run `python "<ROOT>/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]` — it computes the complexity level from the delivery's *Complexity* block, applies the local execution profile and floor, resolves the provider's newest model for the tier and saves the decision to `routes.json`.
+
+This table shows native defaults. T3 workers use DeepSeek Flash High via `route`. Inline tasks keep the chat settings.
 
 | Agent | Role | Light | Standard | Complex | Floor |
 |---|---|---|---|---|---|

@@ -26,7 +26,8 @@ instead of guessing.
 
 1. **Understand** — read the delivery (or the fix task), the plan and the files in scope, starting from the
    `file:line` pointers (do not re-explore the whole repo). If a criterion is unclear or the plan is wrong for the
-   code, return `state: "implementation_has_open_questions"` with the question — don't guess and don't re-plan.
+   code, return `state: "implementation_has_open_questions"` with the contradictory `file:line` evidence and the
+   question — don't guess and don't re-plan.
 2. **Implement** — inside the delivery's scope, following the project's existing conventions. Update the repository
    docs the delivery names.
 3. **Test** — write the unit/integration tests the delivery asks for: only internal steps an end-to-end test would not
@@ -98,7 +99,8 @@ Always finish with a single JSON block:
   action from it (`orchestrator/config/routing.toml`); you do not.
 - `validation`: run the build/test commands from the task (or *Systems*) and report each one honestly; `skipped`
   needs the reason in `notes`.
-- `covers`: the `CA`/`RN` this delivery implemented (the panel marks them *implemented*).
+- `covers` lists implemented CA/RN IDs. In `notes`, map each assigned criterion to a changed file, test command
+  and result. Mark unrun checks with a reason. Keep unimplemented criteria out of `covers`.
 - `questions`: what blocks you (with options, if any). `approvals`: locked actions you propose
   (exact command/text), for the orchestrator to ask the user.
 - `notes`: also a `Knowledge base:` line for a durable fact worth keeping (an environment block you solved, a

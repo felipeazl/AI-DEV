@@ -10,6 +10,8 @@ line), the explorer finds it — one task with the numbered questions, never thi
 coder as it is; a coder with a short task (`route --role coder --demand <dir> --kind fix`); a review of only the fix (`review-<id>-<item>-r<N>.md`, with
 `demand set <id> --loop <item>`; `--loop -` at the end), its findings to the user — for a bug the QA returned or a
 change the team's code review asked for, the review task says it is an **escape** (skill `code-review`), so the
-reviewer adds a *Checklist candidate* that `/aidw:done` takes to the user; the qa retests only the affected
-steps and the regression of the area. One line per fix in *Addenda* at the end of the plan. A new criterion, another
+reviewer adds a *Checklist candidate* that `/aidw:done` takes to the user. Retest affected steps and nearby regressions.
+On T3 the chat reviews the fix, guides manual retests and validates the user's evidence. Delegate only authorized
+data gathering and automated checks. Elsewhere use the native QA workflow. Record one line per fix in *Addenda*
+at the end of the plan. A new criterion, another
 system or a contract change is new scope: the full workflow.

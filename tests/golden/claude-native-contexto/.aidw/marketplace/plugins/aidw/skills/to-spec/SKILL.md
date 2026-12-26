@@ -1,44 +1,25 @@
 ---
 name: to-spec
-description: "[AiDW] Only inside a demand run by the AiDW orchestrator. Turn a request into a persistent, self-contained specification (spec-driven development) that becomes the source of truth for the task and the coder's own task, with its deliveries in the same pass. Use at the start of any feature, bugfix or refactor, and again to adjust the plan."
+description: "[AiDW] Only inside a demand run by the AiDW orchestrator. Turn a request into a persistent, self-contained SDD specification that is the source of truth for the task and the coder's delivery. Use at the start of a feature, bugfix or refactor, and to adjust an existing plan."
 user-invocable: false
 ---
 
 # to-spec
 
-1. Restate the request in one sentence.
-2. **Check existing work first:** work item state, child tasks, linked PRs, attachments, and
-   branches. If work already exists, ask whether this is a continuation, a fix or a redo (a sub-agent
-   finds this in the demand summary and puts any doubt in its open questions).
-   Read the work item's **comments** and its **linked items** (parent, related, predecessors):
-   decisions often live only there and override the description.
-3. Start from the exploration reports in the demand folder (`exploration-*.md`); read code only to
-   verify a premise or close a small gap. With no report and a large unknown area, ask for an
-   exploration (the explorer agent, or the cheapest exploration available) instead of sweeping the
-   code. The *Systems* section gives repo, stack and commands — do not re-derive them.
-4. **Inspect the dependencies:** if the change consumes another system (API, library, shared
-   model), open that side too — contract, enums, events, error responses. The *Systems* section
-   lists where each dependency lives.
-5. Describe current behavior from the code, not from assumptions.
-6. Run the checklists below and write the spec to `<state dir>/specs/<slug>.md` (or the location
-   the active context defines, e.g. `plan-<id>.md` in the demand folder).
-7. **Open questions:** if there is a real doubt or more than one valid path, list them with
-   options and your recommendation — that is the only reason to stop for the user. Otherwise
-   the spec is final and goes to the user for approval.
+1. Restate the request in one sentence. Check the work-item state, child tasks, linked PRs, attachments, branches, comments and linked items; their decisions override the description. If work exists, distinguish continuation, fix or redo.
+2. Start with `exploration-*.md` in the demand folder. Read code only to verify a premise or close a small gap; for a large unknown area, request focused exploration instead of sweeping. *Systems* already gives repositories, stacks and commands.
+3. Inspect every consumed dependency (API, library, shared model): contract, enums, events and error responses. Describe current behavior from code, not assumptions.
+4. Write the spec to `<state dir>/specs/<slug>.md`, or the location defined by the context (such as `plan-<id>.md`). Stop only for a real doubt or more than one valid path; give options and a recommendation. Otherwise it is ready for approval.
 
-## Checklists (every spec)
+## Checks required in every spec
 
-- [ ] **Every value of every enum/state** the flow handles — including `0`/default/unknown —
-      has a defined behavior. Say explicitly what happens to each one.
-- [ ] **Loops, polling, retries, timers:** maximum time, maximum attempts, cancellation, what
-      happens to a late response (e.g. after the context changed), and who guarantees it stops
-      on every exit path (normal, user cancel, exception).
-- [ ] **UI responsiveness:** no blocking call on the UI thread; if an existing API is
-      synchronous, say how the caller avoids blocking.
-- [ ] **Errors:** each external call — what happens on timeout, error status, empty response.
-- [ ] **Out of scope** is justified: if something is excluded, say why it cannot or should not
-      be solved within this change.
-- [ ] Every acceptance criterion is verifiable by QA.
+- Every handled enum/state value, including `0`, default and unknown, has explicit behavior.
+- Loops, polling, retries and timers define bounds, cancellation, late responses and cleanup on normal, cancel and exception exits.
+- The UI thread is not blocked; state how a synchronous API is isolated.
+- Each external call defines timeout, error-status and empty-response behavior.
+- Each exclusion is justified, and every acceptance criterion is QA-verifiable.
+- An unconfirmed premise (a limit, a configuration value, data, another system's rule) that can change what a user or a consumer can do is an open question, never only a line in *Risks*: say what happens if the real value is lower and if it is higher (or absent) than assumed, who can confirm it, and your recommendation.
+- *Desired behavior* lists what is accepted or works today and stops being so. A new limit or block is compared with the one already enforced (server, configuration), not only with the card's number.
 
 ## Template
 
@@ -58,6 +39,7 @@ user-invocable: false
 ## Current behavior
 
 ## Desired behavior
+(end with: what works today and will stop working, or none)
 
 ## Acceptance criteria
 - CA1: <the card's text>
@@ -77,7 +59,7 @@ user-invocable: false
 - Complexity: files=<N>, systems=<N>, signals=[none | contract, migration, sql_write, concurrency, performance, auth, legacy_no_tests]
 - Files: `path/File.cs:42` — <what changes>; `path/Other.cs` (new) — <what it holds>
 - Tests: <only internal steps an end-to-end test would not show> | none
-- Docs: <README/ARCHITECTURE/API doc of this repository the change makes stale> | none
+- Docs: <README/ARCHITECTURE/API doc made stale> | none
 
 ## Out of scope (and why)
 
@@ -85,21 +67,14 @@ user-invocable: false
 
 ## Risks
 
-## Open questions (only if any)
+## Open questions (only if any; includes every unconfirmed premise that changes behavior)
 ```
 
 ## Deliveries
 
-1. Every delivery traces back to at least one acceptance criterion (`CA1`) and names the rules (`RN1`) it touches.
-2. One delivery per cohesive technical change — usually one system or repository, a known set of files that one coder
-   finishes in one pass. Each delivery becomes a work item, so never split it into tiny ones (one per file, method or
-   criterion, or a separate one for comments, tests or docs of the same code). Split only parts that are independent
-   (another system, or one that must be done first).
-3. A delivery must be executable by a coder that never saw the conversation: files with `file:line` and what changes,
-   the criteria, the worktree and the build/test command from *Systems*. If the coder would have to search for where
-   something lives, the delivery is not finished.
-4. Order by dependency; deliveries on the same files run in sequence.
-5. `Complexity`: list only the objective signals that actually apply (`files=<N>`, `systems=<N>`, `signals=[...]`) — `contract` (change of contract between systems), `migration`, `sql_write` (write SQL/data change), `concurrency`, `performance`, `auth` (authentication/authorization/security), `legacy_no_tests` (legacy code with no tests around the change), or `none`. `aidw.py route` computes the delivery's level from these signals, never guess a level yourself.
+- Each delivery covers at least one `CA` and names affected `RN`; it is one cohesive, executable technical change, normally one system/repository. Split only independent parts or required predecessors—never by file, method, criterion, test or documentation.
+- A coder with no conversation must have `file:line`, the requested change, criteria, worktree, and ready build/test command. Order by dependency; deliveries touching the same files are sequential.
+- State objective complexity only: `files=<N>`, `systems=<N>`, and applicable signals: `contract`, `migration`, `sql_write`, `concurrency`, `performance`, `auth`, `legacy_no_tests`, or `none`. `aidw.py route` computes the level; do not guess one.
 
 Finish with:
 

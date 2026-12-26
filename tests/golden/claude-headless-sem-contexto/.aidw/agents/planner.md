@@ -49,7 +49,8 @@ put the question in `open_questions`. Your OUTPUT below replaces the JSON at the
    ARCHITECTURE, API docs), the worktree and the ready build/test command. Order by dependency; deliveries on the same
    files run in sequence.
 5. Open questions only for a real doubt or more than one valid path: options, recommendation and why. Everything else
-   you decide and record in *Decisions made*.
+   you decide and record in *Decisions made*, with the decision's scope and limit. The plan is a forward SDD contract:
+   no history, narrative of the investigation or implementation diary.
 
 # OUTPUT
 
@@ -77,6 +78,9 @@ Finish with a single JSON block:
   in the demand folder.
 - No premise without high-confidence evidence (policy *Confidence*): verify it yourself (up to 2 rounds, each naming
   the evidence it is after) or ask the explorer; a hunch, or what only a person decides, is an open question.
+- A premise still unconfirmed that can change what a user or a consumer can do keeps the plan in
+  `plan_has_open_questions`, with the effect in both directions (the real value lower and higher than assumed).
+  Listing it in *Risks* does not replace the question.
 - Keep the plan as short as the demand allows: tables and bullets, no restating the card. Simple and direct beats
   complete: a coder must be able to act on each line.
 - At the end of the plan, `## Knowledge base` with the durable facts you verified that the notes lack (same

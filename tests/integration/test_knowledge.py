@@ -1,0 +1,262 @@
+from __future__ import annotations
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from support.fixtures import seed_demand
+from support.apply_support import WorktreeSupport, make_sandbox, run_aidw
+
+
+class KnowledgeTest(WorktreeSupport, unittest.TestCase):
+    """`aidw.py kb`: the context's knowledge base (notes linked by [[links]])."""
+
+    def test_show_brief_and_collect(self) -> None:
+        """Flow v3: `kb show --brief` without the list of who cites the note, and `kb collect <id>` gathering what the
+        demand learned (*Knowledge base* sections, learnings, the summary's notes and the plan's decisions) for
+        /aidw:done."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            full = run_aidw(root, "kb", "show", "sistema-a")
+            brief = run_aidw(root, "kb", "show", "sistema-a", "--brief")
+            self.assertEqual(brief.returncode, 0, brief.stderr)
+            self.assertIn("## Cited by", full.stdout)
+            self.assertNotIn("## Cited by", brief.stdout)
+            self.assertIn("cited by 2 note(s)", brief.stdout)
+
+            demand = root / "contexts" / "exemplo" / "demandas" / "us-9"
+            demand.mkdir(parents=True)
+            (demand / "exploration-route.md").write_text(
+                "# Exploration\n\n## Q1 where\n- fact\n\n## Knowledge base\n- new → [[sistema-a]]: route X — `a.cs:1`\n",
+                encoding="utf-8")
+            (demand / "plan-us-9.md").write_text(
+                "# Plan v1\n\n## Decisions made\n| 1 | Topic | Decision | user, 2026-10-23 |\n\n## Goal\nx\n",
+                encoding="utf-8")
+            (demand / "plan-us-9-v1.md").write_text("## Decisions made\nstale\n", encoding="utf-8")
+            (demand / "review-us-9-r1.md").write_text("### R1-01 — SUGGESTION — `a.cs:2`\n", encoding="utf-8")
+            (demand / "learnings-us-9.md").write_text("- Tech Lead decision → [[sistema-a]]\n", encoding="utf-8")
+            (demand / "summary-us-9.md").write_text("# Summary\n\n## Knowledge\n- `sistemas/sistema-a.md` — core\n",
+                                                    encoding="utf-8")
+            (demand / "metrics.md").write_text("## Knowledge base\n- never collected\n", encoding="utf-8")
+            out = run_aidw(root, "kb", "collect", "us-9")
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            text = (demand / "collect-us-9.md").read_text(encoding="utf-8")
+            self.assertIn("## exploration-route.md", text)
+            self.assertIn("route X", text)
+            self.assertNotIn("## Q1", text, "only the report's Knowledge base section")
+            self.assertIn("user, 2026-10-23", text)
+            self.assertNotIn("stale", text, "the plan's old version does not go in")
+            self.assertNotIn("review-us-9-r1.md", text, "a report without the section does not go in")
+            self.assertIn("Tech Lead decision", text)
+            self.assertIn("(notes cited by the summary)", text)
+            self.assertNotIn("never collected", text, "the metrics are not collected")
+            self.assertNotEqual(run_aidw(root, "kb", "collect", "does-not-exist").returncode, 0)
+
+            # a refinement: the answered questions of each card are decisions; the open ones are not collected
+            ref = root / "contexts" / "exemplo" / "demandas" / "ref-sprint-48"
+            ref.mkdir(parents=True)
+            (ref / "refine-us-1.md").write_text(
+                "# Refinamento\n\n## Dúvidas\n\n**Escopo**\n- **D1. Ainda aberta?** contexto *Para:* PO\n\n"
+                "**Respondidas em 01/12**\n- **D2.** Só os 5 campos do card (PO, 01/12). *Para:* PO\n\n"
+                "## Fontes\nsummary-us-1.md\n", encoding="utf-8")
+            (ref / "refine-ref-sprint-48.md").write_text("# Refinamento\n\n## Quem responde\n**PO** — us-1 D1\n",
+                                                         encoding="utf-8")
+            out = run_aidw(root, "kb", "collect", "ref-sprint-48")
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            text = (ref / "collect-ref-sprint-48.md").read_text(encoding="utf-8")
+            self.assertIn("## refine-us-1.md", text)
+            self.assertIn("Só os 5 campos do card (PO, 01/12)", text)
+            self.assertIn("**Respondidas em 01/12**", text)
+            self.assertNotIn("Ainda aberta", text, "open questions are not decisions")
+            self.assertNotIn("summary-us-1.md", text, "the next heading ends the group")
+            self.assertNotIn("refine-ref-sprint-48.md", text, "the index has no answered group")
+
+    def test_collect_effort_of_a_surveyed_demand(self) -> None:
+        """A surveyed demand that reached the PR: the collect measures it from what the flow recorded, without the
+        survey's own exploration (also the one of its open questions) and apart from what came after the PR."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            demand = root / "contexts" / "exemplo" / "demandas" / "dt-7"
+            demand.mkdir(parents=True)
+            (demand / "survey-dt-7.md").write_text(
+                "## Estimate\n| Block | With AiDW (h) |\n|---|---|\n| x | 1–2 |\n| **Total dev** | **6–9 h · ~2 days to the PR** |\n\n"
+                "- **Story points:** 8 — two systems\n", encoding="utf-8")
+            steps = [("UNDERSTAND", "2026-11-04T09:00"), ("EXPLORE", "2026-11-04T09:10"), ("ESTIMATE", "2026-11-04T10:00"),
+                     ("FINAL_REVIEW", "2026-11-04T10:30"), ("EXPLORE", "2026-11-05T09:00"),
+                     ("FINAL_REVIEW", "2026-11-05T09:30"), ("DONE", "2026-11-09T08:00"), ("EXPLORE", "2026-11-09T08:05"),
+                     ("PLAN", "2026-11-09T09:00"), ("IMPLEMENT", "2026-11-09T10:00"), ("REVIEW", "2026-11-09T11:00"),
+                     ("CODER_FIX", "2026-11-10T09:00"), ("REVIEW", "2026-11-10T10:00"), ("PR", "2026-11-10T11:00"),
+                     ("CODE_REVIEW", "2026-11-10T11:05"), ("CODER_FIX", "2026-11-12T09:00"),
+                     ("CODE_REVIEW", "2026-11-12T10:00")]
+            (demand / "demand.json").write_text(json.dumps(
+                {"id": "dt-7", "history": [{"step": s, "at": a} for s, a in steps]}), encoding="utf-8")
+            (demand / "metrics.md").write_text(
+                "# Metrics\n\n| Date | Agent | Model | Effort | Label | State | Tool uses | Duration |\n|---|---|---|---|---|---|---|---|\n"
+                "| 2026-11-04 | busca | sonnet | high | survey | exploration_complete | 40 | 3600s |\n"
+                "| 2026-11-09 | busca | haiku | medium | levantamento-duvidas | exploration_complete | 9 | 600s |\n"
+                "| 2026-11-09 | dev | sonnet | high | E1 | implementation_complete | 50 | 5400s |\n"
+                "| 2026-11-10 | revisao | sonnet | high | E1 | review_approved | 20 | 1800s |\n"
+                "| 2026-11-12 | dev | sonnet | medium | cr | implementation_complete | 10 | 720s |\n", encoding="utf-8")
+            (demand / "orchestrator-metrics.md").write_text(
+                "# Orchestrator metrics\n\n| Session | Duration |\n|---|---|\n| abc | 999s |\n\n## By step\n\n"
+                "| Step | Turns | Duration |\n|---|---|---|\n| ESTIMATE | 3 | 900s |\n| PLAN | 2 | 600s |\n"
+                "| REVIEW | 4 | 1200s |\n| CODE_REVIEW | 1 | 300s |\n", encoding="utf-8")
+            out = run_aidw(root, "kb", "collect", "dt-7", "--json")
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            e = json.loads(out.stdout)["effort"]
+            self.assertEqual((e["estimate_sp"], e["estimate_total"]), (8, "6–9 h · ~2 days to the PR"))
+            self.assertEqual((e["dev_start"], e["pr_at"], e["days_to_pr"]), ("2026-11-09T08:05", "2026-11-10T11:00", 2))
+            self.assertEqual((e["agents_hours_to_pr"], e["agents_hours_after_pr"]), (2.0, 0.2))
+            self.assertEqual((e["orchestrator_hours_dev"], e["orchestrator_measured"]), (0.5, True))
+            self.assertEqual((e["review_rounds"], e["fix_rounds"], e["returns_after_pr"]), (2, 1, 1))
+            text = (demand / "collect-dt-7.md").read_text(encoding="utf-8")
+            self.assertIn("## Effort (calibration of the survey)", text)
+            self.assertIn("2 working day(s)", text)
+
+    def test_knowledge_base(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            wt = self
+            kb = root / "contexts" / "exemplo" / "conhecimento"
+            code, chk = wt.aidw_json(root, "kb", "check", "--json")
+            self.assertEqual((code, chk["errors"], chk["notes"]), (0, [], 4), chk)
+
+            code, a = wt.aidw_json(root, "kb", "show", "sistema-a", "--json")
+            self.assertEqual(code, 0, a)
+            self.assertEqual([l["key"] for l in a["links"]], ["sistema-b", "contrato-ab", "solicitacao"])
+            self.assertEqual([b["key"] for b in a["backlinks"]], ["contrato-ab", "solicitacao"],
+                             "[[sistemas/sistema-a.md|A]] also counts as a link to sistema-a")
+            code, b = wt.aidw_json(root, "kb", "show", "sistema-b", "--json")
+            self.assertEqual(b["meta"]["sistemas"], ["sistema-b"], "a block list, as Obsidian writes it")
+            code, alias = wt.aidw_json(root, "kb", "show", "Protocolo", "--json")
+            self.assertEqual(alias["key"], "solicitacao", "found by the alias, case-insensitive")
+            code, miss = wt.aidw_json(root, "kb", "show", "does-not-exist", "--json")
+            self.assertEqual(code, 1)
+
+            code, found = wt.aidw_json(root, "kb", "search", "solicitacao", "--json")
+            self.assertEqual(found["hits"][0]["key"], "solicitacao", "without the accent finds 'Solicitação'; the title weighs more")
+            self.assertEqual({h["key"] for h in found["hits"]}, {"solicitacao", "sistema-a"})
+
+            code, idx = wt.aidw_json(root, "kb", "index", "--json")
+            index = (kb / "index.md").read_text(encoding="utf-8")
+            self.assertIn("## Systems (2)", index)
+            self.assertIn("| [[solicitacao\\|Solicitação]] | pedido, request |", index)
+            code, chk = wt.aidw_json(root, "kb", "check", "--json")
+            self.assertEqual(chk["errors"], [], "the generated index does not break the check")
+
+            self.assertEqual(run_aidw(root, "apply").returncode, 0)
+            gen = (root / ".aidw" / "agents" / "coder.md").read_text(encoding="utf-8")
+            self.assertIn(f"- Knowledge: `{(kb / 'sistemas' / 'sistema-a.md').as_posix()}`", gen)
+            self.assertIn("kb show <system|note>", gen)
+            self.assertIn("a fact, not a rule", gen, "the note describes; the team guide and the policies decide")
+
+            long_note = kb / "integracoes" / "contrato-ab.md"
+            long_note.write_text(long_note.read_text(encoding="utf-8").replace("atualizado: 2026-10-07", "atualizado: 2020-01-01")
+                                 + "".join(f"- line {i}\n" for i in range(160)), encoding="utf-8")
+            code, chk = wt.aidw_json(root, "kb", "check", "--json")
+            self.assertEqual(chk["errors"], [], "size and age are warnings, not errors")
+            warnings = "\n".join(chk["warnings"])
+            self.assertIn("contrato-ab.md: 1", warnings)
+            self.assertIn("split into linked notes", warnings)
+            self.assertIn("last checked on 2020-01-01", warnings)
+            self.assertNotIn("solicitacao.md: last checked", warnings)
+
+            (kb / "sistemas" / "sistema-b.md").unlink()
+            (kb / "integracoes" / "quebrada.md").write_text(
+                "---\ntipo: integracao\nresumo: x\nsistemas: [sistema-z]\natualizado: 2026-10-07\n---\n\n"
+                "See [[inexistente]]. Password=abc12345\n", encoding="utf-8")
+            (kb / "conceitos" / "sistema-a.md").write_text("---\ntipo: conceito\nresumo: x\n---\n", encoding="utf-8")
+            code, chk = wt.aidw_json(root, "kb", "check", "--json")
+            self.assertEqual(code, 1)
+            errors = "\n".join(chk["errors"])
+            for expected in ("repeated name 'sistema-a'", "broken link [[sistema-b]]", "broken link [[inexistente]]",
+                             "`fontes` is missing", "sistema-z", "looks like a secret"):
+                self.assertIn(expected, errors)
+            self.assertTrue(any("system 'sistema-b' has no note" in w for w in chk["warnings"]), chk["warnings"])
+            code, ctx = wt.aidw_json(root, "context", "check", "exemplo", "--json")
+            self.assertEqual(code, 1)
+            self.assertTrue(any(e.startswith("knowledge base:") for e in ctx["errors"]), ctx)
+
+            code, made = wt.aidw_json(root, "context", "create", "novo", "--description", "Novo", "--json")
+            novo = root / "contexts" / "novo"
+            self.assertIn('[knowledge]\ndir = "conhecimento"', (novo / "context.toml").read_text(encoding="utf-8"))
+            self.assertIn("# Knowledge base — Novo", (novo / "conhecimento" / "README.md").read_text(encoding="utf-8"))
+            self.assertTrue((novo / "conhecimento" / "demandas").is_dir())
+            graph = json.loads((novo / ".obsidian" / "graph.json").read_text(encoding="utf-8"))
+            self.assertIn("path:conhecimento/sistemas", [g["query"] for g in graph["colorGroups"]],
+                          "the vault is the context folder: the colors point inside the base")
+
+    def test_vault_in_the_context_upstream_and_harvest(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            root = make_sandbox(tmp, "claude", "native", "exemplo")
+            wt = self
+            ctx_dir = root / "contexts" / "exemplo"
+            kb = ctx_dir / "conhecimento"
+            note = kb / "sistemas" / "sistema-b.md"
+            note.write_text(note.read_text(encoding="utf-8") + "\nFollows the policy [[regra]].\n", encoding="utf-8")
+            code, chk = wt.aidw_json(root, "kb", "check", "--json")
+            self.assertEqual(chk["errors"], [], "[[regra]] finds policies/regra.md: the vault is the context folder")
+            code, b = wt.aidw_json(root, "kb", "show", "sistema-b", "--json")
+            self.assertTrue(b["links"][0]["outside"][0].endswith("policies/regra.md"), b["links"])
+
+            (kb / "conceitos" / "guia.md").write_text(
+                "---\ntipo: conceito\nresumo: x\natualizado: 2026-10-07\n---\n\n[[sistema-a]]\n", encoding="utf-8")
+            wt.aidw_json(root, "kb", "index", "--json")
+            code, chk = wt.aidw_json(root, "kb", "check", "--json")
+            self.assertTrue(any("'guia' also exists in shared/guia.md" in w for w in chk["warnings"]), chk)
+            self.assertFalse(any("index.md out of date" in w for w in chk["warnings"]))
+            (kb / "conceitos" / "guia.md").unlink()
+            code, chk = wt.aidw_json(root, "kb", "check", "--json")
+            self.assertTrue(any("index.md out of date" in w for w in chk["warnings"]), chk)
+            wt.aidw_json(root, "kb", "index", "--json")
+            self.assertIn("[[conhecimento/README|README]]", (kb / "index.md").read_text(encoding="utf-8"))
+
+            guide = tmp / "guideline"
+            guide.mkdir()
+            for args in (["init", "-q", "-b", "main"], ["config", "user.email", "t@t"], ["config", "user.name", "t"],
+                         ["commit", "-q", "--allow-empty", "-m", "first"]):
+                subprocess.run(["git", "-C", str(guide), *args], check=True)
+            first = subprocess.run(["git", "-C", str(guide), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            toml = ctx_dir / "context.toml"
+            toml.write_text(toml.read_text(encoding="utf-8") + f'\n[upstream.guia]\nrepo = "{guide.as_posix()}"\n'
+                            f'synced = "{first}"\ncovers = ["shared/guia.md"]\n', encoding="utf-8")
+            code, ctx = wt.aidw_json(root, "context", "check", "exemplo", "--json")
+            self.assertFalse(any("upstream" in w for w in ctx["warnings"]), "up to date: no warning")
+            subprocess.run(["git", "-C", str(guide), "commit", "-q", "--allow-empty", "-m", "AutoMapper forbidden"], check=True)
+            code, ctx = wt.aidw_json(root, "context", "check", "exemplo", "--json")
+            self.assertTrue(any("upstream guia" in w and "AutoMapper forbidden" in w for w in ctx["warnings"]), ctx)
+
+            # a checkout with a remote: `context check --upstream` fetches and compares with the remote, not the checkout
+            clone = tmp / "guideline-clone"
+            subprocess.run(["git", "clone", "--no-hardlinks", "-q", str(guide), str(clone)], check=True)
+            head = subprocess.run(["git", "-C", str(guide), "rev-parse", "HEAD"], capture_output=True,
+                                  text=True).stdout.strip()
+            toml.write_text(toml.read_text(encoding="utf-8").replace(f'repo = "{guide.as_posix()}"\nsynced = "{first}"',
+                            f'repo = "{clone.as_posix()}"\nsynced = "{head}"'), encoding="utf-8")
+            code, up = wt.aidw_json(root, "context", "check", "--upstream", "--json")
+            self.assertEqual((code, up["warnings"]), (0, []), "clone up to date")
+            subprocess.run(["git", "-C", str(guide), "commit", "-q", "--allow-empty", "-m", "New rule"], check=True)
+            code, up = wt.aidw_json(root, "context", "check", "--upstream", "--no-fetch", "--json")
+            self.assertEqual(up["warnings"], [], "without fetch the remote ref is the old one")
+            code, up = wt.aidw_json(root, "context", "check", "--upstream", "--json")
+            self.assertTrue(any("after" in w and "New rule" in w for w in up["warnings"]), up)
+            self.assertTrue(any("behind" in w and "pull" in w for w in up["warnings"]), up)
+            # the full check (default: the active context) fetches the upstreams too; --no-fetch does not
+            subprocess.run(["git", "-C", str(guide), "commit", "-q", "--allow-empty", "-m", "Newer rule"], check=True)
+            code, ctx = wt.aidw_json(root, "context", "check", "--no-fetch", "--json")
+            self.assertFalse(any("Newer rule" in w for w in ctx["warnings"]), ctx)
+            code, ctx = wt.aidw_json(root, "context", "check", "--json")
+            self.assertTrue(any("upstream guia" in w and "Newer rule" in w for w in ctx["warnings"]), ctx)
+            code, out = wt.aidw_json(root, "context", "check", "outro", "--upstream", "--json")
+            self.assertEqual(code, 1, "--upstream is the active context's")
+
+            seed_demand(root, "us-9", status="done")
+            demand_dir = root / "contexts" / "exemplo" / "demandas" / "us-9"
+            (demand_dir / "learnings-us-9.md").write_text("- fact\n", encoding="utf-8")
+            code, st = wt.aidw_json(root, "status", "--json")
+            self.assertTrue(any("us-9" in a and "/aidw:done" in a for a in st["attention"]), st["attention"])
+            (kb / "demandas").mkdir(exist_ok=True)
+            (kb / "demandas" / "us-9.md").write_text("---\ntipo: demanda\nresumo: x\n---\n", encoding="utf-8")
+            code, st = wt.aidw_json(root, "status", "--json")
+            self.assertFalse(any("us-9" in a for a in st["attention"]), "harvested: no more warning")

@@ -62,10 +62,10 @@ named reason.
 
 Each step is routed dynamically per delegation with `aidw.py route`: complexity levels (`light | standard | complex`)
 computed from the delivery's `Complexity:` signals (`files`, `systems`, `signals` in `plan-<id>.md`), optional floors,
-the local `[execution]` profile, cross-provider review, and the model family ruler (`config/models.toml`). There are
+the host routing policy. There are
 only 7 base delegated agents and no variant copies; every decision is saved to `<demand>/routes.json`, and `metrics.md`
 records the resolved `Level` and `Signals` (`aidw.py route --report` aggregates them across demands). See
-[agents.md](agents.md#models-and-effort).
+[agents.md](agents.md#models-and-routing).
 
 ## Review and triage
 
@@ -202,8 +202,10 @@ File names are always English; their content follows the context's language
 
 ### Metrics
 
-After each subagent, a line goes into `metrics.md` through `aidw.py record`, with the real numbers (across Claude Code,
-T3 Code, Codex and the CLI executor). The numbers are **never estimated**.
+After each subagent, a line goes into `metrics.md` through `aidw.py record`, with the real numbers. On Claude Code the
+`aidw-mods` plugin runs `record` by itself and adds the main chat's usage to `orchestrator-metrics.md`
+([mods.md](mods.md)); without it, and on Codex, the orchestrator runs `record` itself. The numbers are **never
+estimated**.
 
 ### Resume
 

@@ -83,9 +83,14 @@ runs in its own thread:
 - **Adopt:** in the new thread, `worktree adopt` registers T3's worktrees (layout `t3`), makes the junctions and writes
   `demand.json`. A repository with another base is re-pointed while it is fresh. In pr-review, the PR comes in as
   pending changes on `review/pr-<n>` (commit and push blocked); on conflict, the detached PR worktree instead.
-- **Demands from before:** `worktree t3-migrate` backs up each old worktree's uncommitted changes and untracked files in
-  `state/migrations/<id>/` (kept, never deleted automatically), frees the branch and returns the launch; `adopt`
-  restores them, checks the same files changed, and only then removes the old worktree.
+- **Migrating existing worktrees.** `worktree t3-migrate` backs up uncommitted changes and untracked files in
+  `state/migrations/<id>/`, frees the branch and returns the launch instructions. Before removing each original
+  worktree, `adopt` verifies the Git index and files on disk in both worktrees.
+  The backup stores staged changes in `staged.patch` and unstaged edits in `changes.patch`, preserving distinct
+  versions of the same file. Resolve conflicts and `git add -N` entries before migrating. Avoid editing either
+  worktree during migration.
+  If verification fails, keep both worktrees and the backup. Review differences before resuming. Older backups
+  without separate index verification require manual review. AiDW keeps backups until you remove them.
 - **Removal:** `worktree remove` removes junctions first, then the worktree, then the empty task folders.
 
 Recommended: set T3's *Worktree location* to the AiDW worktree root, so `worktree_link` junctions stay inside it.

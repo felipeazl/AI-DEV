@@ -30,15 +30,47 @@ Tudo passa por **uma entrada**, o `/aidw` (Codex: `$aidw`), mais dois comandos p
 | `/aidw <modo do contexto> …` | `$aidw <modo do contexto> …` | Um modo que o contexto ativo acrescenta: uma skill dele com `user-invocable: true` (ex.: um modo de chamado de suporte); o roteador lista junto com os outros ([skills.md](skills.md)) |
 | `/aidw:list [all\|<dias>\|drop <id>…]` | `$aidw-list` | As demandas abertas do contexto ativo (não fechadas pelo `/aidw:done` nem `dropped`), em grupos: sua vez, esperando fora do AiDW (code review, QA, UX), pausadas, paradas há mais de 14 dias; com as PRs e como retomar. Oferece fechar as abandonadas e os testes como `dropped`, só com o seu OK. Não entra no modo orquestrador |
 | `/aidw:done` | `$aidw-done` | Fecha a tarefa: grava no contexto o que ela ensinou (a nota da demanda e as notas da base que ela tocou; build e ambiente no `context.toml`), valida, reinstala, faz commit e push só do repositório do contexto e marca a demanda como `done` |
+| `/strip` | — | Esconde ou mostra a faixa da demanda acima do prompt (mod, [mods.md](mods.md)) |
+| `/panel [aba]` | — | Abre o painel Geral, ou o painel que tem a aba pedida ([panel.md](panel.md)) |
+| `/metrics` | — | Abre o painel Métricas |
+| `/review-tests` | — | Abre o painel Testes e Review (Dúvidas no levantamento); só informativo |
 
 `/aidw`, `/aidw:list` e `/aidw:done` só rodam quando você chama, e são as únicas entradas do AiDW no menu `/` do
 Claude: as skills que os modos chamam (`knowledge`, `context`, as do contexto) e as que os agentes usam ficam ocultas
-(`user-invocable: false`); o Codex mostra toda skill `$aidw-*`. Antes da v4 cada modo era um comando próprio
-(`/aidw:go`, `/aidw:survey`, `/aidw:fix`…, no Codex `$aidw-go`…): agora `/aidw go`, `/aidw survey`, `/aidw fix`…
+(`user-invocable: false`); o Codex mostra toda skill `$aidw-*`.
 
 ## Linha de comando (`python aidw.py …`)
 
 Sem comando, o `aidw.py` roda o `setup`. Os comandos com `--json` imprimem a saída em JSON.
+
+### Perfis de instalação
+
+Use `python aidw.py install --profile claude --profile t3` para combinar fluxos. Também há `codex` e `antigravity` (instalador Gemini). Repita `--profile` no `uninstall` para remover só os perfis desejados. Use `--dry-run` para conferir a seleção. A opção legada `--provider` seleciona apenas integrações nativas e não pode ser combinada com `--profile`.
+
+Com T3 instalado, `install` sem opções atualiza esse perfil e os nativos já instalados. O comando `uninstall` sem opções remove todos. Para um perfil T3 isolado, use `python aidw.py install --profile t3`. A mensagem gerada por `worktree t3-launch` aponta para `.aidw/t3/AGENTS.md`. Em um chat inicial aberto manualmente, peça ao chat para ler esse arquivo pelo caminho absoluto e informe o modo e a demanda.
+
+O ambiente da sessão determina como administrar as pastas. No T3, use as ferramentas do T3 para configurar as pastas do projeto e criar worktrees na thread. O AiDW registra os worktrees com `worktree adopt`. Fora do T3, Claude Code, Codex e Antigravity mantêm seus fluxos nativos mesmo com os dois perfis instalados.
+
+### DeepSeek pela CLI
+
+Ligue o modo com `python aidw.py workers deepseek` e desligue com `python aidw.py workers native` (`--profile codex` ou `antigravity` para esses ambientes; sem modo, mostra o atual). O `route` lê a escolha em cada delegação: não precisa de `install` nem de chat novo, e os seus agentes nativos continuam instalados. O `install --profile claude --workers deepseek` faz o mesmo durante a instalação, e reinstalações preservam a escolha. O T3 continua com as ferramentas próprias.
+
+| Quem | Faz |
+|---|---|
+| O chat | orquestrador, arquiteto (plano) e revisor (toda rodada), além dos critérios de QA e do teste manual |
+| Pesquisador nativo (Claude) | pesquisa na web, num modelo mais barato que o do chat: Haiku ou Sonnet, nunca o topo |
+| DeepSeek Flash High | exploração, código, documentação, massa de dados e testes automáticos |
+| DeepSeek Flash Max | o mesmo trabalho, depois de 2 falhas seguidas do papel na mesma entrega |
+
+Falha é uma execução que termina em erro, estoura o tempo ou não traz resultado válido, ou um trabalho devolvido (`--kind fix` depois de uma execução que tinha terminado bem). Uma tarefa nova que termina bem zera a contagem; a entrega que chegou ao Max continua nele. O limite é o `[routing.workers] escalate_after` do `orchestrator/config/routing.toml` (o contexto pode trocar). As execuções ficam em `<demanda>/worker-runs.jsonl`. O `route` usa o `deepseek-v*-flash` estável mais novo do `opencode models`; se ele não estiver disponível, ele para e diz o motivo, sem trocar de modelo.
+
+**Atualização do OpenCode:** `python aidw.py opencode schedule` cria uma tarefa do Windows que procura versão nova a cada 4 horas e a instala pelo npm, sem abrir janela nem gastar tokens (`unschedule` remove). `opencode check` só consulta, `opencode update` atualiza na hora e `opencode`, sem ação, mostra o agendamento e o último resultado (`state/opencode-update.json`). Com um agente do OpenCode ou a tela dele aberta, a atualização espera a próxima vez. O serviço de fundo do OpenCode é parado e religado. Se a versão nova não responder, a anterior volta. Uma versão principal nova (3.x) só é avisada.
+
+Para uma entrega isolada, use `python aidw.py route --workers deepseek --role coder --demand <pasta> --delivery E1 --json` e depois `python aidw.py delegate --provider opencode --agent coder --task <tarefa.md> --demand <pasta> --delivery E1 --worktree <pasta-de-trabalho>`. A rota gravada é obrigatória. Ao trocar de ambiente, refaça a rota. O OpenCode Go recebe o contrato do papel e a tarefa e pode ler o diretório de trabalho: use dados autorizados. Cada execução tem as próprias permissões: papéis de leitura só gravam na pasta da demanda, e commit, push e o que as políticas pedem ou negam ficam bloqueados. Um comando de shell ainda pode gravar arquivos, por isso a trava de leitura continua conferindo o worktree. Fora da pasta da demanda e, para o Dev, do diretório de trabalho, as ferramentas de edição são recusadas.
+
+**MCPs dos workers:** cada execução recebe os servidores locais que o `config/mcp.toml` libera para o papel: Context7 para todos; Playwright e Chrome DevTools para Dev e QA, sem janela e num perfil vazio (`worker_args`). Não há o que configurar no OpenCode. O board, o Figma e as telas que pedem o seu login ficam com o chat. A busca na web e as skills de orquestração são bloqueadas; sobram `database-safe` e `verify-premise`. O `disallowed_tools` do contexto e as regras `mcp__` das políticas também valem.
+
+Ao retomar, consulte `demand show <id>`. O campo `workspace` identifica o ambiente, as pastas e a ação adequada. Os clientes nativos reutilizam as pastas existentes. O T3 reaproveita a thread e pede aprovação antes de migrar worktrees. Uma demanda encerrada não recebe adaptação.
 
 ### Instalação e diagnóstico
 
@@ -46,11 +78,11 @@ Sem comando, o `aidw.py` roda o `setup`. Os comandos com `--json` imprimem a sa�
 |---|---|
 | `setup [--reconfigure] [--skip-tools]` | Pré-requisitos, wizard (só sem config, ou com `--reconfigure`), pastas, instalação do plugin, registro dos MCPs e `doctor`. É o que o `setup.ps1`/`setup.sh` chamam |
 | `configure [--defaults [--language <tag>]]` | Só o wizard; reescreve o `aidw.config.toml`. `--defaults` grava a configuração padrão sem perguntar |
-| `install [--provider claude\|codex\|gemini\|all] [--dry-run] [--force] [--mcp]` | Claude (padrão): o plugin `aidw` e as regras do AiDW no `~/.claude/settings.json`; `--mcp` também registra os MCPs do catálogo no escopo do usuário. Codex: **só** os agentes e as skills `aidw-*` (`~/.agents/skills`, descobertas também pelo Antigravity). Gemini: a extensão `~/.gemini/extensions/aidw/`. Sem `--provider`: o Claude, e o Codex/Gemini quando já foram instalados. `--force` sobrescreve um arquivo gerado editado à mão |
+| `install [--provider claude\|codex\|gemini\|all] [--dry-run] [--force] [--mcp]` | Claude (padrão): os plugins `aidw` e `aidw-mods` e as regras do AiDW no `~/.claude/settings.json`; `--mcp` também registra os MCPs do catálogo no escopo do usuário. Codex: **só** os agentes e as skills `aidw-*` (`~/.agents/skills`, descobertas também pelo Antigravity). Gemini: a extensão `~/.gemini/extensions/aidw/`. Sem `--provider`: o Claude, e o Codex/Gemini quando já foram instalados. Um destino existente sem registro no manifesto bloqueia a instalação mesmo com conteúdo idêntico. `--force` sobrescreve arquivos alterados ou sem registro e permite que o `uninstall` os remova se permanecerem inalterados. Guarde uma cópia dos arquivos manuais antes de usar essa opção. Manifestos inválidos e links no caminho de destino bloqueiam a instalação mesmo com `--force`. |
 | `uninstall [--provider claude\|codex\|gemini\|all] [--dry-run]` | Remove só o que o `install` acrescentou (padrão `all`) |
 | `apply [--dry-run]` | Valida o `aidw.config.toml`, o contexto e cada prompt, e grava só o estado de execução em `.aidw/` (`runtime.json`, as definições dos agentes para o `delegate`); também remove o que o antigo modo projeto gerou na raiz. Não gera ambiente de chat: o produto é o `install`, que também o roda |
 | `doctor` | Núcleo, CLIs e login, contexto (inclusive verificação de vazamento `[privacy] terms`), variáveis, MCPs, pastas, instalação, as linhas da config iguais ao padrão e o estado de execução; termina com **READY** ou **NOT READY** |
-| `status [--json]` | Visão rápida, sem chamar os CLIs: contexto, perfil de execução, instalação, demandas ativas com etapa e worktree, e o que pede atenção |
+| `status [--json]` | Visão rápida, sem chamar os CLIs: contexto, roteamento por host, instalação, demandas ativas com etapa e worktree, e o que pede atenção |
 | `status --agents` | Nome, nome de exibição, papel, modelo, effort e tipo de cada agente, a pasta de estado e os idiomas |
 | `migrate [--apply]` | Migração única dos nomes antigos (em português, de antes do fluxo v3) para os atuais no `aidw.config.toml`, em cada contexto (`context.toml`, arquivos de workflow) e nas pastas das demandas (etapas do `demand.json`, nomes dos artefatos e as referências a eles nos próprios artefatos da demanda, a coluna Level antiga do `metrics.md`), e as sobras do Codex de instalações antigas. Por padrão só simula: mostra cada mudança; `--apply` grava. Um conflito de nomes bloqueia toda escrita até ser resolvido. Antes de alterar o `aidw.config.toml`, cria uma cópia exclusiva `before-migrate`. Idempotente |
 
@@ -103,12 +135,12 @@ Opções do `demand set`:
 | `kb index` | Regenera o `index.md`: as notas por tipo e o glossário dos conceitos |
 | `kb collect <demanda> [--json]` | Junta o que a demanda aprendeu (as seções *Knowledge base* dos relatórios, o `learnings-<id>.md`, as notas do resumo, as decisões do plano, as dúvidas respondidas do levantamento, do refinamento ou do entendimento) no `collect-<id>.md`, para o `/aidw:done` |
 
-### Roteamento, modelos e host (v4)
+### Roteamento, modelos e host
 
 | Comando | O que faz |
 |---|---|
 | `models [--capabilities <arquivo>] [--json]` | Mostra a régua de famílias (`config/models.toml`), os modelos mais novos resolvidos por provedor (`claude`, `codex`, `gemini`), famílias só de chat (`fable`, `astra`) e avisos de famílias desconhecidas |
-| `route --role <r> [--demand <d>] [--delivery E1] [--round N] [--kind k] [--signal s] [--raise-to lvl --reason r] [--dev-provider p] [--host h] [--chat-provider p] [--capabilities f] [--no-save] [--json]` | Resolve nível de complexidade, tier, effort, provedor, modelo e método (`native` \| `t3` \| `executor`) antes de delegar e grava `<demanda>/routes.json` |
+| `route --role <r> [--demand <d>] [--delivery E1] [--round N] [--kind k] [--signal s] [--raise-to lvl --reason r] [--dev-provider p] [--host h] [--chat-provider p] [--capabilities f] [--no-save] [--json]` | Resolve nível de complexidade, tier, effort, provedor, modelo e método (`native` \| `t3` \| `inline`) antes de delegar e grava `<demanda>/routes.json` |
 | `route --session [--json]` | Mostra a tabela de roteamento da sessão atual para os 6 papéis delegados |
 | `route --report [--json]` | Relatório de calibração entre demandas: nível × provedor × delegações × achados mantidos/descartados × custo |
 | `host [--json]` | Detecta o host atual (`t3-code`, `claude-code`, `codex`, `gemini`) e o provedor do chat |
@@ -118,15 +150,47 @@ Opções do `demand set`:
 
 | Comando | O que faz |
 |---|---|
-| `record --agent <nome> [--effort e] --label <x> --demand <pasta> [--state s] [--provider p] [--host h] [--t3-task id] [--model m] [--level l] [--signals s] (--tokens N --tool-uses N --duration-ms N \| --codex-task <t>)` | Registra uma delegação no `metrics.md` (com `Level` e `Signals`) e imprime o cabeçalho e o resumo |
+| `record --agent <nome> [--effort e] --label <x> --demand <pasta> [--state s] [--provider p] [--host h] [--t3-task id] [--model m] [--executed-model id] [--executed-effort e] [--level l] [--signals s] [--tokens N --tool-uses N --duration-ms N \| --codex-task <t>]` | Registra uma delegação no `metrics.md` (com `Level` e `Signals`) e imprime o cabeçalho e o resumo. Cada chamada acrescenta uma linha a `executions.jsonl` na pasta da demanda. O campo `execution` do JSON compara pedido e evidência para modelo e esforço separadamente (`match`, `mismatch`, `unknown`). No T3, informe `executedModel` após a conclusão. Omita dados sem confirmação. As opções do pedido sozinhas não comprovam o esforço. |
 | `record --orchestrator --demand <pasta> --session <id> [--model m] [--step S] …` | Soma um turno do chat principal no `orchestrator-metrics.md` |
 | `delegate [--provider claude\|codex\|gemini] --agent <a> --task <arquivo> --demand <pasta> [--worktree <pasta>] [--effort e] [--model m] [--label x] [--max-turns n] [--timeout s]` | Executor entre provedores fora do T3 Code: roda o adaptador do provedor com `guard` automático de só leitura quando `--worktree` é passado. `AIDW_DEBUG=1` grava um log de depuração na demanda |
 
 ## Scripts e testes
 
 ```powershell
-.\setup.ps1                              # ./setup.sh no Linux/macOS
-.\doctor.ps1                             # ./doctor.sh — só verifica, não altera nada
-python tests/run.py                      # os testes Python, em paralelo (~1–2 min); uma classe: python tests/run.py WorktreeTest
-python tests/test_apply.py --update      # regrava as referências golden quando a mudança no prompt é intencional
+.\setup.ps1                         # ./setup.sh no Linux/macOS
+.\doctor.ps1                        # ./doctor.sh no Linux/macOS
+python tests/run.py                  # suíte completa
+python tests/run.py --suite unit     # testes unitários puros
+python tests/run.py --suite integration -j 4
+python tests/run.py --suite integration -j 4 --profile
+python tests/run.py --suite integration -j 4 --serialize-clones
+python tests/run.py --suite architecture
+python tests/run.py WorktreeTest.test_worktree_cycle
+claude plugin validate mods/aidw-mods    # valida o plugin de mods no Claude Code
+claude plugin test mods/aidw-mods        # roda os testes dos mods (separados do tests/run.py)
+python -m unittest discover -s tests
+python tests/test_apply.py --update  # atualiza referências golden para uma mudança intencional
 ```
+
+O runner aceita filtros por classe, método e nome qualificado. A opção `-j` controla os processos paralelos. Os testes unitários rodam no processo do runner com controles de I/O externo. Os de integração e arquitetura rodam em processos separados. Uma seleção sem testes falha.
+
+`--profile` mostra os tempos por operação, os dez casos isolados mais lentos e o tempo ocioso dos processos no fim da fila. Os tempos se sobrepõem. Por exemplo, o tempo da CLI inclui as chamadas ao Git feitas pelo `subprocess.run` do Python. Compare a duração das execuções com o perfil desligado.
+
+No Windows, experimente `--serialize-clones` se o Git apresentar erros intermitentes de `sh.exe` com `add_item`. A opção permite apenas um teste com clone local por vez na mesma execução. Os demais testes podem ocupar as vagas restantes. A restrição vale pelo teste inteiro, o que pode aumentar o tempo ao selecionar apenas casos com clone. As falhas continuam visíveis, sem novas tentativas automáticas.
+
+`aidw.py` continua como entrada pública e preserva as exportações de compatibilidade; execute-o diretamente ou use `python -m aidw` na raiz do repositório. `aidw_guard.py` continua como hook independente. O pacote interno `aidw_core/` está organizado assim:
+
+- `cli/`: composição da entrada, despacho, status e comandos de guarda.
+- `config/`: configurações, padrões, caminhos e contextos. `config/paths.py` calcula a raiz do repositório pela própria localização, independentemente da pasta atual.
+  Use `base.py` para padrões e validação da execução, `store.py` para persistência, `serialization.py` para gerar TOML, `context_data.py` para dados do contexto, `catalog.py` para descoberta de modelos e `agents.py` para resolução dos agentes. A aplicação e a validação das regras de roteamento ficam em `routing/config.py`. As importações anteriores por `config/settings.py` continuam disponíveis.
+- `routing/`: modelos, regras, política, estado e comandos de roteamento.
+- `workspace/`: demandas, registro, worktrees, Git e T3.
+  `worktrees.py` trata os comandos, a detecção de projeto e o hook de criação. Os módulos `worktree_*` separam organização de pastas e links, criação e remoção, limpeza, abertura no T3, backup e restauração, migração e adoção. Importe cada função do módulo responsável. As importações anteriores por `worktrees.py` e `aidw.py` continuam disponíveis.
+- `execution/`: adaptadores de provedores e métricas.
+- `installation/`: instalação, renderização, setup, doctor e migração.
+  Cada provedor tem um módulo de instalação, remoção e verificação em `install_claude.py`, `install_codex.py` ou `install_gemini.py`. Os três compartilham `install_manifest.py`. As importações anteriores continuam disponíveis por `install.py`.
+  `render.py` coordena a geração em memória e a atualização do ambiente de execução. Os módulos `render_*` cuidam de seções comuns, MCP, agentes, delegação, orquestração, skills e arquivos gerados. Concentre as alterações em disco em `render_runtime.py` e importe novas funções diretamente dos módulos responsáveis.
+- `knowledge/`: notas, comandos e Markdown da base de conhecimento.
+- `infra/`: auxiliares de arquivos, processos, perguntas, guarda e relatórios.
+
+Coloque testes puros em memória em `tests/unit/<domínio>/`; testes de CLI, persistência, Git e hooks em `tests/integration/`; e verificações de dependências e compatibilidade em `tests/architecture/`. Auxiliares compartilhados de integração ficam em `tests/support/`; `tests/fixtures/` e `tests/golden/` guardam dados e referências. Módulos de domínio não devem importar a entrada pública, e os imports devem permanecer acíclicos.

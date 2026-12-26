@@ -44,7 +44,7 @@ Uma skill de fluxo **só vale dentro de uma demanda** conduzida pelo orquestrado
 
 | Skill | Quem usa | O que faz |
 |---|---|---|
-| `to-spec` | planner (pré-carregada) | Confere trabalho existente, parte dos relatórios de exploração, inspeciona as dependências, descreve o comportamento atual pelo código e grava o plano spec-driven com as entregas `E1…`, autossuficiente para o coder |
+| `to-spec` | orchestrator, planner (pré-carregada para planner) | Confere trabalho existente, parte dos relatórios de exploração, inspeciona as dependências, descreve o comportamento atual pelo código e grava o plano spec-driven com as entregas `E1…`, autossuficiente para o coder |
 | `verify-premise` | orchestrator, planner, reviewer | Antes de aceitar "não dá para corrigir aqui", "cobre todos os casos", "é a convenção do repositório", "esse valor nunca acontece": evidência de primeira mão, ou a premissa cai |
 | `prepare-worktree` | orchestrator, coder | Cria, confere e remove o worktree da demanda com `aidw.py worktree`: base certa, branch, junctions, registro; também o worktree só leitura da PR de outra pessoa |
 | `code-review` | reviewer (pré-carregada) | Revisão contra o plano numa passada — qualidade, bugs com cenário de falha, segurança com caminho de ataque —, achados com IDs estáveis, severidade, categoria e a recomendação de manter ou descartar. Roda só os itens do checklist do contexto cujo gatilho aparece no diff; na correção de um escape (um bug devolvido pela QA), redige um candidato ao checklist |

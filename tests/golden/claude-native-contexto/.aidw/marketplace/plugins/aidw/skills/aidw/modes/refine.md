@@ -17,6 +17,7 @@ After a conversation compaction, reread `<ROOT>/.aidw/marketplace/plugins/aidw/s
 
 1. Run `python "<ROOT>/aidw.py" project detect --json` (current folder) and `python "<ROOT>/aidw.py" demand list --active --json`. Once the demand is chosen, `session bind --demand <id>` (`demand set` already binds the demand it writes).
 2. **Which demand:** the id this call gives (above). An active demand of this mode that matches the request (`demand list --active`) is resumed instead of opening another.
+**Every resume:** run `python "<ROOT>/aidw.py" demand show <id>` before working. Follow `workspace.action` for this session, even when the model changed. With no workspace, do not adapt a closed demand. Native hosts must open the listed folders through their own folder controls, reuse existing worktrees and ignore old T3 links. On T3, use the returned thread or project and adopt the T3 worktrees. Ask before migration. Never launch a duplicate thread or move edits automatically. Do not create worktrees for planning alone.
 3. **Resume:** if the demand already has `demand.json`, do not start over: read only what its folder already has (the summary, the newest report, `learnings-<id>.md`) and continue from the recorded step; what an exploration already answered does not go back to the explorer.
 4. **New:** `python "<ROOT>/aidw.py" demand set <id> --status active --step UNDERSTAND --title "<title>"` and follow the steps (*STEPS*).
 
@@ -165,7 +166,7 @@ sees or decides, never a class or table), with options and your recommendation w
 theme (`**Scope and product**`, `**Rules**`, `**Experience**`, `**Contract with <system>**`, `**Technical**`…),
 numbered `D1`… in document order, the ones that block the start first. A technical question for the Tech Lead may name
 the system and the risk, still in one or two sentences. Do not ask what the code already answered: that is a fact in
-*Card × code*. Keep `## Open questions`, the `D<n>` items and `*For:*` as they are.
+*Card × code*. The AiDW panel reads `## Open questions`, the `D<n>` items and `*For:*`; keep them as they are.
 
 # `refine-<id>.md` (more than one card)
 
@@ -188,12 +189,13 @@ the system and the risk, still in one or two sentences. Do not ask what the code
 <the 3–6 things the team should discuss: shared risks, a contract to agree, a premise the code contradicts>
 ```
 
-The index only points to the questions (the full list stays in each card's `refine-<card>.md`).
+The index only points to the questions: no heading with the words "questions" or "doubts" in it (in any language),
+since the panel reads every `refine-*.md` and would count them twice.
 
 # SHOWING RESULTS
 
 Open each agent result with its `header` (`## <Agent> - <model> <Effort>`) **verbatim** and the `summary` line right
-below it — as printed by `aidw.py record`; never rename, hide or merge them. Say which step you are in
+below it — as printed by `aidw.py record` or the mod; never rename, hide or merge them. Say which step you are in
 whenever you stop for the user.
 
 # RULES
@@ -214,6 +216,8 @@ whenever you stop for the user.
 ## Agents and effort
 
 Before **every** delegation, run `python "<ROOT>/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]` — it computes the complexity level from the delivery's *Complexity* block, applies the local execution profile and floor, resolves the provider's newest model for the tier and saves the decision to `routes.json`.
+
+This table shows native defaults. T3 workers use DeepSeek Flash High via `route`. Inline tasks keep the chat settings.
 
 | Agent | Role | Light | Standard | Complex | Floor |
 |---|---|---|---|---|---|

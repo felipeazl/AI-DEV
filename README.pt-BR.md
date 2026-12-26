@@ -35,9 +35,9 @@ passos manuais do teste e o OK da PR.
 
 | Sem AiDW | Com AiDW |
 |---|---|
-| Um chat faz tudo: lê centenas de linhas, planeja, codifica e se revisa. O contexto enche e a qualidade cai. | Cada etapa roda num **agente novo**, só com o que precisa. O chat do orquestrador fica pequeno a demanda inteira. |
-| O mesmo modelo caro para ler arquivo e para decidir arquitetura. | **Modelo, effort e provedor por delegação**: o `aidw.py route` escolhe tier e effort pelos sinais de complexidade de cada entrega e pelo seu perfil local (ex.: Claude para codificar, Gemini para revisar e documentar). |
-| Você revisa sozinho o que o modelo escreveu. | Um **revisor** independente cobre qualidade, bugs e segurança numa passada, com IDs, severidade e a recomendação de manter ou descartar; **você decide** cada achado. |
+| Um chat faz tudo. | No CLI nativo, os agentes usam o provedor do chat; no T3, planner e reviewer atuam no chat e os demais usam DeepSeek Flash High (OpenCode Go). |
+| O mesmo modelo caro para ler arquivo e para decidir arquitetura. | **Modelo, effort e provedor por delegação**: o `aidw.py route` escolhe tier e effort pelos sinais de complexidade de cada entrega e pela política do host. |
+| Você revisa sozinho o que o modelo escreveu. | O **reviewer** cobre qualidade, bugs e segurança; você decide cada achado. No T3, a revisão ocorre no chat. |
 | Regras do time repetidas a cada prompt. | Um **contexto** guarda sistemas, comandos de build, convenções e políticas; todo agente já recebe. |
 | O modelo decide o que é seguro. | **O modelo nunca é a última barreira**: permissões do CLI, hooks e validadores bloqueiam o que é de risco. |
 | Fechou o chat, perdeu o fio. | Cada demanda tem pasta, estado e métricas: dá para **retomar** de onde parou e ver quanto cada etapa custou. |
@@ -60,7 +60,7 @@ passos manuais do teste e o OK da PR.
 | **Python 3.11+** | o `aidw.py` (só biblioteca padrão, nada de `pip install`) | `winget install Python.Python.3.13` (o `setup.ps1` oferece) |
 | **Git** | repositórios, worktrees e o próprio AiDW | `winget install Git.Git` |
 | **Node.js LTS** | servidores MCP locais via `npx` | `winget install OpenJS.NodeJS.LTS` |
-| **Claude Code** | orquestrador, subagentes nativos, hooks, `/aidw diff` e regras de permissão | `irm https://claude.ai/install.ps1 \| iex` |
+| **Claude Code** | orquestrador, subagentes nativos, hooks, mods, `/aidw diff` e regras de permissão | `irm https://claude.ai/install.ps1 \| iex` |
 | **T3 Code** (opcional) | app multi-provedor (Claude, Codex, Gemini/Antigravity) com thread e painel de diff por demanda | — |
 | **Gemini CLI / Antigravity** (opcional) | provedor secundário (revisão e documentação) ou skills via `~/.agents/skills` | `npm i -g @google/gemini-cli` |
 | **Codex CLI** (opcional) | provedor independente, agentes (`~/.codex/agents`) e skills (`~/.agents/skills`) | `npm i -g @openai/codex` |
@@ -83,7 +83,7 @@ python aidw.py install                            # o /aidw passa a existir em q
 | Etapa | O que faz |
 |---|---|
 | `setup` | Garante o Python, roda o **wizard** e grava o `aidw.config.toml`. Confere Git, Node, os CLIs e o login (oferece instalar o que falta), cria as pastas que faltam, instala o plugin, oferece registrar os MCPs do contexto e termina com o `doctor`. |
-| `install` | Gera o plugin **`aidw`** (7 agentes base, skills, comandos, hooks) e instala no Claude Code (CLI e app desktop). Acrescenta ao `~/.claude/settings.json` só as regras do AiDW. Também atualiza Codex e Gemini se já tiverem sido instalados (ou com `--provider gemini\|codex\|all`). |
+| `install` | Gera o plugin **`aidw`** (7 agentes base, skills, comandos, hooks) e o plugin **`aidw-mods`** ([mods](docs/pt-BR/mods.md)) e instala os dois no Claude Code (CLI e app desktop). Acrescenta ao `~/.claude/settings.json` só as regras do AiDW. Também atualiza Codex e Gemini se já tiverem sido instalados (ou com `--provider gemini\|codex\|all`). |
 | `install --provider codex \| gemini` | Opcional. Instala os agentes e skills `aidw-*` para Codex e Antigravity (`~/.codex/agents`, `~/.agents/skills`) ou a extensão no Gemini CLI (`~/.gemini/extensions/aidw/`). |
 | `doctor` | Verifica núcleo, CLIs, login, contexto, variáveis de ambiente, MCPs, pastas e instalação. Não altera nada. |
 
@@ -137,9 +137,9 @@ código, passos manuais, PR), as ações travadas, as dúvidas reais e o que sai
 | `/aidw <modo ou texto>` | `$aidw <modo ou texto>` | A entrada única. Modos: `go`, `fix`, `survey`, `pr-review`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`, `diff` (Claude), `knowledge`, `context` e os que o contexto ativo acrescenta |
 | `/aidw:list` | `$aidw-list` | Lista as demandas abertas, em grupos por de quem é a vez |
 | `/aidw:done` | `$aidw-done` | Fecha a tarefa: grava no contexto o que ela ensinou e faz commit do contexto |
+| `/strip` · `/panel [aba]` · `/metrics` · `/review-tests` | — | Mods: esconder/mostrar a faixa da demanda; abrir os painéis Geral, Métricas e Testes e Review |
 
-O que cada modo faz, e todos os comandos e opções: [docs/pt-BR/commands.md](docs/pt-BR/commands.md). Antes da v4 cada
-modo era um comando próprio (`/aidw:go`, `/aidw:survey`…): agora `/aidw go`, `/aidw survey`…
+O que cada modo faz, e todos os comandos e opções: [docs/pt-BR/commands.md](docs/pt-BR/commands.md).
 
 ### Conversar com o orquestrador
 
@@ -193,15 +193,12 @@ O AiDW define **6 agentes delegados** (`explorer`, `planner`, `coder`, `reviewer
 | `documenter` | README da demanda, Tasks no board e o texto da PR | `fast` (Gemini Hydrogen ou Claude Haiku) · `medium` | `fast` · `medium` |
 
 - Antes de cada delegação, o `aidw.py route` combina os sinais do bloco `Complexity:` (`files`, `systems`, `signals`
-  no `plan-<id>.md`), a `[routing.matrix]` (`orchestrator/config/routing.toml`), o seu perfil local `[execution]`
+  no `plan-<id>.md`), a `[routing.matrix]` (`orchestrator/config/routing.toml`), a política do host
   (`native`, `work`, `personal`, `custom`) e a **régua de famílias** (`config/models.toml`, resolvida para a versão
   mais nova disponível via `aidw.py models`).
-- No perfil **`work`**, Claude é o principal (`planner`, `coder`, `explorer`, `qa`), Gemini é o secundário (`reviewer`
-  e `documenter`, para revisão cruzada e documentação) e Codex entra só se Claude e Gemini falharem.
-- **O orquestrador sempre roda com o modelo e o effort do chat em que é aberto**; famílias só de chat (`fable`,
-  `astra`) nunca são selecionadas para agentes delegados.
+Como o roteamento, a régua de modelos e as sobreposições funcionam: [docs/pt-BR/agents.md](docs/pt-BR/agents.md#modelos-e-roteamento).
 
-Como o roteamento, a régua de modelos e as sobreposições funcionam: [docs/pt-BR/agents.md](docs/pt-BR/agents.md#modelos-e-effort).
+No T3 Code, o chat define os critérios de QA, planeja os testes e conduz os passos manuais com você, coletando evidências. `--role qa` usa `--qa-task plan` por padrão; `plan` e `manual` ficam no chat. DeepSeek Flash High (OpenCode Go) só busca massas autorizadas (`--qa-task data`) e executa verificações automáticas de backend/web (`--qa-task automated`). Nos fluxos de CLI nativo, o comportamento de QA permanece igual.
 
 ### Skills
 
@@ -233,9 +230,7 @@ language = "pt-BR"                  # idioma do chat (BCP-47: "en", "pt-BR"…);
 [workspace]
 project_dirs = ["C:/Repos"]         # onde ficam os seus repositórios
 
-[execution]
-profile = "work"                    # native | work | personal | custom (só nesta máquina)
-providers = ["claude", "gemini", "codex"]
+
 
 [agents.coder]                      # nome de exibição opcional
 name = "Dev"
@@ -275,5 +270,11 @@ No Codex o AiDW não instala nada disso: valem só as aprovações do próprio C
 | [demands-and-worktrees.md](docs/pt-BR/demands-and-worktrees.md) | Pasta da demanda, worktrees, vários repositórios, `/aidw diff`, retomar e limpar |
 | [skills.md](docs/pt-BR/skills.md) | Cada skill, `skills` × `preload`, skills do contexto, escrever uma |
 | [security.md](docs/pt-BR/security.md) | As camadas de proteção, guard entre provedores, trava de privacidade e políticas do núcleo |
+| [mods.md](docs/pt-BR/mods.md) | Os mods do Claude Code (`aidw-mods`): faixa, métricas, travas da delegação pelo `routes.json`, filtro de segredos |
+| [panel.md](docs/pt-BR/panel.md) | O que cada painel mostra e de onde vem cada dado |
 | [claude-and-codex.md](docs/pt-BR/claude-and-codex.md) | T3 Code, Claude Code, Codex CLI, Gemini CLI, Antigravity, execução entre provedores e arquivos gerados |
 | [troubleshooting.md](docs/pt-BR/troubleshooting.md) | Sintomas comuns e como resolver |
+
+## Desenvolvimento e testes
+
+A entrada pública é `aidw.py`; os módulos de implementação ficam em `aidw_core/`, e `aidw_guard.py` continua como hook independente. Os caminhos partem da raiz do repositório, independentemente da pasta atual. Veja [scripts, mapa dos pacotes e comandos de teste](docs/pt-BR/commands.md#scripts-e-testes) para selecionar suítes e saber onde adicionar testes.

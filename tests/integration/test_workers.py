@@ -1,0 +1,110 @@
+"""DeepSeek workers end to end, with a stub `opencode`: the switch, the runs and the move from High to Max."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from support.apply_support import git, make_sandbox, run_aidw
+
+STUB = '''import json, os, sys
+if sys.argv[1] == "models":
+    print("opencode-go/deepseek-v4.1-flash")
+    sys.exit()
+sys.stdin.buffer.read()
+with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as f:
+    f.write(json.dumps({"argv": sys.argv[1:], "config": os.environ["OPENCODE_CONFIG_CONTENT"]}) + "\\n")
+state = os.environ["STUB_STATE"]
+if state == "error":
+    print(json.dumps({"type": "error", "error": {"message": "provider down"}}))
+else:
+    print(json.dumps({"type": "text", "part": {"text": json.dumps({"state": state})}}))
+'''
+
+
+class WorkersTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(prefix="aidw-workers-", ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        self.root = make_sandbox(self.tmp, "claude", "native", "exemplo")
+        self.assertEqual(run_aidw(self.root, "apply").returncode, 0)
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "stub.py").write_text(STUB, encoding="utf-8")
+        if os.name == "nt":
+            (bin_dir / "opencode.cmd").write_text(f'@"{sys.executable}" "%~dp0stub.py" %*\n', encoding="utf-8")
+        else:
+            exe = bin_dir / "opencode"
+            exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{bin_dir}/stub.py" "$@"\n', encoding="utf-8")
+            exe.chmod(0o755)
+        self.log = self.tmp / "stub.log"
+        self.env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "STUB_LOG": str(self.log),
+                    "CLAUDECODE": "1"}
+        self.wt = self.tmp / "repo"
+        self.wt.mkdir()
+        git(self.wt, "init", "-q")
+        (self.wt / "a.txt").write_text("a\n", encoding="utf-8")
+        git(self.wt, "add", "a.txt")
+        git(self.wt, "commit", "-q", "-m", "a")
+        self.demand = self.tmp / "us-1"
+        self.demand.mkdir()
+        (self.demand / "task.md").write_text("do it\n", encoding="utf-8")
+
+    def route(self, role: str = "coder", *extra: str) -> dict:
+        proc = run_aidw(self.root, "route", "--host", "claude-code", "--role", role, "--demand", str(self.demand),
+                        "--json", *extra, env_extra=self.env)
+        return json.loads(proc.stdout)
+
+    def delegate(self, state: str, role: str = "coder", *extra: str) -> tuple[int, dict]:
+        proc = run_aidw(self.root, "delegate", "--provider", "opencode", "--agent", role, "--task",
+                        str(self.demand / "task.md"), "--demand", str(self.demand), "--worktree", str(self.wt), *extra,
+                        env_extra={**self.env, "STUB_STATE": state})
+        return proc.returncode, json.loads(proc.stdout.strip().splitlines()[-1])
+
+    def test_switch_keeps_the_agents(self) -> None:
+        self.assertEqual(self.route()["method"], "native")
+        agents = sorted(p.name for p in (self.root / ".aidw" / "agents").iterdir())
+        proc = run_aidw(self.root, "workers", "deepseek", env_extra=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        for role, method in (("planner", "inline"), ("reviewer", "inline"), ("coder", "cli"), ("explorer", "cli"),
+                             ("documenter", "cli")):
+            self.assertEqual(self.route(role)["method"], method, role)
+        self.assertEqual(sorted(p.name for p in (self.root / ".aidw" / "agents").iterdir()), agents)
+        self.assertIn("deepseek", run_aidw(self.root, "workers").stdout)
+        run_aidw(self.root, "workers", "native")
+        self.assertEqual(self.route()["method"], "native")
+
+    def test_flash_moves_to_max_after_two_failures(self) -> None:
+        run_aidw(self.root, "workers", "deepseek")
+        e1 = ("--delivery", "E1")
+        self.assertIn("flash", self.route("coder", *e1)["model_id"])
+        # another delivery routed in between does not steal E1's route
+        self.route("coder", "--delivery", "E2")
+        code, out = self.delegate("error", "coder", *e1)
+        self.assertEqual((code, out["state"]), (1, "environment_blocked"))
+        self.assertIn("provider down", out["error"])
+        self.assertIn("flash", self.route("coder", *e1)["model_id"])
+        self.assertEqual(self.delegate("implementation_failed", "coder", *e1)[1]["state"], "implementation_failed")
+        third = self.route("coder", *e1, "--kind", "fix")
+        self.assertEqual((third["model_id"], third["effort"], third["worker_failures"], third["escalated"]),
+                         ("opencode-go/deepseek-v4.1-flash", "max", 2, True))
+        self.assertEqual("high", self.route("coder", "--delivery", "E2")["effort"], "E2 did not fail")
+        code, out = self.delegate("implementation_complete", "coder", *e1)
+        self.assertEqual((code, out["model"], out["effort"]), (0, "opencode-go/deepseek-v4.1-flash", "max"))
+        runs = [json.loads(x) for x in self.log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([r["argv"][r["argv"].index("--model") + 1] for r in runs],
+                         ["opencode-go/deepseek-v4.1-flash#high"] * 2 + ["opencode-go/deepseek-v4.1-flash#max"])
+        self.assertTrue(all("--standalone" in r["argv"] for r in runs), "without it the permissions do not apply")
+        self.assertIn("git push *", runs[0]["config"])
+        saved = [json.loads(x) for x in (self.demand / "worker-runs.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(r["failures"], r["limit"]) for r in saved], [(1, 2), (2, 2), (2, 2)],
+                         "a fix that ends well keeps the count until it is accepted")
+        self.assertEqual(list(self.demand.glob("worker-live-*")), [], "the live file ends with the run")
+
+
+if __name__ == "__main__":
+    unittest.main()

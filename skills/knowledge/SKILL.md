@@ -1,6 +1,6 @@
 ---
 name: knowledge
-description: Queries the active context's knowledge base — what the AiDW has already learned about a system, contract, concept, decision or demand — and answers with the notes and the links between them; also corrects or completes a note when the user asks. Use when the user asks what is known about a project, system or topic, or calls `/aidw knowledge`.
+description: Answer from the active context knowledge base or update a note on explicit request. Use for /aidw knowledge and questions about documented decisions, systems or contracts.
 argument-hint: "[topic]"
 aidw: admin
 ---

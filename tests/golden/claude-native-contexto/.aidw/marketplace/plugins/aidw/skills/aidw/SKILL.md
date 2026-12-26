@@ -27,8 +27,8 @@ User request (may be empty): $ARGUMENTS
 | `explain` | `/aidw explain <card(s) or flow> [light]` | Explains a demand or a flow end to end, to understand it or take it over, with the rules and the open questions. Read-only. |
 | `exit` | `/aidw exit` | Leaves orchestrator mode, recording where the demand stopped. |
 | `diff` | `/aidw diff [repo\|exit]` | Moves the session (and the diff panel) to the demand's next repository, or the one named. |
-| `context` | `/aidw context [list \| use <name> \| create]` | Manages the AiDW work contexts (contexts/<name>, each one a private Git repository) |
-| `knowledge` | `/aidw knowledge [topic]` | Queries the active context's knowledge base |
+| `context` | `/aidw context [list \| use <name> \| create]` | List, activate or create an AiDW work context on request, including /aidw context. |
+| `knowledge` | `/aidw knowledge [topic]` | Answer from the active context knowledge base or update a note on explicit request. |
 | `suporte-exemplo` | `/aidw suporte-exemplo <número do chamado>` | Analisa um chamado de suporte de exemplo. |
 
 - **The first word is a mode** of the table (any case): go straight to it; the request is the rest.
@@ -89,38 +89,72 @@ The agents are **native Claude Code subagents** (one per role): call them with t
 - After **every** subagent returns, record it — this appends `metrics.md` (with level and signals) and prints the `header` and `summary` you must show (*SHOWING RESULTS*):
 
 ```
-python "<ROOT>/aidw.py" record --agent <name> [--effort <effort>] --label <label> --demand <demand dir> --state <state> --tokens <subagent_tokens> --tool-uses <tool_uses> --duration-ms <duration_ms>
+python "<ROOT>/aidw.py" record --agent <name> --model <route.model_id> [--effort <route.effort>] [--executed-model <observed ID>] [--executed-effort <observed effort>] --label <label> --demand <demand dir> --state <state> --tokens <subagent_tokens> --tool-uses <tool_uses> --duration-ms <duration_ms>
 ```
 
   `--agent` is the `subagent_type` you used; the numbers are the ones in the Agent result (`subagent_tokens`, `tool_uses`, `duration_ms`). Never estimate.
+- With the `aidw-mods` plugin loaded (Claude Code only, on in orchestrator mode; docs/mods.md):
+  - The record is automatic: the Agent result (or, for a background agent, a note when it finishes) carries `AiDW: delegation recorded…` with the `header` and `summary` to show. Then do **not** run `record` for it; run it yourself only when that line is missing or says the mod could not record.
+  - An Agent call that breaks the delegation rules (missing `route`, `model`/`effort` that disagrees with `route`, a role `route` keeps in the chat or sends to the CLI, disabled/unknown agent, missing folder, a pasted input) comes back denied with `AiDW (delegation lock)` and the reason: fix the call, never work around it.
+  - The AiDW panels (`/panel`, `/metrics`, `/review-tests`) only show the demand: every decision (findings, manual steps, what to publish, PR approval, doubts) is asked and answered in chat.
 - Code exploration: the `explorer` agent (*Agents and effort*), not this chat and not a generic explorer — it knows *Systems* and the policies, writes `exploration-<topic>.md` in the demand folder (the plan and the tickets reuse it) and answers numbered questions with `file:line`. Ask only what the next step needs; one exploration per topic, reused, not repeated.
 
-### In T3 Code
+### Host routing
 
-Once per session in T3 Code, **before the first `route`** (if `<State dir>/t3-capabilities.json` does not exist yet, or whenever `route` prints `[action] T3 Code:` for missing capabilities), call `orchestrator_capabilities` (Claude: `mcp__t3-code__orchestrator_capabilities`) and save the JSON to `<State dir>/t3-capabilities.json` so `aidw.py route` sees live cross-provider catalogs (Gemini/Antigravity, Codex, Claude).
+Always run route before delegation. Its method overrides native instructions. For inline, execute the role in this chat. For cli, use the native host folder workflow and run `python "<ROOT>/aidw.py" delegate --provider opencode --agent <role> --task <task.md> --demand <dir> --worktree <path> [--delivery E1]` in the background (it takes minutes); it records the metrics itself, so do not run `record`. Pass `--delivery` whenever the route had one. The chat plans, reviews, defines QA criteria and guides manual QA. Workers only receive approved tasks. CLI workers have the documentation and browser servers of their role (Context7; Playwright and Chrome DevTools for the coder and the qa, headless and with nobody signed in): the coder checks its own screen and the qa runs the automated UI steps. The board, Figma and screens that need the user's login stay in this chat: put in the task what the worker needs from them. They have no web search: `route --role researcher` answers `native`, a Claude agent on a cheaper model, so call it as a subagent. Commit, push and whatever the policies ask or deny are blocked for them (`denials` in the result): take the proposal to the user. Workers start on DeepSeek Flash High; after consecutive failures on the same delivery (a run in error or without a valid result, or work you sent back) `route` moves to DeepSeek Flash Max by itself. So route again before every run, with the same `--delivery`, and use `--kind fix` whenever you send work back. When `route` warns that Max keeps failing, stop and take it to the user. For Antigravity inline roles read roles/<agent-name>.md in the installed extension. For Codex implementation use a worker with fork_turns=none and the routed model and effort when the installed agent pins a different model. Include its generated role contract and task file.
+On Claude Code with native workers keep native agents. On Codex, Antigravity and T3, planner and reviewer run inline in the current chat, including review rounds; do not spawn them. Read the installed role contract (portable T3: .aidw/t3/agents/<route.agent>.md) and follow its role instructions and output contract.
+On T3 or with DeepSeek CLI workers, for QA use --qa-task plan|manual|data|automated (default plan): plan and manual run in the current chat; data and automated use DeepSeek. All T3 workers use OpenCode Go DeepSeek Flash High. For T3 delegation obtain orchestrator_capabilities and save its JSON to <State dir>/t3-capabilities.json before routing. Call delegate_task with target.providerInstanceId=route.t3_provider and target.model=route.model_id. When effort is supplied set target.options[route.effort_option]=route.effort; otherwise omit options.
 
-When `route` picks a provider **different from this chat** and `method` is `t3`:
+### Working with DeepSeek CLI workers
 
-1. For read-only roles (`planner`, `explorer`, `researcher`, `reviewer`, `qa`, `documenter`), run `python "<ROOT>/aidw.py" guard snapshot --worktree <wt> --demand <demand dir>` before delegating.
-2. Call `delegate_task` (Claude: `mcp__t3-code__delegate_task`) with:
-   - `target`: `{ providerInstanceId: <route.t3_provider>, model: <route.model_id>, options: { <route.effort_option>: <route.effort> } }`
-   - `role`: `review` (reviewer), `research` (explorer, researcher), `test` (qa) or `general` (planner, coder, documenter)
-   - `isolation`: `shared`, `mode`: `async`
-   - `task`: `You are the AiDW agent <name>. Your standing instructions are in <AiDW root>/.aidw/agents/<name>.md — read that file first and follow it; ignore any orchestrator instructions you may have inherited. Task: <task file>. Demand folder: <demand dir>. Worktree: <wt>. Finish with the JSON of your OUTPUT section.` plus the MCP choice.
-3. When it finishes, run `python "<ROOT>/aidw.py" guard check --worktree <wt> --demand <demand dir>` for read-only roles (if `changed: true`, treat the result as `state: "agent_wrote"` → `HUMAN_APPROVAL` and show the diff). Record with `python "<ROOT>/aidw.py" record --agent <name> --provider <route.provider> --model <route.model_id> --effort <route.effort> --host t3 --t3-task <taskId> --demand <demand dir> --label <label> --state <state>` (never estimate tokens).
-4. On failure (missing JSON, provider error, quota), retry once with a named reason on the next available provider of the profile.
+Only when `route` answers `cli`. A worker costs very little and this chat costs a lot: spend the chat on thinking,
+architecture and review, and the workers on everything else. These rules replace "each agent runs once".
 
-**Demand threads in T3 Code:** In T3 Code (host `t3-code`), a code demand (go, fix, pr-review) runs in its own T3 thread, on worktrees T3 creates (the only ones its diff panel shows). Instead of `worktree create`, run `python "<ROOT>/aidw.py" worktree t3-launch --demand <id> --mode <go|fix|pr-review> --repo <main checkout>` (one `--repo` per repository; `--slug`, `--base`, `--base-for <repo folder>=<base>` and `--pr <n>` as in `worktree create`) and act on its answer: `already_here` — this thread is the demand's: `python "<ROOT>/aidw.py" worktree adopt --demand <id>` (again whenever T3 adds a repository) and continue here; `existing_thread` — the demand already has its thread: give the user that link and stop here; `t3_migrate` — the demand has AiDW worktrees from before: ask the user (even when the current step changes no code) and, on yes, run `python "<ROOT>/aidw.py" worktree t3-migrate --demand <id>` (it backs up the uncommitted changes and frees the branch) and launch its JSON instead; otherwise follow any `[action] T3 Code:` it prints for the context project, call `t3_thread_launch` (Claude: `mcp__t3-code__t3_thread_launch`) with its `launch` JSON (the context project's id in `projectId`), give the user the returned `link` and stop working on the demand in this chat. A repository needed later: ask the user to add it in the thread's T3 panel ("Other repositories…") and rerun `adopt`; if that is impossible, `worktree create` (say it will not show in the panel). Always link every `.md` you create or change by its absolute path: it opens in T3 (the demand folder is a tracked folder of the context project).
+- **Use as many workers as the work asks for**, with no fixed number: every one needs its own question or delivery and
+  a clear end. Do not sweep code, write code, gather data or write documents here when a worker can.
+- **Explore wide first:** split the unknowns (one system, flow, contract or hypothesis each) and run the explorers in
+  parallel. Send a second one, blind to the first, on what the plan depends on most; when they disagree, open the code
+  yourself. More rounds are free to ask for: a gap in a report is a reason.
+- **Brief them fully.** Flash does what is written: the goal, `file:line`, the exact change, the criteria it covers, an
+  example in the code to follow, what not to touch, the ready build/test command and what the answer must contain
+  (short, with `file:line`). A result that came out wrong is first a brief to fix, then a retry.
+- **Parallel:** a different `--delivery` for each coder and a different `--label` for each run. One coder at a time per
+  worktree; coders in different repositories run together. A read-only worker (explorer, documenter, qa)
+  next to a running coder gets `--worktree <the repository's main checkout>`, never the coder's worktree: its guard
+  would return `agent_wrote` for the coder's changes. If the provider starts refusing runs, make the wave smaller.
+- **Do not trust the report, check the work.** Read the whole diff of each delivery yourself, against the plan, and
+  confirm the build and tests by their real output. Before your review, send explorers over the diff (callers of what
+  changed, similar places left out, criteria with no code or test): they bring leads and you confirm each one in the
+  code before it becomes a finding.
+- **Done means proven:** every `CA`/`RN` has code and evidence, build and tests pass on the final diff, no kept finding
+  is open and the temporary adjustments are gone. Send back what is missing (`--kind fix`) and check again; the user's
+  approvals stay as they are. What cannot be proven here goes to the user by name, never as done.
 
-### Cross-provider outside T3
+When capabilities or DeepSeek Flash High are unavailable, stop and report the error; never silently switch providers.
+For read-only roles run `python "<ROOT>/aidw.py" guard snapshot --worktree <wt> --demand <demand dir>` before and `python "<ROOT>/aidw.py" guard check --worktree <wt> --demand <demand dir>` after delegation. If changed, stop for HUMAN_APPROVAL and show the diff.
+Give the child its standing instructions, task file, demand and worktree paths and required output. Record actual metrics using `python "<ROOT>/aidw.py" record --agent <name> --provider <route.provider> --model <route.model_id> [--effort <route.effort>] --host t3 --t3-task <taskId> [--executed-model <executedModel>] --demand <demand dir> --label <label> --state <state>`. Use executedModel from the completed task. Omit unconfirmed values. Request options do not confirm execution. Report mismatches from execution in the record result. Never estimate tokens.
 
-When `route` picks another provider and `method` is `executor` (outside T3 Code), run the background executor:
+**Demand threads in T3 Code:** In T3 Code (host `t3-code`), a code demand (go, fix, pr-review) runs in its own T3 thread, on worktrees T3 creates (the only ones its diff panel shows). Instead of `worktree create`, run `python "<ROOT>/aidw.py" worktree t3-launch --demand <id> --mode <go|fix|pr-review> --repo <main checkout>` (one `--repo` per repository; `--slug`, `--base`, `--base-for <repo folder>=<base>` and `--pr <n>` as in `worktree create`) and act on its answer: `already_here` — this thread is the demand's: `python "<ROOT>/aidw.py" worktree adopt --demand <id>` (again whenever T3 adds a repository) and continue here; `existing_thread` — the demand already has its thread: give the user that link and stop here; `t3_migrate` — the demand has AiDW worktrees from before: ask the user (even when the current step changes no code) and, on yes, run `python "<ROOT>/aidw.py" worktree t3-migrate --demand <id>` (it backs up the uncommitted changes and frees the branch) and launch its JSON instead; otherwise follow any `[action] T3 Code:` it prints for the context project, call `t3_thread_launch` (Claude: `mcp__t3-code__t3_thread_launch`) with its `launch` JSON (the context project's id in `projectId`), give the user the returned `link` and stop working on the demand in this chat. A repository needed later: ask the user to add it in the thread's T3 panel ("Other repositories…") and rerun `adopt`; if unavailable, report the blocker without creating a separate worktree. Always link every `.md` you create or change by its absolute path: it opens in T3 (the demand folder is a tracked folder of the context project).
 
-```
-python "<ROOT>/aidw.py" delegate --provider <route.provider> --agent <name> --model <route.model_id> --effort <route.effort> --task <task file> --demand <demand dir> [--worktree <wt>] [--label <label>]
-```
+## SDD delivery contract
 
-It enforces read-only sandboxing (`--approval-mode plan` on Gemini, `read-only` on Codex, denied edit tools on Claude), runs the worktree guard when `--worktree` is given, and records `metrics.md` automatically.
+Assume the worker has no chat history. For implementation, identify one approved delivery and its CA/RN IDs,
+the absolute plan or fix-task path, worktree, base revision and output path. Verify the referenced files are
+accessible to the worker. The delivery must specify expected behavior, interfaces, architectural decisions,
+write scope and exclusions, inputs and outputs, invariants, rule precedence and a boundary example with its
+expected result. Name exact verification commands and observable outcomes. Mark irrelevant fields with a reason.
+Use the approved plan directly. The chat owns architectural decisions and resolves conflicts before dispatch.
+Leave local implementation details to the coder.
+
+On resume, check the current diff and recorded decisions before assigning remaining work. If code contradicts
+the plan, require `implementation_has_open_questions` with the conflicting CA/RN, file and evidence. Resolve
+factual gaps through exploration. Return scope or contract changes for approval before resuming.
+
+Review the actual diff against each assigned criterion, including new files and regression risks. Distinguish
+verified, failed and untested criteria. Check the boundary example and preserved behavior against actual
+evidence. Missing evidence is unverified. A successful build alone cannot prove behavior. For a correction, pass
+the retained finding or failed step, reproduction, expected result and evidence. Recheck the fix and affected
+behavior. For another author's PR, use the PR review workflow without creating a delivery or assigning fixes.
 
 ## Skills
 

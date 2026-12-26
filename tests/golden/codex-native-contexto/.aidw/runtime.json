@@ -10,8 +10,8 @@
       "name": "orchestrator",
       "display": "Orchestrator",
       "enabled": true,
-      "model": "gpt-6-sol",
-      "model_id": "gpt-6-sol",
+      "model": "gpt-6-2-sol",
+      "model_id": "gpt-6.2-sol",
       "effort": "medium",
       "skills": [
         "to-spec",
@@ -26,8 +26,8 @@
       "name": "planner",
       "display": "Planner",
       "enabled": true,
-      "model": "gpt-5-6-terra",
-      "model_id": "gpt-5.6-terra",
+      "model": "gpt-6-1-terra",
+      "model_id": "gpt-6.1-terra",
       "effort": "high",
       "skills": [
         "to-spec",
@@ -48,8 +48,8 @@
       "name": "explorer",
       "display": "Explorer",
       "enabled": true,
-      "model": "gpt-5-6-luna",
-      "model_id": "gpt-5.6-luna",
+      "model": "gpt-6-luna",
+      "model_id": "gpt-6-luna",
       "effort": "low",
       "skills": [
         "database-safe"
@@ -67,8 +67,8 @@
       "name": "researcher",
       "display": "Researcher",
       "enabled": true,
-      "model": "gpt-5-6-terra",
-      "model_id": "gpt-5.6-terra",
+      "model": "gpt-6-1-terra",
+      "model_id": "gpt-6.1-terra",
       "effort": "medium",
       "skills": [],
       "preload": [],
@@ -84,8 +84,8 @@
       "name": "coder",
       "display": "Coder",
       "enabled": true,
-      "model": "gpt-5-6-terra",
-      "model_id": "gpt-5.6-terra",
+      "model": "gpt-6-1-terra",
+      "model_id": "gpt-6.1-terra",
       "effort": "high",
       "skills": [
         "prepare-worktree",
@@ -109,8 +109,8 @@
       "name": "reviewer",
       "display": "Reviewer",
       "enabled": true,
-      "model": "gpt-5-6-terra",
-      "model_id": "gpt-5.6-terra",
+      "model": "gpt-6-1-terra",
+      "model_id": "gpt-6.1-terra",
       "effort": "high",
       "skills": [
         "code-review",
@@ -133,8 +133,8 @@
       "name": "qa",
       "display": "QA",
       "enabled": true,
-      "model": "gpt-5-6-terra",
-      "model_id": "gpt-5.6-terra",
+      "model": "gpt-6-1-terra",
+      "model_id": "gpt-6.1-terra",
       "effort": "medium",
       "skills": [
         "database-safe"
@@ -155,8 +155,8 @@
       "name": "documenter",
       "display": "Documenter",
       "enabled": true,
-      "model": "gpt-5-6-luna",
-      "model_id": "gpt-5.6-luna",
+      "model": "gpt-6-luna",
+      "model_id": "gpt-6-luna",
       "effort": "medium",
       "skills": [],
       "preload": [],
@@ -328,5 +328,6 @@
       }
     }
   },
+  "panel": true,
   "external_steps": []
 }

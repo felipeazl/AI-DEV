@@ -52,6 +52,8 @@ verified premises, current and desired behavior, the card's acceptance criteria 
 the **deliveries** `E1`, `E2`… Each delivery is what one coder finishes in one pass: the files and what changes in each,
 the criteria it covers, the code tests it needs, the repository docs it makes stale, and the build. In **fix mode** it
 applies the adjustments you asked for. If it needs code it does not know, it returns `plan_needs_exploration`.
+A premise it could not confirm and that can change what a user can do (a limit, a configuration value) comes to you as a
+question before the approval, with the effect if the real value is lower and if it is higher.
 
 **Coder** — implements **one delivery at a time** in the worktree, follows the project's conventions, runs only the
 plan's build and test commands, reviews its own diff and saves the patch. On an environment block it reports the exact
@@ -67,14 +69,10 @@ whose trigger appears in the diff. Reviewing the fix of an **escape** (a bug QA 
 asked for), it also drafts a *checklist candidate* for `/aidw:done`. In **PR mode** (someone else's PR) each finding worth telling
 the author comes with a draft comment; it never comments, approves or completes a PR.
 
-**QA** — two moments:
-1. **Script and data** (`plan` mode, in parallel with the coder): `test-script-<id>.md` with each `CA`/`RN`, steps,
-   expected result, evidence and how to prove it (`auto-api`, `auto-browser`, `auto-suite` or `manual`), and the test
-   data, listing under *Approvals* what must be created or changed.
-2. **Test** (`test` mode, after your code review): checks the script against the final diff, runs the approved writes
-   and the automatic steps and marks ✅/❌ with evidence. Manual steps are left for you and the orchestrator. A browser
-   step it cannot run because no browser connects becomes `manual` with the note `browser_unavailable`, so a new qa can
-   run it once you connect the browser.
+**QA** — the chat defines criteria, plans tests, and conducts manual steps with you, collecting evidence. In T3 Code,
+`--role qa` defaults to `--qa-task plan`; `plan` and `manual` run in chat. DeepSeek is used only for authorized test data
+search (`--qa-task data`) and automated backend/web checks (`--qa-task automated`). In native CLI workflows, QA behavior
+is unchanged.
 
 **Documenter** — after the plan approval, writes the demand's README (`readme-<id>.md`: what the card delivers, in
 plain words, without the plan's technical detail or your decisions), attaches it to the card when the context says
@@ -84,10 +82,13 @@ orchestrator commits, pushes, opens the PR and swaps the README on the card with
 (`/aidw investigate`, `/aidw card`) it drafts a User Story or technical debt, created only with your OK of the
 fields.
 
-## Models and effort
+## Models and routing
 
-AiDW routes **every delegation dynamically** with `aidw.py route` before spawning the agent. Each role has a
-complexity matrix, optional floors, a model family ruler per provider and a local execution profile.
+In T3 the chat plans, reviews, defines QA criteria and guides manual testing. Search, research, documentation, implementation, test data and automation use DeepSeek Flash through OpenCode Go with `variant=high`. Missing support stops delegation. In Codex and Antigravity the chat plans and reviews. Codex routes implementation to Luna, Terra or Sol by increasing complexity. Antigravity uses Helium at medium or high. Claude Code keeps its native agents.
+
+In Claude, `python aidw.py workers deepseek` keeps these agents installed but unused: the chat plans and reviews, and DeepSeek does the rest through the OpenCode CLI ([commands.md](commands.md)). In this mode the orchestrator uses as many workers as the work asks for (parallel explorers, one coder per worktree), reads every diff itself and only calls a demand done when each criterion has evidence.
+
+Native hosts use the chat provider and the matrix below. In Claude, the `aidw-mods` lock checks `routes.json` and rejects a `model` you did not ask for.
 
 | Role | Light | Standard | Complex | Floor |
 |---|---|---|---|---|
@@ -100,77 +101,6 @@ complexity matrix, optional floors, a model family ruler per provider and a loca
 | `reviewer` (fix / trivial) | `mid` · low | `mid` · medium | `mid` · medium | — |
 | `qa` | `mid` · medium | `mid` · medium | `mid` · high | — |
 | `documenter` | `fast` · medium | `fast` · medium | `fast` · medium | — |
-
-### How `aidw.py route` decides
-
-1. **Complexity level (`light | standard | complex`):** computed from the delivery's structured `- Complexity: files=<N>,
-   systems=<N>, signals=[...]` block (written by `planner` in `plan-<id>.md`), card type, survey SP and round. High-risk
-   signals (`contract`, `migration`, `sql_write`, `concurrency`, `performance`, `auth`, `legacy_no_tests`) raise the level.
-   The orchestrator can raise **at most one level** with `--raise-to` and a named `--reason`, and can never lower it or
-   drop below a floor.
-2. **Execution profile & provider:** reads `[execution] profile` and `providers` from `aidw.config.toml`:
-   - `native`: uses the chat's provider for every role.
-   - `work`: primary **Claude** (`planner`, `coder`, `explorer`, `qa`), secondary **Gemini** (`reviewer`, `documenter`, `researcher`),
-     and **Codex** fallback only if both Claude and Gemini fail. Keeps round-1 provider stickiness on re-reviews.
-   - `personal`: **Codex** primary, **Gemini** (`reviewer`, `documenter`, `researcher`); **never Claude**.
-   - `custom`: reads explicit per-role lists from `[routing]` in `aidw.config.toml`.
-3. **Model family ruler (`config/models.toml` + `aidw.py models`):** resolves each tier to the newest model version of that
-   family available in the live catalog (or `t3-capabilities.json`). Chat-only families (`fable`, `astra`) are **never**
-   picked for agents. `aidw.py route` writes the decision into `<demand>/routes.json`.
-
-**The orchestrator runs with the model and effort of the chat it is opened in — `[agents.orchestrator]` only sets
-the recommendation shown in the Runtime section.**
-
-### Where the defaults live
-
-| What | Where |
-|---|---|
-| Complexity matrix (`light`/`standard`/`complex`), `floor` and `[rules]` | `[routing.matrix.<role>]` in `orchestrator/config/routing.toml` |
-| Role defaults (`enabled`, `model` tier, `effort`) | `DEFAULT_AGENTS` in `aidw.py` |
-| Provider family ruler (`top`/`mid`/`fast`, `chat_only`) and catalog | `[providers.<p>]` and `[models.*]` in `config/models.toml` |
-| Your local profile, model ruler overrides and agent names | `[execution]`, `[routing]`, `[models.<p>]`, `[agents.<role>]` in `aidw.config.toml` |
-| A team's overrides of rules and routing matrix | `contexts/<name>/routing.toml` (merged on top of the core file) |
-
-`python aidw.py status --agents` prints the resolved base agents, and `python aidw.py route --session` shows the active
-session's routed provider, model, tier and method per role.
-
-### Change model and effort
-
-**By profile (recommended)** — set `[execution]` in `aidw.config.toml` (`work`, `personal`, `native` or `custom`), then
-run `python aidw.py install` and open a new chat.
-
-**Per-role override** — in `aidw.config.toml`, then `python aidw.py install`:
-
-```toml
-[agents.coder]
-model = "opus"            # a key of config/models.toml; without it, `aidw.py route` selects by tier
-effort = "medium"         # overrides default effort
-
-[routing]
-reviewer = ["gemini", "claude", "codex", "chat"]   # custom provider priority for one role
-```
-
-**When a provider ships a new model family** — `aidw.py models` warns and shows how to assign it in `[models.<p>]`
-inside `aidw.config.toml` (`top = "<family>"`, `mid = ...`, `fast = ...`, or `chat_only = [...]`).
-
-**The orchestrator** — pick the model and effort in the chat itself (Claude Code's model picker or `/model`).
-
-**For one task** — tell the orchestrator ("use Opus for the coder on this ticket"). It passes `model` in that
-delegation only because you asked.
-
-### Model family equivalence
-
-`config/models.toml` uses Claude as the reference ruler and maps each tier to equivalent families across providers:
-
-| Tier | Claude (`claude`) | Gemini (`gemini`) | Codex (`codex`) |
-|---|---|---|---|
-| `top` | `opus` | `carbon` | `sol` |
-| `mid` | `sonnet` | `neon` | `terra` |
-| `fast` | `haiku` | `hydrogen` | `luna` |
-| `chat_only` (orchestrator only) | `fable` | — | `astra` |
-
-On Claude, `model_id` is the self-resolving alias (`opus`, `sonnet`, `haiku`). On Codex and Gemini, `aidw.py models`
-picks the newest version matching the family from `~/.codex/models_cache.json`, `~/.gemini/`, or `state/t3-capabilities.json`.
 
 ## Output contract
 
@@ -213,8 +143,13 @@ options. `approvals`: locked actions proposed (exact command or text) for the or
 6. The role's skills (core and context); the `preload` ones come already loaded.
 7. The language rule: reports are written in the context's language.
 
-At delegation time the orchestrator passes only paths: the plan and the delivery, the previous report, a short task
-file when there is one. The less an agent has to search, the less it spends.
+Each agent starts without chat history. For implementation, the orchestrator identifies one approved delivery,
+its CA/RN IDs, worktree, base revision, plan and output paths. The plan specifies interfaces, decisions, boundaries,
+commands and expected results. Dependent deliveries and changes to shared files run sequentially.
+
+If the code contradicts the plan, the agent returns `implementation_has_open_questions` with evidence and a question.
+Only implemented criteria belong in `covers`. In `notes`, the agent links each criterion to changes, tests and
+pending checks. Manual checks await the user's evidence.
 
 ## Turn agents on and off
 
@@ -232,7 +167,7 @@ Names that collide with the CLI's own agents (`plan`, `explore`, `default`, `gen
 1. `agents/<role>/AGENT.md` with frontmatter `tools` and `description`, and the sections ROLE, INPUT, PROCESS, OUTPUT
    (with its `state` values) and RULES.
 2. The new states in `[rules]` of `orchestrator/config/routing.toml`.
-3. The role in `DEFAULT_AGENTS`, `DEFAULT_NAMES`, `DELEGATED_ROLES`, `PROFILE_PREFERENCES` and `RUN_PROFILE` in `aidw.py`.
+3. The role in `DEFAULT_AGENTS`, `DEFAULT_NAMES`, `DELEGATED_ROLES`, `RUN_PROFILE` in `aidw.py`.
 4. Its complexity matrix in `[routing.matrix.<role>]` of `orchestrator/config/routing.toml`.
 5. `[agents.<role>]` in `aidw.config.example.toml` and, if needed, the MCPs in `config/mcp.toml`.
 6. `python tests/run.py` and `python aidw.py install`.

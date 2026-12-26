@@ -44,7 +44,7 @@ A workflow skill is valid **only inside a demand** run by the orchestrator; its 
 
 | Skill | Used by | What it does |
 |---|---|---|
-| `to-spec` | planner (preloaded) | Checks existing work, starts from the exploration reports, inspects dependencies, describes current behavior from the code and writes the spec-driven plan with deliveries `E1…`, self-contained for the coder |
+| `to-spec` | orchestrator, planner (preloaded for planner) | Checks existing work, starts from the exploration reports, inspects dependencies, describes current behavior from the code and writes the spec-driven plan with deliveries `E1…`, self-contained for the coder |
 | `verify-premise` | orchestrator, planner, reviewer | Before accepting "it can't be fixed here", "this covers every case", "it's the repo's convention", "that value never happens": first-hand evidence, or the premise falls |
 | `prepare-worktree` | orchestrator, coder | Creates, inspects and removes the demand's worktree with `aidw.py worktree`: right base, branch, junctions, registry; also the read-only worktree of someone else's PR |
 | `code-review` | reviewer (preloaded) | One-pass review against the plan — quality, bugs with a failure scenario, security with an attack path —, findings with stable IDs, severity, category and a keep/discard recommendation. Runs only the context checklist items whose trigger appears in the diff; on the fix of an escape (a bug QA returned), drafts a checklist candidate |

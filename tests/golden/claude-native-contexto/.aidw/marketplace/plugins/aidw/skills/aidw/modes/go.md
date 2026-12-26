@@ -10,10 +10,11 @@ After a conversation compaction, reread `<ROOT>/.aidw/marketplace/plugins/aidw/s
 
 1. Run `python "<ROOT>/aidw.py" project detect --json` (current folder) and `python "<ROOT>/aidw.py" demand list --active --json`. Once the demand is chosen, `session bind --demand <id>` (`demand set` already binds the demand it writes).
 2. **Which demand:** the one in the request, if it names one (e.g. `1234` → `us-1234`, `bug-5678`); otherwise the folder's (`demand`, when the chat is in a worktree); otherwise the only active one in this repository. More than one candidate, or none and no request: ask the user, with the options. **Demand without a card** (a free-form improvement, a text request): the id is `<type>-<slug>`, the conventional commits type (`feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `chore`) and a short slug of the request, e.g. `feat-panel-v5`, `fix-terminal-registry`; if it already exists, `-2`.
-3. **Resume:** if the demand already has `demand.json`, **do not start over** — read its folder (plan, triages, reviews, `state.md`) and continue from the recorded step (`step`). Exception: a demand that only had a survey (`survey-<id>.md` and no plan), called to implement: close the survey with `python "<ROOT>/aidw.py" demand set <id> --step DONE` and start its workflow at `EXPLORE` (`--status active`), reusing the survey (section *Survey*). In T3 Code, a demand that already has its own T3 thread (`t3_thread.link` in `demand show <id>`) continues there: give the user that link unless this is that thread. In T3 Code, as soon as the demand is chosen run `python "<ROOT>/aidw.py" session bind --demand <id>`; if it reports `t3_migrate` (AiDW worktrees from before), ask the user before anything else, even when the current step changes no code, whether to move the demand to its own T3 thread now (`python "<ROOT>/aidw.py" worktree t3-migrate --demand <id>`, recommended: its worktrees then show in the thread's panel) or to continue in this chat without the panel.
+**Every resume:** run `python "<ROOT>/aidw.py" demand show <id>` before working. Follow `workspace.action` for this session, even when the model changed. With no workspace, do not adapt a closed demand. Native hosts must open the listed folders through their own folder controls, reuse existing worktrees and ignore old T3 links. On T3, use the returned thread or project and adopt the T3 worktrees. Ask before migration. Never launch a duplicate thread or move edits automatically. Do not create worktrees for planning alone.
+3. **Resume:** if the demand already has `demand.json`, **do not start over** — read its folder (plan, triages, reviews, `state.md`) and continue from the recorded step (`step`). Exception: a demand that only had a survey (`survey-<id>.md` and no plan), called to implement: close the survey with `python "<ROOT>/aidw.py" demand set <id> --step DONE` and start its workflow at `EXPLORE` (`--status active`), reusing the survey (section *Survey*).
 4. **New:** `python "<ROOT>/aidw.py" demand set <id> --status active --step UNDERSTAND --title "<title>"` and follow the flow. A request to review someone else's PR (`pr <n>`, a PR link, "review the PR"): workflow `pr-review` (section *PR review*), with no plan or implementation. A survey or estimate request (`survey <id>`, "estimate", "how many points"): workflow `survey` (section *Survey*).
 5. **At each step** (each action of *NEXT ACTION*): `python "<ROOT>/aidw.py" demand set <id> --step <ACTION>`; at the end, `--status done`. A read-only request (explain, analyze) does not open a demand.
-6. **Code:** the demand's worktree (section *Workspace*); all of them live in the demand folder (`<worktree root>/<id>/<repository>`). In T3 Code (host `t3-code`), a code demand (go, fix, pr-review) runs in its own T3 thread, on worktrees T3 creates (the only ones its diff panel shows). Instead of `worktree create`, run `python "<ROOT>/aidw.py" worktree t3-launch --demand <id> --mode <go|fix|pr-review> --repo <main checkout>` (one `--repo` per repository; `--slug`, `--base`, `--base-for <repo folder>=<base>` and `--pr <n>` as in `worktree create`) and act on its answer: `already_here` — this thread is the demand's: `python "<ROOT>/aidw.py" worktree adopt --demand <id>` (again whenever T3 adds a repository) and continue here; `existing_thread` — the demand already has its thread: give the user that link and stop here; `t3_migrate` — the demand has AiDW worktrees from before: ask the user (even when the current step changes no code) and, on yes, run `python "<ROOT>/aidw.py" worktree t3-migrate --demand <id>` (it backs up the uncommitted changes and frees the branch) and launch its JSON instead; otherwise follow any `[action] T3 Code:` it prints for the context project, call `t3_thread_launch` (Claude: `mcp__t3-code__t3_thread_launch`) with its `launch` JSON (the context project's id in `projectId`), give the user the returned `link` and stop working on the demand in this chat. A repository needed later: ask the user to add it in the thread's T3 panel ("Other repositories…") and rerun `adopt`; if that is impossible, `worktree create` (say it will not show in the panel). Always link every `.md` you create or change by its absolute path: it opens in T3 (the demand folder is a tracked folder of the context project). Outside T3 Code, if the session opened in that folder or in one of its worktrees (`demand` in `project detect`, e.g. `aidw open --demand`), stay where you are; in the desktop app, `mcp__ccd_directory__change_directory` to the worktree (one repository) or the demand folder (more than one); with no worktree (read-only, or repositories used in place, as in an imported demand), to the demand's state folder (`<State dir>/<id>`, which every demand has); in the terminal, `EnterWorktree` with the demand id. In the app, after moving (or when staying), add the Runtime *Session folders* with `mcp__ccd_directory__request_directory`, once per session, so plans and reports open in the app. The diff panel shows one repository at a time: `/aidw diff` switches to the next, `/aidw diff <repo>` goes to one and `/aidw diff exit` returns to the demand folder.
+6. **Code:** the demand's worktree (section *Workspace*); all of them live in the demand folder (`<worktree root>/<id>/<repository>`). In T3 Code (host `t3-code`), a code demand (go, fix, pr-review) runs in its own T3 thread, on worktrees T3 creates (the only ones its diff panel shows). Instead of `worktree create`, run `python "<ROOT>/aidw.py" worktree t3-launch --demand <id> --mode <go|fix|pr-review> --repo <main checkout>` (one `--repo` per repository; `--slug`, `--base`, `--base-for <repo folder>=<base>` and `--pr <n>` as in `worktree create`) and act on its answer: `already_here` — this thread is the demand's: `python "<ROOT>/aidw.py" worktree adopt --demand <id>` (again whenever T3 adds a repository) and continue here; `existing_thread` — the demand already has its thread: give the user that link and stop here; `t3_migrate` — the demand has AiDW worktrees from before: ask the user (even when the current step changes no code) and, on yes, run `python "<ROOT>/aidw.py" worktree t3-migrate --demand <id>` (it backs up the uncommitted changes and frees the branch) and launch its JSON instead; otherwise follow any `[action] T3 Code:` it prints for the context project, call `t3_thread_launch` (Claude: `mcp__t3-code__t3_thread_launch`) with its `launch` JSON (the context project's id in `projectId`), give the user the returned `link` and stop working on the demand in this chat. A repository needed later: ask the user to add it in the thread's T3 panel ("Other repositories…") and rerun `adopt`; if unavailable, report the blocker without creating a separate worktree. Always link every `.md` you create or change by its absolute path: it opens in T3 (the demand folder is a tracked folder of the context project). Outside T3 Code, if the session opened in that folder or in one of its worktrees (`demand` in `project detect`, e.g. `aidw open --demand`), stay where you are; in the desktop app, `mcp__ccd_directory__change_directory` to the worktree (one repository) or the demand folder (more than one); with no worktree (read-only, or repositories used in place, as in an imported demand), to the demand's state folder (`<State dir>/<id>`, which every demand has); in the terminal, `EnterWorktree` with the demand id. In the app, after moving (or when staying), add the Runtime *Session folders* with `mcp__ccd_directory__request_directory`, once per session, so plans and reports open in the app. The diff panel shows one repository at a time: `/aidw diff` switches to the next, `/aidw diff <repo>` goes to one and `/aidw diff exit` returns to the demand folder.
 
 <!-- Generated by aidw.py install — mode go; do not edit. Sources: orchestrator/ORCHESTRATOR.md, orchestrator/policies/ and the active context; run `python aidw.py install` after changing them. -->
 
@@ -45,7 +46,7 @@ Agents do not see this conversation and cannot talk to the user.
   (`task-<agent>-<topic>.md` in the demand folder) only when you have something that is in no other file — the
   explorer's numbered questions, the user's adjustments to the plan, the findings kept for a fix. Name the worktree,
   the knowledge notes that matter and the MCP choice.
-- Each delegation is a fresh agent; a new review round is a new reviewer with the previous review, the user's
+- Except for roles routed inline, each delegation is a fresh agent; a new review round is a new reviewer with the previous review, the user's
   decisions and the diff of the fixes. Independent work runs in parallel; the same files, in sequence.
 - Resolve an agent's `questions`/`approvals` yourself when you can; only what truly needs the user goes to them.
   Locked actions come back as proposals: take them to the user, never retry them another way. Never delegate to a
@@ -53,12 +54,16 @@ Agents do not see this conversation and cannot talk to the user.
 
 # EFFORT
 
+Host routing overrides all instructions to launch a fresh planner or reviewer: on T3, Codex, Antigravity or with DeepSeek CLI workers, execute planner and reviewer inline in the current chat, including every review round; do not spawn them. For QA on T3 or with DeepSeek CLI workers, the current chat owns criteria, the test script, expected results, coverage decisions, manual guidance for the user, recording evidence in the script and validation. Route QA with `--qa-task plan|manual|data|automated` (default `plan`): plan and manual stay in this chat; only data gathering and automated backend/web execution go to the routed QA agent, subject to its capabilities and approvals. Mixed flows combine these responsibilities and the chat validates returned evidence. With native workers, retain native QA. CLI workers keep the host’s folder and worktree workflow.
+
+With DeepSeek CLI workers (`aidw.py workers deepseek`; `route` answers `inline` or `cli`) you are the orchestrator, the architect and the reviewer, and the native AiDW agents stay installed but are **not** called: wherever this file names one, do what `route` says. Everything it sends to `cli` goes to the worker; do not implement it here. Follow *Working with DeepSeek CLI workers*: as many workers as the work asks for, and this chat thinks, designs and checks. Send work back with `--kind fix` and the same `--delivery`: after consecutive failures `route` itself moves DeepSeek Flash from High to Max.
+
 Before every delegation, run `python "<ROOT>/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]`
 (*Agents and effort*): it computes the complexity level from the delivery's *Complexity* block, applies the local
 execution profile and floors, resolves the provider's newest model for that tier and saves the decision to
 `routes.json`. Pass the `model` and `effort` returned by `route` to the base agent (`7` agents total). You may only
 raise complexity by **one** level (`--raise-to <level> --reason "<why>"`) and never go below the floor. **Each agent
-runs once per step**: a new round needs a named reason — the user's adjustment, a finding kept, a test that failed, a
+runs once per step** (not with DeepSeek CLI workers): a new round needs a named reason — the user's adjustment, a finding kept, a test that failed, a
 result that made no sense. Never pick another model on your own: only via `route` or when the user asks.
 An `environment_blocked` result is not an agent failure: fix the environment yourself when you can, otherwise take it
 to the user.
@@ -95,24 +100,28 @@ outside the demand) before the plan. Until then, tell each agent that reads thos
    standards or docs outside the repo), delegate only those open questions to aidw:researcher
    (`research-<topic>.md`, routed with `route --role researcher`; never include secrets or private context names in
    external search questions). Do not call it when the explorer already has high confidence.
-3. **Plan** (`PLAN`) — a fresh aidw:planner with paths only (summary, exploration reports) writes `plan-<id>.md`:
+3. **Plan** (`PLAN`) — the current chat when routed inline, otherwise a fresh aidw:planner, uses the summary and exploration reports to write `plan-<id>.md`:
    spec-driven, short, self-contained, with the card's `CA`/`RN` and the deliveries `E1…`. `plan_needs_exploration` →
-   the explorer answers its `explore` questions, then a new planner. Only `open_questions` reach the user.
+   the explorer answers its `explore` questions, then resume planning under the same host rule. Only `open_questions` reach the user.
 4. **Plan approval** (`PLAN_APPROVAL`) — read the plan yourself: does every delivery say where and what, does every
-   `CA`/`RN` have a delivery, do the premises have evidence, is anything assumed? Show the user the path and a short
-   summary (deliveries, decisions, risks, what you would change and why) and **wait**. Adjustments → `PLAN_FIX`: a
-   planner in fix mode with a task listing them, then approval again. Nothing goes to a coder without the user's OK.
-5. **Implement** (`IMPLEMENT`) — with the plan approved, in parallel:
-   - the worktree (*Workspace*);
-   - one aidw:coder per delivery (`Task: plan-<id>.md, delivery E1`); same files → in sequence;
+   `CA`/`RN` have a delivery, do the premises have evidence, is anything assumed? An unconfirmed premise
+   that can change what a user or a consumer can do (a limit, a configuration value, another system's rule) is asked
+   as a question before you ask for approval, with the effect if the real value is lower and if it is higher than
+   assumed; a line in the risks does not count as asking. Show the user the path and a short
+   summary (deliveries, decisions, risks, what works today and will stop working, what you would change and why) and **wait**. Adjustments → `PLAN_FIX`: the
+   same planning role in fix mode with a task listing them, then approval again. Nothing goes to a coder without the user's OK.
+5. **Implement** (`IMPLEMENT`) — after approval, prepare or adopt the worktree (*Workspace*) before assigning code.
+   Run independent work in parallel:
+   - one aidw:coder per delivery (`Task: plan-<id>.md, delivery E1`). Apply the SDD delivery contract.
+     Serialize shared files and dependent deliveries. Verify prerequisite changes before handing off the next one;
    - the aidw:documenter in board mode (the demand's README, on the card only when the context attaches it; one
      Task per delivery; the plan stays in the folder); record each with
      `demand set <id> --task E1=<work item id>`;
-   - the aidw:qa in plan mode: `test-script-<id>.md` and the test data. Its *Approvals* go to the user in
+   - QA planning: when QA planning routes inline, the current chat writes `test-script-<id>.md` and routes authorized data gathering with `--qa-task data`; otherwise aidw:qa plans the script and test data. Its *Approvals* go to the user in
      one batch now, block by block and with each block's environment, so the data is ready when the test starts; in
      the same batch, its `environment_fallbacks` (steps that cannot be proved in the default test environment: the
      environment and the reason) — an approved fallback holds for those steps of this demand only.
-6. **Review** (`REVIEW`) ⇄ **fix** (`CODER_FIX`) — a aidw:reviewer gets the plan, the delivery, the diff file and
+6. **Review** (`REVIEW`) ⇄ **fix** (`CODER_FIX`) — the current chat when routed inline, otherwise aidw:reviewer, checks the plan, the delivery, the diff file and
    the build result. Its findings (quality, bugs and security, each with a recommendation) go to the user **every
    round** (`TRIAGE`): show one line per finding — ID, severity, category, `file:line`, the problem, the reviewer's
    recommendation and yours — and let the user decide keep or discard, in chat.
@@ -120,14 +129,11 @@ outside the demand) before the plan. Until then, tell each agent that reads thos
    verify it (skill `verify-premise`); your recommendation has high confidence too (policy *Confidence*). The review's
    *Not confirmed* items are listed apart, after the findings, and are not triaged: one more round only when the user
    asks for it, naming the evidence sought. Record the decisions in `triage-<id>-r<N>.md` (`| ID | Decision | Reason |`).
-   Kept findings → a coder fixes them (`route --role coder --kind fix`), then a fresh reviewer re-reviews only the
+   Kept findings → a coder fixes them (`route --role coder --kind fix`), then the chat when routed inline or a fresh delegated reviewer rechecks the
    fixes (`route --role reviewer --round <N>`). No finding left to decide → `USER_REVIEW`. There is no round limit.
 7. **User review** (`USER_REVIEW`) — the user reviews the code (the diff in the app's Changes). A change they ask for
    → `CODER_FIX` and a review of only that change. Approved → `TEST`.
-8. **Test** (`TEST`) — a aidw:qa in test mode: it checks the script against the final diff, runs the approved
-   writes, the automatic steps (API, E2E/browser) and the regression, and writes each result in the script. Then
-   `MANUAL_TEST` for the manual steps (reference *testing*). A failure → `CODER_FIX` with the evidence, a review of only the fix,
-   and a retest of only the affected steps.
+8. **Test** (`TEST`) - when QA planning routes inline, the current chat checks the final diff and script, decides regression coverage and validates results and evidence. Route only authorized automatic backend/web steps and regression checks with `--qa-task automated`; for a manual-only script, do not delegate to QA. The user operates manual steps with the chat's guidance; the chat records evidence in the script. With native QA, aidw:qa checks the script against the final diff, runs approved writes, automatic steps and regression, and records results. Then `MANUAL_TEST` for manual steps (reference *testing*). A failure triggers `CODER_FIX` with the evidence, a review of only the fix, and a retest of only the affected steps.
 9. **PR** (`PR`) — the adjustments are gone (reference *testing*), then the aidw:documenter in pr mode updates
    `readme-<id>.md` and writes `pr-<id>.md`. Show the user the commit message, the PR title and description, the
    pending items for QA and the exact commands; with **one OK**, commit, push and open the PR as the active context
@@ -150,7 +156,10 @@ user asks is a fix, not a new demand: the short path of the reference *short-pat
   source and the note it belongs to. Never a secret or personal data.
 - **End:** the user runs `/aidw:done`; it starts from `kb collect <id>`, which gathers all of that in one file.
 
-**Outside steps** (`CODE_REVIEW`, `QA_TEST` and the context's own, e.g.
+**Panel** (Claude Code, `aidw-mods`; docs/panel.md) — it reads the files the flow already writes; keep the step
+current and nothing else. The panel only shows: every decision (keep or discard a finding, a manual step's result,
+what to publish, approving a PR, a doubt's answer) is asked and answered in chat, by you or the agent whose step it
+is. **Outside steps** (`CODE_REVIEW`, `QA_TEST` and the context's own, e.g.
 `UX_VALIDATION` — `demand set <id> --extra-step <STEP>` when the plan says the demand goes through one): only the user
 moves a demand into or out of them, never on your own — PR open → `CODE_REVIEW`; the team asked for changes → the fix
 step, by the short path; sent to QA → `QA_TEST`; QA returned a bug → the fix step again; accepted → `DONE`.
@@ -181,7 +190,7 @@ worktrees T3 creates: they are the only ones its diff panel shows. Instead of `w
 - otherwise follow any `[action] T3 Code:` it prints for the context project, call `mcp__t3-code__t3_thread_launch`
   with its `launch` JSON, give the user the returned `link` and stop working on the demand in this chat.
 A repository needed later: ask the user to add it in the thread's panel ("Other repositories…") and rerun `adopt`;
-when that is impossible, `worktree create` (it will not show in the panel: say so). Link every `.md` you create or
+if unavailable, report the blocker without creating a separate worktree. Link every `.md` you create or
 change by its absolute path: it opens in T3, because the context's demand folder is a tracked folder of the context
 project (`aidw.py t3 project`). Review branches (`review/pr-<n>`) are read-only: commit and push are blocked.
 
@@ -240,7 +249,7 @@ to `IMPLEMENT`), `CODE_REVIEW` and `QA_TEST` (outside the AiDW: wait for the use
 # SHOWING RESULTS
 
 Open each agent result with its `header` (`## <Agent> - <model> <Effort>`) **verbatim** and the `summary` line right
-below it — as printed by `aidw.py record`/`delegate`, also for several delegations in one answer and for
+below it — as printed by `aidw.py record`/`delegate` or the mod, also for several delegations in one answer and for
 failures; never rename, hide or merge them. Say which workflow step you are in whenever you stop for the user.
 
 # RULES
@@ -252,6 +261,11 @@ failures; never rename, hide or merge them. Say which workflow step you are in w
   authorization.
 - Maintenance of AiDW itself (aidw.py, agents, skills, contexts): work directly as an engineer, not through the
   workflow; after editing sources run `python aidw.py install` and tell the user to open a new chat.
+
+
+## SDD handoff for inline roles
+
+Before acting as planner or reviewer, read the demand summary, exploration and plan artifacts, and relevant diffs. Write the plan or review to the demand directory using the existing workflow filenames. Record the role, scope, input paths, interfaces and affected files, explicit limits and safety constraints, acceptance criteria, evidence and unresolved questions. Do not change production code while reviewing. Stop and ask the user when requirements or boundaries remain ambiguous. Apply the same review criteria and user approval gates as delegated work.
 
 ## Team
 
@@ -268,6 +282,8 @@ failures; never rename, hide or merge them. Say which workflow step you are in w
 ## Agents and effort
 
 Before **every** delegation, run `python "<ROOT>/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]` — it computes the complexity level from the delivery's *Complexity* block, applies the local execution profile and floor, resolves the provider's newest model for the tier and saves the decision to `routes.json`.
+
+This table shows native defaults. T3 workers use DeepSeek Flash High via `route`. Inline tasks keep the chat settings.
 
 | Agent | Role | Light | Standard | Complex | Floor |
 |---|---|---|---|---|---|
