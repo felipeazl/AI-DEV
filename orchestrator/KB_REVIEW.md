@@ -39,10 +39,11 @@ as numbered questions. Each delegation is a fresh agent; notes of different syst
 
 1. **Understand** (`UNDERSTAND`) — `python "{{root}}/aidw.py" kb check` (broken links, repeated names, frontmatter,
    orphans, secrets) and the notes to check: those the request names (a system → its note and the notes that cite it);
-   otherwise the technical notes with the oldest `atualizado` in their frontmatter (read the frontmatter only, e.g.
-   with a search for `^atualizado:`), up to the number the request gives, ~8 by default. Decision notes (`decisoes/`)
-   and norms are not checked against the code: only their links. Write `summary-<id>.md` with the `kb check` result
-   and the list (note, `atualizado`, why it was chosen). Then `demand set <id> --summary "<one line>"`.
+   otherwise the notes that `python "{{root}}/aidw.py" kb stale` lists first, then the technical notes with the oldest
+   `atualizado` in their frontmatter (read the frontmatter only, e.g. with a search for `^atualizado:`), up to the
+   number the request gives, ~8 by default. A note whose code changed is not wrong: it is one to check again. Decision
+   notes (`decisoes/`) and norms are not checked against the code: only their links. Write `summary-<id>.md` with the
+   `kb check` result and the list (note, `atualizado`, why it was chosen). Then `demand set <id> --summary "<one line>"`.
 2. **Explore** (`EXPLORE`) — per note, the facts that can go stale: paths and `file:line` in `fontes`, classes,
    routes, config keys, tables, enums and the flows it describes. The explorer answers each one with confirmed,
    changed (the current `file:line` and what it says now) or gone, in `exploration-<topic>.md`.
@@ -51,10 +52,11 @@ as numbered questions. Each delegation is a fresh agent; notes of different syst
 3. **Answer** (`ANSWER`) — write `kb-review-<id>.md`: per note, what holds, what changes (the old and the new text in
    one line each, with the evidence) and what is gone; plus the `kb check` problems with the fix of each. Show the
    user one line per note and **wait** for the OK. With it, edit the notes yourself — only the lines that changed;
-   `atualizado:` with today's date and the demand id in `fontes` on each note checked, even when nothing changed — then
-   `python "{{root}}/aidw.py" kb index` and `kb check` again. A fact that changed because of a business decision (not
-   the code alone) goes to the user as a doubt, not as an edit. The demand stays in `ANSWER` with status `active`;
-   `/aidw:done` closes it and commits the context.
+   `atualizado:` with today's date and the demand id in `fontes` on each note checked, even when nothing changed — after
+   checking, run `python "{{root}}/aidw.py" kb stamp <note> <repo:path> [<repo:path>…]` again with the 1 to 5 files
+   that support the fact, then `python "{{root}}/aidw.py" kb index` and `kb check` again. A fact that changed because of
+   a business decision (not the code alone) goes to the user as a doubt, not as an edit. The demand stays in `ANSWER`
+   with status `active`; `/aidw:done` closes it and commits the context.
 
 # SHOWING RESULTS
 

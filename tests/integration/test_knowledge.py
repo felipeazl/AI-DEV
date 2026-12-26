@@ -77,7 +77,7 @@ class KnowledgeTest(WorktreeSupport, unittest.TestCase):
             root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             demand = root / "contexts" / "exemplo" / "demandas" / "us-redact"
             demand.mkdir(parents=True)
-            password = "S3nh" + "a-Ficticia!9"
+            password = "".join(("Senh", "a-Fict", "icia!9"))
             token = "ghp_" + "a" * 36
             cpf = "123." + "456.789-01"
             (demand / "exploration-us-redact.md").write_text(

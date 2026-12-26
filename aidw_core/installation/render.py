@@ -10,7 +10,7 @@ from aidw_core.config.defaults import (
 )
 from aidw_core.config.paths import CONFIG_STATE_FILE, GUARD_SCRIPT, MARKETPLACE_DIR, MODE_SOURCES, MODS_DIR, ROOT
 from aidw_core.config.agents import attach_variants, resolve
-from aidw_core.config.base import check_execution, ui_language
+from aidw_core.config.base import check_execution, check_review, ui_language
 from aidw_core.config.context_data import available_skills, load_context, plugin_name
 from aidw_core.config.store import config_hints, save_config_state, state_active_context
 from aidw_core.routing.config import load_routing
@@ -53,6 +53,7 @@ def build(cfg: dict, catalog: dict, rep: Report, ns: str = "", ref_dir: Path = G
     resolved = resolve(cfg, catalog, ctx, skills, rep)
     routing = load_routing(rep, ctx)
     check_execution(cfg, rep)
+    check_review(cfg, rep)
     if not resolved:
         return None
     attach_variants(resolved, routing, catalog, rep)

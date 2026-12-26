@@ -32,6 +32,27 @@
         ]
       }
     ],
+    "StopFailure": [
+      {
+        "matcher": "rate_limit|billing_error|server_error",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"<ROOT>/aidw_guard.py\""
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"<ROOT>/aidw_guard.py\""
+          }
+        ]
+      }
+    ],
     "WorktreeCreate": [
       {
         "hooks": [

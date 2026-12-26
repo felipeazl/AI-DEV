@@ -49,23 +49,16 @@ def parse_ref(text: str) -> dict | None:
 
 
 def find_repo(ctx: dict, name: str) -> Path | None:
-    """Repository folder matching `name` (case-insensitive) across every `ctx["systems"][*]["repos"]`."""
-    wanted = name.casefold()
-    found: Path | None = None
-    seen: str | None = None
-    for system in (ctx.get("systems") or {}).values():
-        if not isinstance(system, dict):
-            continue
-        for raw in system.get("repos", []):
-            repo = Path(raw)
-            if repo.name.casefold() != wanted:
-                continue
-            key = norm_path(repo)
-            if seen is not None and key != seen:
-                raise ValueError(f"duplicate repository folder name {name!r}: {found.as_posix()} and {repo.as_posix()}")
-            if seen is None:
-                found, seen = repo, key
-    return found
+    """The repository of `ctx["systems"]` whose folder is `name`, case-insensitive. Two repositories may share the
+    folder name: `Parent/Name` tells them apart, and the bare name raises."""
+    wanted = [part.casefold() for part in name.split("/")]
+    found = {norm_path(Path(raw)): Path(raw) for system in (ctx.get("systems") or {}).values()
+             if isinstance(system, dict) for raw in system.get("repos", [])
+             if [part.casefold() for part in Path(raw).parts[-len(wanted):]] == wanted}
+    if len(found) > 1:
+        options = " or ".join("/".join(repo.parts[-len(wanted) - 1:]) for repo in found.values())
+        raise ValueError(f"{len(found)} repositories are named {name!r}: use {options}")
+    return next(iter(found.values()), None)
 
 
 def base_ref(repo: Path | str) -> str:
@@ -115,14 +108,20 @@ def _updated(meta: dict) -> date | None:
         return None
 
 
-def _resolve(ctx: dict, refs: list[dict]) -> dict[str, dict[str, str] | None]:
-    """Blobs on the main branch for every reference, by repository (one process each); None: no repository here."""
+def _resolve(ctx: dict, refs: list[dict], strict: bool = False) -> dict[str, dict[str, str] | None]:
+    """Blobs on the main branch for every reference, by repository (one process each); None: no repository here, or
+    an ambiguous name (an error when `strict`)."""
     paths: dict[str, list[str]] = {}
     for ref in refs:
         paths.setdefault(ref["repo"].casefold(), []).append(ref["path"])
     found: dict[str, dict[str, str] | None] = {}
     for key, wanted in paths.items():
-        repo = find_repo(ctx, key)
+        try:
+            repo = find_repo(ctx, key)
+        except ValueError:
+            if strict:
+                raise
+            repo = None
         found[key] = _batch_blobs(repo, base_ref(repo), wanted) if repo is not None and repo.is_dir() else None
     return found
 
@@ -224,7 +223,7 @@ def stamp(note_path: str | Path, refs: list[str], ctx: dict) -> list[str]:
         parsed.append(ref)
     if not parsed:
         raise ValueError("no code reference to stamp")
-    blobs = _resolve(ctx, parsed)
+    blobs = _resolve(ctx, parsed, strict=True)
     stamped: list[str] = []
     for ref in parsed:
         known = blobs[ref["repo"].casefold()]

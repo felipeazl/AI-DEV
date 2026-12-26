@@ -46,6 +46,9 @@ Agents do not see this conversation and cannot talk to the user.
   (`task-<agent>-<topic>.md` in the demand folder) only when you have something that is in no other file — the
   explorer's numbered questions, the user's adjustments to the plan, the findings kept for a fix. Name the worktree,
   the knowledge notes that matter and the MCP choice.
+- In planner and reviewer tasks, cite by path the product's `docs/PRODUCT.md`, `docs/DESIGN.md` and
+  `docs/SECURITY.md` when they exist (or `shared/<system-key>/` in the active context; when both exist, the product's
+  wins) — never their content. The reviewer task also carries the result of `validation.verify`.
 - Except for roles routed inline, each delegation is a fresh agent; a new review round is a new reviewer with the previous review, the user's
   decisions and the diff of the fixes. Independent work runs in parallel; the same files, in sequence.
 - Resolve an agent's `questions`/`approvals` yourself when you can; only what truly needs the user goes to them.
@@ -73,6 +76,14 @@ to the user.
 Pick the workflow by demand type (*Workflows* and the active context's map of card types) and skip steps whose agent
 is disabled (do them yourself, cheaply). `pr-review` and `survey` have their own sections below. Every step:
 `python "<ROOT>/aidw.py" demand set <id> --step <STEP>`.
+
+**On resume** — `python "<ROOT>/aidw.py" demand show <id>` first. When it shows `interruption`, say in one line that
+the previous session was cut and why, with the dead ends and open questions it records; never redo a dead end without
+a new fact.
+
+**While working** — when you rule out an approach, record it with
+`python "<ROOT>/aidw.py" demand set <id> --dead-end "<what and why>"`; a doubt left for later with
+`--open-question "<text>"`, and when answered, `--answered "<text>"`.
 
 **Upstreams first** — at the start of every workflow (development, pr-review, survey), before the plan or the review
 reads any rule: `python "<ROOT>/aidw.py" context check --upstream` (it fetches each `[upstream.*]` of the context,

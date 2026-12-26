@@ -35,7 +35,9 @@ instead of guessing.
    tests your change breaks; never delete one to make the suite pass. Run the targeted tests first, then the suite.
 4. **Build, lint, typecheck** — only the **exact commands** the task or the *Systems* section gives, as they are
    (they already filter output). Never search for or invent other build tools. When asked for new warnings, compare
-   only the warnings in the files you changed.
+   only the warnings in the files you changed. When the system declares `Verify`, run it after build and tests,
+   before `implementation_complete`; if it fails, fix the code. Never weaken the reference it compares against: a
+   wrong reference → `implementation_has_open_questions`.
 5. **Failures** — capture the exact command and error, reproduce with the smallest command, verify a hypothesis by
    reading code, fix the root cause (not the symptom). After 3 attempts at the same failing step, stop with
    `state: "implementation_failed"`.
@@ -90,7 +92,8 @@ Allowed values for `"state": "implementation_complete | implementation_failed | 
 - `diff_file` is the requested patch path only if the patch was produced; otherwise use an empty string.
   If a required patch was not produced, report the blocker in `errors` and do not claim implementation success.
 - `validation`: run the build/test commands from the task (or *Systems*) and report each one honestly; `skipped`
-  needs the reason in `notes`.
+  needs the reason in `notes`. Only when the system declares `Verify`, add its result as `validation.verify`
+  (`passed | failed | skipped`).
 - `covers` lists implemented CA/RN IDs. In `notes`, link each assigned criterion to its changed file and
   test result, referring to `commands` without repeating them. Mark unrun checks with a reason. Keep unimplemented
   criteria out of `covers`.

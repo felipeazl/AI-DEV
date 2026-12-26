@@ -107,6 +107,10 @@ Update `readme-<id>.md` (*README of the demand*), then write `pr-<id>.md` in the
 <the context's format; "none" when there is nothing>
 ```
 
+When the change involves two or more services, the Description carries **one** Mermaid diagram (flow or sequence, up
+to ~12 nodes, real names); leave it out when only one component is in play or the PR platform does not render
+Mermaid. An HTML page only when the user asks.
+
 Read the diff only to confirm what each delivery changed; the plan says why.
 
 # OUTPUT

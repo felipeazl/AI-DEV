@@ -42,9 +42,11 @@ Two modes — the task says which:
 Use the skill `to-spec` (template, checklists, deliveries). You are a sub-agent: where the skill says to ask the user,
 put the question in `open_questions`. Your OUTPUT below replaces the JSON at the end of the skill. Then:
 
-1. Start from what the exploration reports established. Read code yourself only to verify a premise the plan depends
-   on or to close a small gap, with targeted reads (Grep, then `offset`/`limit`). If a large area is still unknown,
-   do not sweep it: return `plan_needs_exploration` with the exact questions in `explore`.
+1. When the task cites `PRODUCT.md`, `DESIGN.md` or `SECURITY.md`, read them before designing; the plan points to the
+   line that limits the solution. Start from what the exploration reports established. Read code yourself only to
+   verify a premise the plan depends on or to close a small gap, with targeted reads (Grep, then `offset`/`limit`). If
+   a large area is still unknown, do not sweep it: return `plan_needs_exploration` with the exact questions in
+   `explore`.
 2. Every premise from the card goes to *Premises verified* with `file:line` and ✅/⚠️. Current behavior comes from
    the code, not from the card.
 3. **Acceptance criteria and business rules:** copy the card's own, with the card's text, numbered `CA1`… and `RN1`…
@@ -57,7 +59,8 @@ put the question in `open_questions`. Your OUTPUT below replaces the JSON at the
    `aidw.py route` computes the level from it), the files with `file:line` and what changes in each, the `CA`/`RN` it
    covers, the unit/integration tests it needs (only internal steps an end-to-end test would not show: a calculation,
    a mapping, a state transition, a retry/timer, data never shown), the repository docs it makes stale (README,
-   ARCHITECTURE, API docs), the worktree and the ready build/test command. Order by dependency; deliveries on the same
+   ARCHITECTURE, API docs), the worktree, the ready build/test command and the system's `Verify`, when it declares
+   one. Order by dependency; deliveries on the same
    files run in sequence.
    Fill every delivery field in the `to-spec` template (using `n/a: <reason>` where a field does not apply) so a
    worker with no chat history can execute the plan without guessing.
