@@ -340,6 +340,12 @@ class Phase5AdaptersAndT3Test(WorktreeSupport, unittest.TestCase):
                 self.assertIn(own, entry)
             for foreign in ("native Claude Code subagents", "spawn_agent", "AskUserQuestion", "Skill tool", "$aidw"):
                 self.assertNotIn(foreign, entry)
+            rules = ext / "skills" / "aidw" / "reference" / "context-rules.md"
+            self.assertIn(rules.as_posix(), entry, "the entry skill must send the chat to the moved rules")
+            self.assertIn("# Policies", rules.read_text(encoding="utf-8"))
+            self.assertNotIn("# Policies", entry)
+            for skill in (ext / "skills").glob("*/SKILL.md"):
+                self.assertLess(skill.stat().st_size, 24_000, f"Antigravity cuts {skill.parent.name}")
             coder = (ext / "agents" / "aidw-coder.md").read_text(encoding="utf-8")
             self.assertIn("name: aidw-coder\n", coder)
             self.assertIn("  - edit_file\n", coder)

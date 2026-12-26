@@ -56,6 +56,8 @@ by this install. `aidw.py uninstall --provider antigravity` removes only what `i
   T3 chat.
 - Standalone, everything runs on Antigravity's own models and subagents, unless you turn on its DeepSeek workers
   (`python aidw.py workers --profile antigravity deepseek`; Codex has its own switch, `--profile codex`).
+- Antigravity loads only the first 24,000 bytes of a skill, so the systems, the policies and the context's rules sit in
+  `skills/aidw/reference/context-rules.md`, which the `aidw` skill tells the chat to read first.
 - Antigravity also lists the skills installed for Codex in `~/.agents/skills/aidw-*`. Codex's `aidw` skill sends an
   Antigravity chat to the plugin.
 - Turned on as a provider in Claude Code, **Antigravity** runs the researcher on `agy` read-only: write and terminal

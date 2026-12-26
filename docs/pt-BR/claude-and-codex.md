@@ -56,6 +56,8 @@ por essa instalação. `aidw.py uninstall --provider antigravity` remove só o q
   qualquer outro chat do T3.
 - Fora do T3, tudo roda nos modelos e subagentes do próprio Antigravity, a não ser que você ligue o DeepSeek nele
   (`python aidw.py workers --profile antigravity deepseek`; o Codex tem a própria chave, `--profile codex`).
+- O Antigravity só carrega os primeiros 24.000 bytes de uma skill. Por isso os sistemas, as políticas e as regras do
+  contexto ficam em `skills/aidw/reference/context-rules.md`, que a skill `aidw` manda o chat ler primeiro.
 - O Antigravity também lista as skills instaladas para o Codex em `~/.agents/skills/aidw-*`. A skill `aidw` do Codex
   manda um chat do Antigravity para o plugin.
 - Ligado como provedor no Claude Code, o **Antigravity** roda o pesquisador no `agy` só leitura: escrita e terminal

@@ -25,6 +25,21 @@ from aidw_core.installation.render_skills import (
 )
 
 
+SKILL_BODY_LIMIT = 24_000  # Antigravity loads only this many bytes of a SKILL.md body and drops the rest in silence
+
+
+def split_entry_skill(text: str, rules: Path) -> tuple[str, str]:
+    """The `aidw` SKILL.md within Antigravity's limit, and the systems, policies and context text that moves to `rules`."""
+    cut = min((i for i in (text.find("\n## Systems\n"), text.find("\n# Policies\n")) if i >= 0), default=-1)
+    if cut < 0:
+        return text, ""
+    head, step = text[:cut], "## 2. Start the mode\n\n"
+    note = (f"- **Before any orchestrator mode, and again after a compaction, read `{rules.as_posix()}` to its last line** "
+            "(in parts, if the tool shows only a part): the systems, the locked actions and this context's own rules. "
+            "Do not start the mode without them.\n")
+    return head.replace(step, step + note, 1).rstrip() + "\n", "# Systems, policies and context\n" + text[cut:]
+
+
 def antigravity_skill_copy(text: str, name: str) -> str:
     """SKILL.md for Antigravity: name `aidw-<name>`, the AiDW notice and {{root}} resolved."""
     text = re.sub(r"(?m)^(disable-model-invocation|user-invocable):.*\n", "", guard_skill(text))
@@ -105,11 +120,18 @@ def build_gemini_install(cfg: dict, catalog: dict, rep: Report, capabilities: di
                 mode, plugin_name(), b, entry, provider="antigravity", language=language).encode("utf-8")
     for name, r in b["orchestrator_refs"].items():
         files[entry / "reference" / f"{name}.md"] = r["content"].encode("utf-8")
-    files[entry / "SKILL.md"] = aidw_skill(plugin_name(), b, entry, provider="antigravity").encode("utf-8")
+    rules = entry / "reference" / "context-rules.md"
+    main, moved = split_entry_skill(aidw_skill(plugin_name(), b, entry, provider="antigravity"), rules)
+    files[entry / "SKILL.md"] = main.encode("utf-8")
+    if moved:
+        files[rules] = moved.encode("utf-8")
     files[skills_dir / f"{CODEX_NS}list" / "SKILL.md"] = list_skill(
         plugin_name(), provider="antigravity", language=language).encode("utf-8")
     files[ANTIGRAVITY_PLUGIN_DIR / "mcp_config.json"] = (
         json.dumps({"mcpServers": antigravity_mcp_servers(servers)}, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    for path, data in files.items():
+        if path.name == "SKILL.md" and len(data) > SKILL_BODY_LIMIT:
+            rep.warn(f"Antigravity loads only {SKILL_BODY_LIMIT} bytes of a skill: {path.parent.name} has {len(data)}")
     version = f"{PLUGIN_VERSION_BASE}-{sha(b''.join(str(k).encode() + v for k, v in sorted(files.items())))[:10]}"
     files[ANTIGRAVITY_PLUGIN_DIR / "plugin.json"] = (json.dumps({
         "name": "aidw", "version": version, "description": "AiDW: orchestrator and specialized agents",
