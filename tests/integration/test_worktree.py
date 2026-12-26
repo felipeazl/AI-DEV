@@ -3,13 +3,19 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from datetime import datetime
 from datetime import timedelta
+from unittest.mock import patch
 from support.apply_support import WorktreeSupport, git, load_aidw, make_sandbox, run_aidw
 from support.fixtures import seed_demand
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from aidw_core.infra.filesystem import make_link
+from aidw_core.workspace import worktree_layout
 
 
 class WorktreeTest(WorktreeSupport, unittest.TestCase):
@@ -95,12 +101,48 @@ class WorktreeTest(WorktreeSupport, unittest.TestCase):
 
             code, wt2 = self.aidw_json(root, "worktree", "create", "--repo", str(repo), "--demand", "us-2", "--json")
             self.assertEqual(code, 0, wt2)
-            os.rmdir(Path(wt2["path"]) / "node_modules")  # removes only the junction
+            if os.name == "nt":
+                os.rmdir(Path(wt2["path"]) / "node_modules")  # removes only the junction
+            else:
+                os.unlink(Path(wt2["path"]) / "node_modules")  # removes only the symlink
             shutil.rmtree(wt2["path"])
             code, clean = self.aidw_json(root, "worktree", "cleanup", "--json")
             self.assertEqual(clean["removed_from_registry"], [wt2["path"]])
             code, listed = self.aidw_json(root, "worktree", "list", "--json")
             self.assertEqual(listed["worktrees"], [])
+
+    def test_worktree_dep_links_excluded_outside_windows(self) -> None:
+        """Outside Windows the dependency links go into the worktree's info/exclude (shared by the main working copy
+        and every worktree), once, keeping the previous content; on Windows nothing is written."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp = Path(tmp).resolve()
+            repo = tmp / "repos" / "Aplicação"
+            repo.mkdir(parents=True)
+            git(repo, "init", "-q", "-b", "main")
+            (repo / "app.txt").write_text("v1\n", encoding="utf-8")
+            git(repo, "add", ".")
+            git(repo, "commit", "-q", "-m", "initial")
+            (repo / "node_modules" / "lib").mkdir(parents=True)
+            wt = tmp / "wt" / "us-1" / "Aplicação"
+            git(repo, "worktree", "add", "-q", "-b", "feature/1", str(wt), "main")
+            make_link(wt / "node_modules", repo / "node_modules")
+            exclude = Path(git(wt, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude").strip())
+            previous = "# keep this comment\n/other\r\nlast line without a newline"
+            exclude.write_bytes(previous.encode("utf-8"))
+
+            made: list[str] = []
+            if os.name == "nt":
+                worktree_layout.make_dep_links(None, repo, wt, made)
+                self.assertEqual(exclude.read_bytes().decode("utf-8"), previous, "on Windows nothing is written")
+
+            with patch.object(worktree_layout, "IS_WINDOWS", False):
+                worktree_layout.make_dep_links(None, repo, wt, made)
+                worktree_layout.make_dep_links(None, repo, wt, made)
+            content = exclude.read_bytes().decode("utf-8")
+            self.assertEqual(made, [])
+            self.assertTrue(content.startswith(previous), "the previous content stays")
+            self.assertEqual(content, previous + "\n/node_modules\n")
+            self.assertEqual(git(wt, "status", "--porcelain"), "", "the link no longer shows as untracked")
 
     def test_pr_worktree(self) -> None:
         """`worktree create --pr`: worktree detached at the PR merged into the target (refs/pull/<n>/merge), diff in

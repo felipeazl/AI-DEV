@@ -8,8 +8,9 @@ import subprocess
 
 from aidw_core.config.defaults import DEFAULT_WORKTREE_LINKS
 from aidw_core.config.context_data import worktree_root
+from aidw_core.config.paths import IS_WINDOWS
 from aidw_core.infra.filesystem import is_link, make_link, norm_path, path_inside
-from aidw_core.workspace.git import repo_info
+from aidw_core.workspace.git import git_out, repo_info
 from aidw_core.workspace.registry import load_registry
 
 
@@ -31,14 +32,40 @@ def find_worktree(reg: dict, target: str, repo: str | None = None) -> list[dict]
     return hits
 
 
+def _exclude_links(path: Path, names: list[str]) -> None:
+    """Adds every `/<name>` to the repository's `info/exclude`, which applies to the main working copy and all
+    worktrees; the file's previous content is kept and a line already there is not repeated."""
+    exclude = git_out(path, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+    if not exclude:
+        return
+    file = Path(exclude)
+    content = file.read_bytes().decode("utf-8") if file.is_file() else ""
+    present = {line.strip() for line in content.splitlines()}
+    missing = [f"/{name}" for name in names if f"/{name}" not in present]
+    if not missing:
+        return
+    if content and not content.endswith(("\n", "\r")):
+        content += "\n"
+    content += "".join(f"{line}\n" for line in missing)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_bytes(content.encode("utf-8"))
+
+
 def make_dep_links(ctx: dict | None, main: Path, path: Path, made: list) -> None:
     """Junctions for the untracked build dependencies (`[worktree] link`, default packages/ and node_modules/) that
-    exist in the main working copy; appends each one to `made` as it is created (raises on failure)."""
-    for name in (ctx.get("worktree", {}) if ctx else {}).get("link", DEFAULT_WORKTREE_LINKS):
+    exist in the main working copy; appends each one to `made` as it is created (raises on failure). Outside Windows
+    the links are symlinks and are listed in the worktree's `info/exclude` (shared by the main working copy and every
+    worktree), including links that already existed."""
+    names = (ctx.get("worktree", {}) if ctx else {}).get("link", DEFAULT_WORKTREE_LINKS)
+    for name in names:
         src, dst = main / name, path / name
         if src.is_dir() and not dst.exists():
             make_link(dst, src)
             made.append(name)
+    if not IS_WINDOWS:
+        links = [name for name in names if is_link(path / name)]
+        if links:
+            _exclude_links(path, links)
 
 
 def link_outside(cfg: dict, ctx: dict | None, system: str | None, main: Path, path: Path, warnings: list) -> list[str]:
