@@ -176,6 +176,43 @@ class InstallTest(unittest.TestCase):
             self.assertFalse((root / ".aidw" / "marketplace").exists())
             self.assertFalse((root / ".aidw" / "install-manifest.json").exists())
 
+    def test_managed_rules_cover_orchestrator_commands(self) -> None:
+        """M2: frequent orchestrator subcommands are allowed in every spelling; installers stay out; ask and deny
+        are unchanged."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            settings = root.parent / "claude-home" / "settings.json"
+            settings.parent.mkdir()
+            settings.write_text(json.dumps(self.USER_SETTINGS, indent=2) + "\n", encoding="utf-8")
+            proc = run_aidw(root, "install", "--skip-cli")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            perms = json.loads(settings.read_text(encoding="utf-8"))["permissions"]
+            posix, windows = (root / "aidw.py").as_posix(), str(root / "aidw.py")
+            drive = re.match(r"^([A-Za-z]):/(.*)$", posix)
+            gitbash = f"/{drive.group(1).lower()}/{drive.group(2)}" if drive else posix
+            forms = {"Bash": list(dict.fromkeys([f'"{posix}"', posix, f'"{windows}"', gitbash])),
+                     "PowerShell": list(dict.fromkeys([f'"{posix}"', posix, f'"{windows}"', windows]))}
+            allowed = ("route *", "guard *", "host", "host *", "models", "models *", "delegate *",
+                       "providers", "providers *", "workers", "workers *", "opencode")
+            blocked = ("install", "install *", "apply", "apply *", "setup", "setup *", "configure", "configure *",
+                       "uninstall", "uninstall *", "migrate", "migrate *", "opencode *")
+            for tool, tool_forms in forms.items():
+                for form in tool_forms:
+                    for sub in allowed:
+                        self.assertIn(f"{tool}(python {form} {sub})", perms["allow"])
+                    for sub in blocked:
+                        self.assertNotIn(f"{tool}(python {form} {sub})", perms["allow"])
+            expected_ask = ["Bash(sqlcmd *)"] + [
+                f"{tool}({git}{sub}{suffix})"
+                for tool in ("Bash", "PowerShell") for sub in ("commit", "push", "branch -D")
+                for git, suffix in (("git ", ""), ("git ", " *"), ("git -C * ", ""), ("git -C * ", " *"))]
+            expected_deny = [
+                "Bash(git push --force *)", "Bash(git push -f *)", "Bash(git reset --hard *)", "Bash(git clean -f *)",
+                "PowerShell(git push --force *)", "PowerShell(git push -f *)", "PowerShell(git reset --hard *)",
+                "PowerShell(git clean -f *)", "Read(**/.env)", "Read(**/.env.*)", "Bash(rm -rf *)"]
+            self.assertEqual(perms["ask"], expected_ask)
+            self.assertEqual(perms["deny"], expected_deny)
+
     def test_coexisting_provider_manifests_survive_claude_removal(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
             base = Path(tmp).resolve()

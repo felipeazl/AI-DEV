@@ -30,8 +30,9 @@ def global_managed_settings(cfg: dict, ctx: dict | None, servers: dict) -> dict:
              "PowerShell": list(dict.fromkeys([f'"{posix}"', posix, f'"{windows}"', windows]))}
     aidw_rules = [f"{tool}(python {form} {sub})" for tool, tool_forms in forms.items() for form in tool_forms
                   for sub in ("record *", "status", "status *", "doctor", "project *", "demand *", "session *",
-                              "worktree *",
-                              "context *", "kb *")]
+                              "worktree *", "context *", "kb *",
+                              "route *", "guard *", "host", "host *", "models", "models *", "delegate *",
+                              "providers", "providers *", "workers", "workers *", "opencode")]
     return {
         "allow": list(dict.fromkeys([*perms.get("allow", []), *aidw_rules,
                                      *[f"mcp__{k}" for k, s in servers.items() if s.get("allow")]])),
