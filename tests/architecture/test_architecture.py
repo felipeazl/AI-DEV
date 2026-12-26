@@ -70,9 +70,10 @@ class ArchitectureTest(unittest.TestCase):
         for result in results:
             self.assertEqual(result.returncode, 0)
             self.assertEqual(result.stderr, "")
-        # argparse derives a different program name and wrapping for python -m.
+        # argparse derives a different program name and wrapping for python -m (since 3.14; before, the file name).
         script_help = results[0].stdout.replace("usage: aidw.py", "usage: aidw", 1)
         module_help = results[1].stdout.replace(f"usage: {Path(sys.executable).name} -m aidw", "usage: aidw", 1)
+        module_help = module_help.replace("usage: aidw.py", "usage: aidw", 1)
         self.assertEqual(script_help.split(), module_help.split())
         commands = ("setup configure apply install uninstall open status worktree t3 context demand "
                     "session kb project doctor host guard models route migrate delegate record workers providers").split()

@@ -61,6 +61,10 @@ class ProvenanceTest(unittest.TestCase):
                                  "b": {"repos": [other.as_posix()]}}}
         with self.assertRaises(ValueError):
             provenance.find_repo(duplicate, "Payments")
+        self.assertEqual(provenance.find_repo(duplicate, "other/payments"), other)
+        rows = provenance.check_note(duplicate, {"meta": {"codigo": ["Payments:src/A.cs#0123456789ab"]}},
+                                     date(2026, 12, 26))
+        self.assertEqual(rows[0]["status"], "unknown", "an ambiguous name does not break the other notes")
         same = {"systems": {"a": {"repos": [self.repo.as_posix()]},
                             "b": {"repos": [self.repo.as_posix()]}}}
         self.assertEqual(provenance.find_repo(same, "Payments"), self.repo)
