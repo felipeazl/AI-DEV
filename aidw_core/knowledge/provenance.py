@@ -238,18 +238,17 @@ def stamp(note_path: str | Path, refs: list[str], ctx: dict) -> list[str]:
     return stamped
 
 
-def affected(notes, repo_name: str, paths) -> list[str]:
-    """Keys of the notes that cite any of `paths` of repository `repo_name`."""
-    wanted_paths = {str(p).replace("\\", "/") for p in paths}
-    wanted_repo = repo_name.casefold()
-    values = notes.values() if isinstance(notes, dict) else notes
-    found: set[str] = set()
-    for note in values:
-        meta = note.get("meta", {}) if isinstance(note, dict) else {}
-        for raw in kb_list(meta, "codigo"):
+def affected(notes, repo: Path | str, paths) -> dict[str, list[str]]:
+    """{note key: [<repo>:<path>]} of the notes that cite any of `paths` of the repository (its folder, or name)."""
+    changed = {str(p).replace("\\", "/") for p in paths}
+    folder = [part.casefold() for part in Path(repo).parts]
+    found: dict[str, list[str]] = {}
+    for note in notes.values() if isinstance(notes, dict) else notes:
+        for raw in kb_list(note.get("meta", {}), "codigo"):
             ref = parse_ref(raw)
-            if ref and ref["repo"].casefold() == wanted_repo and ref["path"] in wanted_paths:
-                key = note.get("key") or Path(str(note.get("path", ""))).stem.lower()
-                found.add(key)
-                break
-    return sorted(found)
+            if not ref or ref["path"] not in changed:
+                continue
+            wanted = [part.casefold() for part in ref["repo"].split("/")]
+            if folder[-len(wanted):] == wanted:
+                found.setdefault(note["key"], []).append(f"{ref['repo']}:{ref['path']}")
+    return dict(sorted(found.items()))

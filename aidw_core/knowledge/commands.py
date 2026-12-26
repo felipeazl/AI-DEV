@@ -356,8 +356,8 @@ def _stale_reason(row: dict) -> str:
     if row["status"] == "missing":
         return "file does not exist on the repository's main branch"
     if row["status"] == "unmerged":
-        return (f"code changed less than {provenance.STALE_AFTER_DAYS} days after the note was updated "
-                "(may not be merged yet)")
+        return (f"code differs, but the note was updated less than {provenance.STALE_AFTER_DAYS} days ago: the change "
+                "it describes may not be merged yet")
     return ""
 
 
@@ -367,7 +367,7 @@ def _unknown_reason(raw: str) -> str:
         return "malformed reference (use <repository>:<path>#<blob>)"
     if not ref["blob"]:
         return "reference not stamped yet (run `kb stamp`)"
-    return "repository not found on this machine or not in the context"
+    return "repository not found on this machine or in the context, or two share the name (use Parent/Name)"
 
 
 def kb_stale(ctx: dict, notes: dict[str, dict]) -> dict:
@@ -400,14 +400,15 @@ def _git_lines(path: Path, *args: str) -> tuple[list[str] | None, str]:
 
 
 def kb_affected(ctx: dict, demand: str, notes: dict[str, dict]) -> dict:
-    """Notes that cite files changed in `demand`: from the existing worktree (`git diff --name-only <base>` plus
-    untracked files) or, without it, from `<base>...<branch>` in the repository. A missing worktree and repository
+    """Notes that cite files changed in `demand`: from the existing worktree (what changed since it left
+    `<base>`, plus untracked files) or, without it, from `<base>...<branch>` in the repository. A missing worktree and repository
     only warn."""
     data, warning, _ = load_demand(ctx, demand)
     if data is None:
         return {"ok": False, "errors": [warning or f"demand {demand!r} has no demand.json in "
                                                     f"{state_dir(ctx).as_posix()}"]}
     repos: list[dict] = []
+    folders: list[Path] = []
     warnings: list[str] = []
     for raw in data.get("repos", []):
         if not isinstance(raw, dict) or not raw.get("repo"):
@@ -422,7 +423,7 @@ def kb_affected(ctx: dict, demand: str, notes: dict[str, dict]) -> dict:
             if not base:
                 warnings.append(f"{name}: the demand has no base ref for worktree {where}")
             else:
-                changed, error = _git_lines(worktree, "diff", "--name-only", base)
+                changed, error = _git_lines(worktree, "diff", "--name-only", "--merge-base", base)
                 untracked, error2 = _git_lines(worktree, "ls-files", "--others", "--exclude-standard")
                 if changed is None or untracked is None:
                     warnings.append(f"{name}: could not list the changes of worktree {where}: {error or error2}")
@@ -442,21 +443,15 @@ def kb_affected(ctx: dict, demand: str, notes: dict[str, dict]) -> dict:
             wt = worktree.as_posix() if worktree is not None else "none"
             warnings.append(f"{name}: worktree ({wt}) and repository ({repo.as_posix()}) are not on this machine")
         if files is not None:
+            folders.append(repo)
             repos.append({"repo": name, "source": source, "path": where, "files": files})
     if not data.get("repos"):
         warnings.append(f"demand {demand} has no repositories in demand.json")
     linked: dict[str, set[str]] = {}
-    for entry in repos:
-        changed = set(entry["files"])
-        for key in provenance.affected(notes, entry["repo"], changed):
-            note = notes.get(key)
-            if note is None:
-                continue
-            for raw in kb_list(note["meta"], "codigo"):
-                ref = provenance.parse_ref(raw)
-                if ref and ref["repo"].casefold() == entry["repo"].casefold() and ref["path"] in changed:
-                    linked.setdefault(key, set()).add(f"{entry['repo']}:{ref['path']}")
-    found = [{**kb_brief(notes[key]), "files": sorted(paths)} for key, paths in sorted(linked.items())]
+    for entry, folder in zip(repos, folders):
+        for key, refs in provenance.affected(notes, folder, entry["files"]).items():
+            linked.setdefault(key, set()).update(refs)
+    found = [{**kb_brief(notes[key]), "files": sorted(refs)} for key, refs in sorted(linked.items())]
     return {"ok": True, "demand": demand, "repos": repos, "notes": found, "warnings": warnings}
 
 
@@ -500,10 +495,7 @@ def kb_command(cfg: dict, args: argparse.Namespace) -> int:
             text += [f"  {ln['line']:>4}: {ln['text']}" for ln in h["lines"]]
         return out({"ok": True, "term": term, "hits": hits}, text)
     if action == "stale":
-        try:
-            result = kb_stale(ctx, notes)
-        except ValueError as exc:
-            return out({"ok": False, "errors": [str(exc)]}, [f"[error] {exc}"])
+        result = kb_stale(ctx, notes)
         text = [f"[stale] {notes[item['key']]['rel']}: {item['ref']} — {item['reason']}" for item in result["stale"]]
         if result["unknown"]:
             text.append(f"unknown ({len(result['unknown'])}) — not a problem:")

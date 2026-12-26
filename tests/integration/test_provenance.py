@@ -236,11 +236,16 @@ class ProvenanceTest(unittest.TestCase):
         for key, text in docs.items():
             (self.kb / "sistemas" / f"{key}.md").write_text(text, encoding="utf-8")
         notes = kb_load(self.kb)[0]
-        self.assertEqual(provenance.affected(notes, "Payments", [file]), ["a"])
-        self.assertEqual(provenance.affected(notes, "PAYMENTS", ["src/other.cs", file]), ["a", "b"])
-        self.assertEqual(provenance.affected(notes, "Payments", ["src/other.cs"]), ["b"])
-        self.assertEqual(provenance.affected(notes, "Other", [file]), [])
-        self.assertEqual(provenance.affected(notes, "Payments", []), [])
+        cited = lambda repo, paths: list(provenance.affected(notes, repo, paths))
+        self.assertEqual(provenance.affected(notes, "Payments", [file]), {"a": [f"Payments:{file}"]})
+        self.assertEqual(cited(self.repo, [file]), ["a"], "the repository folder works like its name")
+        self.assertEqual(cited("PAYMENTS", ["src/other.cs", file]), ["a", "b"])
+        self.assertEqual(cited("Payments", ["src/other.cs"]), ["b"])
+        self.assertEqual(cited("Other", [file]), [])
+        self.assertEqual(cited("Payments", []), [])
+        notes["a"]["meta"]["codigo"] = [f"Legacy/Payments:{file}#{blob}"]
+        self.assertEqual(cited("C:/Legacy/Payments", [file]), ["a"])
+        self.assertEqual(cited("C:/New/Payments", [file]), [])
 
 
 if __name__ == "__main__":
