@@ -181,7 +181,8 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     for s in ss.choices.values():
         s.add_argument("--session", help=f"session id (default: ${session_env})")
         s.add_argument("--json", action="store_true", help="JSON output")
-    p_kb = sub.add_parser("kb", help="the context's knowledge base: show, search, check, index, collect")
+    p_kb = sub.add_parser("kb", help="the context's knowledge base: show, search, check, index, collect, stamp, stale, "
+                            "affected")
     kb = p_kb.add_subparsers(dest="kb_action", required=True)
     k_show = kb.add_parser("show", help="a note with its links and who cites it")
     k_show.add_argument("name", help="note name, system key, alias or title")
@@ -193,6 +194,13 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     kb.add_parser("index", help="regenerates index.md (notes by type and glossary)")
     k_collect = kb.add_parser("collect", help="gathers what the demand learned into collect-<id>.md (for /aidw:done)")
     k_collect.add_argument("demand", help="demand id (the folder in state_dir)")
+    k_stamp = kb.add_parser("stamp", help="records a note's codigo references against the repository's main branch")
+    k_stamp.add_argument("name", help="note name, system key, alias or title")
+    k_stamp.add_argument("refs", nargs="+", metavar="REPO:PATH",
+                         help="code reference: repository folder and path inside it, e.g. Payments:src/A.cs")
+    kb.add_parser("stale", help="notes with codigo whose code changed, is missing or is not merged on the main branch")
+    k_affected = kb.add_parser("affected", help="notes that cite files changed by a demand")
+    k_affected.add_argument("--demand", required=True, metavar="ID", help="demand id (reads repos of demand.json)")
     for k in kb.choices.values():
         k.add_argument("--json", action="store_true", help="JSON output")
     p_proj = sub.add_parser("project", help="the folder's project: repository, system, context and demand")
