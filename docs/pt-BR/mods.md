@@ -113,7 +113,7 @@ o `state` lido do JSON final do agente.
 - **Agente em segundo plano:** a linha é gravada quando ele termina, e o aviso chega como nota na conversa. O agente
   pendente fica no estado da sessão, então um `/reload-plugins` ou um `install` no meio do caminho não o perde.
 - **Custo:** o mod soma o uso de todas as respostas do subagente (entrada, cache escrito, cache lido, saída) e o `record`
-  grava o equivalente em preço de API na coluna *Cost (USD)*.
+  grava o equivalente em preço de API na coluna *Cost (USD)* (preços conferidos em 26/12/2026).
 - **O orquestrador:** no fim de cada turno do chat principal, o mod soma o uso do turno no `orchestrator-metrics.md` da
   demanda pelo `aidw.py record --orchestrator`: uma linha por sessão e modelo, com o custo equivalente, e uma seção por
   etapa. É o que o `metrics.md` não mostra e costuma ser a maior parte do gasto.

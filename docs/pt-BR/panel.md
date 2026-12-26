@@ -99,7 +99,7 @@ As etapas de fora que o contexto acrescenta (`[[workflows.external_steps]]`) ent
 Os provedores de CLI desta máquina; não precisa de demanda e também abre fora do modo orquestrador, a não ser que o
 contexto tenha `[mods] panel = false`.
 
-- **Uma seção por provedor:** **Claude** (sempre ligado: orquestra, planeja e revisa), **OpenCode** (código, exploração,
+- **Uma seção por provedor:** **Claude** (sempre ligado: orquestra; com o OpenCode ligado, também planeja e revisa), **OpenCode** (código, exploração,
   documentação e testes automáticos), **Codex** (segunda opinião na revisão) e **Antigravity** (pesquisa na web), cada
   um com o papel, o estado (ligado, desligado, não instalado ou bloqueado pelo contexto) e o motivo quando há.
 - **Botão de ligar/desligar** para cada provedor, menos o Claude: roda `aidw.py providers on|off <nome>`; enquanto

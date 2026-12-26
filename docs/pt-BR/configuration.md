@@ -43,7 +43,7 @@ padrão, que podem sair. O **contexto ativo** não fica neste arquivo: o `python
 
 No T3, o chat planeja, revisa, define o roteiro de QA e acompanha os testes manuais. Busca, pesquisa, documentação, implementação, massas e testes automáticos usam DeepSeek Flash pelo OpenCode Go com `variant=high`. Sem essa capacidade, a delegação para. No Codex e Antigravity, o chat do host planeja e revisa. Por complexidade crescente, o Codex usa Luna, Terra e Sol para implementar. O Antigravity usa Helium em medium ou high.
 
-No Claude Code, o chat sempre orquestra, planeja e revisa. Três provedores de CLI podem ser ligados para a máquina com `python aidw.py providers on <nome>` (ou `/aidw providers`, ou o painel Provedores): **OpenCode** para exploração, código, documentação e testes automáticos; **Codex** para a segunda opinião do revisor; **Antigravity** para pesquisa na web. Desligados, esses papéis ficam com os agentes nativos do Claude. Ligar um provedor vale para todos os chats do Claude Code da máquina já na próxima delegação; o que está rodando termina normalmente ([commands.md](commands.md#provedores-no-claude-code)).
+No Claude Code, o chat sempre orquestra; com o OpenCode ligado, também planeja e revisa. Três provedores de CLI podem ser ligados para a máquina com `python aidw.py providers on <nome>` (ou `/aidw providers`, ou o painel Provedores): **OpenCode** para exploração, código, documentação e testes automáticos; **Codex** para a segunda opinião do revisor; **Antigravity** para pesquisa na web. Com o OpenCode desligado, o plano, a revisão e os demais papéis ficam com os agentes nativos do Claude. Ligar um provedor vale para todos os chats do Claude Code da máquina já na próxima delegação; o que está rodando termina normalmente ([commands.md](commands.md#provedores-no-claude-code)).
 
 ### `[execution] providers` no contexto
 
@@ -126,6 +126,23 @@ Somam às regras do contexto. A lista `deny` padrão bloqueia force push, `reset
 arquivos `.env`, no Bash e no PowerShell. Definir `deny` **substitui** essa lista: mantenha os itens padrão (estão no
 `aidw.config.example.toml`) e acrescente os seus.
 
+### `[review] auto_triage`
+
+```toml
+[review]
+auto_triage = "off"       # padrão; "suggestions" decide sugestões acordadas sem perguntar
+```
+
+- **`off` (padrão):** todo achado da revisão vai para você.
+- **`suggestions`:** `CRITICO` e `IMPORTANTE` sempre vão para você, e uma dúvida (`DUVIDA`) também. Uma `SUGESTAO` só é
+  decidida sem perguntar quando o revisor recomenda a mesma coisa que o orquestrador; se discordarem, vai para você.
+  Quando quem revisa é o próprio chat (rota inline, como com o OpenCode ligado), a recomendação é a dele: só decide
+  `discard` ou um `keep` que não muda comportamento; o resto vai para você.
+- A decisão automática fica gravada em `triage-<id>-r<N>.md` com o motivo terminando em `Decided by: auto` e aparece no
+  `USER_REVIEW`, onde você pode reverter (reverter → `CODER_FIX`).
+- Para voltar ao padrão, tire a linha ou ponha `off`, rode `install` e abra um chat novo; valor desconhecido é erro na
+  configuração.
+
 ### `[agents.<papel>]`
 
 ```toml
@@ -150,7 +167,7 @@ preload = ["code-review"]
 | `documenter` | `fast` / `fast` / `fast` | `medium` |
 
 Vêm da `[routing.matrix]` do `orchestrator/config/routing.toml` e da régua de famílias do `config/models.toml`
-([agents.md](agents.md#onde-ficam-os-padrões)).
+([agents.md](agents.md#modelos-e-roteamento)).
 
 - Cada `[agents.<papel>]` vai por cima do padrão daquele papel: uma config que nomeia um agente mantém todos os outros
   com o padrão. Um papel que saiu (`api-db`, `bug-hunter`, `security`) é erro: o `python aidw.py migrate --apply` o
@@ -206,6 +223,7 @@ Mudanças aqui valem para todos que usam o AiDW: faça por PR.
 | `config/mcp.toml` | Catálogo de MCPs: comando ou URL, `auth`, `allow`, os papéis que podem usar (`agents`), `use_when`, `triggers` e `worker_args` (argumentos extras nos workers de CLI) |
 | `orchestrator/ORCHESTRATOR.md` · `FIX.md` · `SURVEY.md` · `ASK.md` · `INVESTIGATE.md` · `CARD.md` · `KB_REVIEW.md` · `REFINE.md` · `EXPLAIN.md` | Um por modo do `/aidw` (`MODE_SOURCES` no `aidw.py`): o núcleo do orquestrador (`go`), o caminho curto (`fix`) e os orquestradores enxutos do `survey`, `ask`, `investigate`, `card`, `kb-review`, `refine` e `explain`. O frontmatter traz o título, o resumo e o uso da tabela do roteador, os papéis para os quais um modo enxuto delega e as referências que ele inclui; o texto antes do 1º título é a introdução do modo. O `install` gera cada um como `skills/aidw/modes/<modo>.md`, e a parte comum (runtime, delegação, skills, sistemas, policies) uma vez só no `skills/aidw/SKILL.md` |
 | `orchestrator/reference/` | O que o orquestrador lê sob demanda (`short-path`, `testing`, `pr-review`, `pr-triage`, `survey`) |
+| `orchestrator/templates/` | Modelos em inglês para preencher: `PRODUCT.md`, `DESIGN.md` e `SECURITY.md` dos sistemas ([contexts.md](contexts.md#modelos-do-produto-do-desenho-e-da-segurança)) e o `README.md` da base de conhecimento |
 | `orchestrator/policies/` | Políticas genéricas: git, banco, produção, segredos, permissões |
 | `agents/`, `skills/`, `workflows/` | Agentes, skills e workflows |
 

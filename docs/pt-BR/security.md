@@ -11,7 +11,7 @@ valem só as aprovações e o sandbox do próprio Codex ([claude-and-codex.md](c
 
 | Camada | Como funciona |
 |---|---|
-| **Regras globais do CLI** | O `install` grava no `~/.claude/settings.json`: `deny` para force push, `reset --hard`, `clean -f` e leitura de `.env` (o `[policies] deny` padrão); `ask` para o que o seu `[policies] ask` e o `ask`/`git_ask` do contexto listam (em geral commit, push, merge, rebase, checkout, SQL de escrita); `allow` só para a rotina (os comandos do `aidw.py`, o `allow` do contexto, os servidores MCP que o `config/mcp.toml` marca com `allow`). Valem em **toda** sessão, com ou sem orquestrador |
+| **Regras globais do CLI** | O `install` grava no `~/.claude/settings.json`: `deny` para force push, `reset --hard`, `clean -f` e leitura de `.env` (o `[policies] deny` padrão); `ask` para o que o seu `[policies] ask` e o `ask`/`git_ask` do contexto listam (em geral commit, push, merge, rebase, checkout, SQL de escrita); `allow` só para a rotina (os comandos de rotina do `aidw.py` ([abaixo](#o-que-o-install-libera-sem-pergunta)), o `allow` do contexto, os servidores MCP que o `config/mcp.toml` marca com `allow`). Valem em **toda** sessão, com ou sem orquestrador |
 | **Guard (hook)** | Um agente do AiDW não edita o working copy principal de um repositório com worktree de demanda ativo; a conversa principal fica livre. Comandos de shell não são verificados (as tarefas apontam só para o worktree), com uma exceção: `git commit` num worktree de demanda que ainda tem ajuste de teste (`AIDW-TEST`) é recusado, em qualquer sessão |
 | **Guard só-leitura entre provedores** | `aidw.py guard snapshot\|check` tira o retrato do worktree antes de um agente só-leitura de outro provedor (`explorer`, `researcher`, `planner`, `reviewer`, `qa`, `documenter`) e confere depois; qualquer edição devolve `state: "agent_wrote"` → `HUMAN_APPROVAL`. Fora do T3, os adaptadores CLI também aplicam `--disallowedTools` (Claude), `-s read-only` (Codex), `--settings` negando `write_file(*)` e `command(*)` (Antigravity) e regras de permissão por execução (OpenCode) |
 | **Worktree** | O código da demanda fica fora do seu working copy; o `worktree remove` recusa worktree com alteração local ou commit não publicado |
@@ -22,6 +22,21 @@ valem só as aprovações e o sandbox do próprio Codex ([claude-and-codex.md](c
 | **Filtro de segredos (mod)** | O resultado das ferramentas é mascarado antes de entrar na conversa: ficam só o nome e o tamanho do segredo ([mods.md](mods.md#filtro-de-segredos)) |
 | **Contextos privados e trava de privacidade** | O repositório do contexto é próprio e ignorado pelo Git do AiDW; `doctor`, `context check` e `tests/run.py` falham se isso deixar de valer ou se algum termo de `[privacy] terms` vazar para arquivos versionados do AiDW |
 | **Segredos** | Nunca em arquivo, log, plano, revisão ou comentário. O `doctor` só confere se as variáveis existem; o `context list` mostra o remoto só pelo host; as cotas dos provedores não trazem dados da conta |
+
+### O que o `install` libera sem pergunta
+
+O `allow` que o `install` grava no `~/.claude/settings.json` cobre, nas formas Bash e PowerShell (com aspas, barra normal
+ou invertida e caminho do Git Bash):
+
+- `record *`, `status`, `status *`, `doctor`, `project *`, `demand *`, `session *`, `worktree *`, `context *`, `kb *`,
+  `route *`, `guard *`, `host`, `host *`, `models`, `models *`, `delegate *`, `providers`, `providers *`, `workers`,
+  `workers *` e `opencode` (sem argumentos);
+- o `allow` do contexto e os servidores MCP que o `config/mcp.toml` marca com `allow`.
+
+`delegate *` inicia agentes que escrevem código sem pergunta; as outras camadas continuam valendo (guard do worktree,
+políticas, `deny`). **Não** são liberados e continuam pedindo: `install`, `apply`, `setup`, `configure`, `uninstall`,
+`migrate` e `opencode *` (atualiza o OpenCode e agenda a tarefa). O `ask` e o `deny` não mudam: commit e push continuam
+pedindo quando o `git_ask` do contexto os lista (o habitual), como qualquer outra regra marcada como `ask`.
 
 ## Provedores de CLI no Claude Code
 
