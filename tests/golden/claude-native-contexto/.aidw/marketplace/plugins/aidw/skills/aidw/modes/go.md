@@ -125,7 +125,16 @@ outside the demand) before the plan. Until then, tell each agent that reads thos
 5. **Implement** (`IMPLEMENT`) — after approval, prepare or adopt the worktree (*Workspace*) before assigning code.
    Run independent work in parallel:
    - one aidw:coder per delivery (`Task: plan-<id>.md, delivery E1`). Apply the SDD delivery contract.
-     Serialize shared files and dependent deliveries. Verify prerequisite changes before handing off the next one;
+     Serialize shared files and dependent deliveries. Verify prerequisite changes before handing off the next one.
+     **One coder or several** is your call per delivery, from its shape, never a fixed number:
+     - *split* it when it is wide and loose: about four or more changes in different files, each understood, built and
+       tested without the others (the same change in many places, independent screens or endpoints, docs);
+     - *one coder* when it is tied: a shared file, a type, contract or schema still being defined, a step that needs
+       another's result, one rule spread over layers, a cause still being searched, or a small change. When unsure,
+       one coder: joining and re-reviewing tied parts costs more than waiting for one agent;
+     - *mixed*: one coder does the shared base first; split the loose rest after you have checked it.
+     Parts are yours, not the plan's: the delivery keeps its Task, its review and its criteria. Say in one line which
+     way you chose and why;
    - the aidw:documenter in board mode (the demand's README, on the card only when the context attaches it; one
      Task per delivery; the plan stays in the folder); record each with
      `demand set <id> --task E1=<work item id>`;

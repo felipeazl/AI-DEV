@@ -103,7 +103,9 @@ explorer, the coder, the documenter and the QA's test data and automated tests (
 consecutive failures of the role on the same delivery). With OpenCode off, the planner, reviewer and the other roles run
 as native Claude agents; Codex and Antigravity still take their roles when on, and without Antigravity the researcher
 runs on a cheaper Claude model. With OpenCode on, the orchestrator uses as many workers as the work asks for (parallel
-explorers, one coder per worktree), reads every diff itself and only calls a demand done when each criterion has
+explorers, one coder per worktree). It splits a delivery between coders (up to 3 at a time, each in its own worktree)
+only when it is wide and loose, with many changes in different files that do not depend on each other; a tied change
+stays with one coder. It reads every diff itself and only calls a demand done when each criterion has
 evidence. See [commands.md](commands.md#providers-in-claude-code).
 
 Native hosts use the chat provider and the matrix below. In Claude, the `aidw-mods` lock checks `routes.json` and rejects a `model` you did not ask for.

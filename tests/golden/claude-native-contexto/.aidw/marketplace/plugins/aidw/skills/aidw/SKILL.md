@@ -132,6 +132,16 @@ These rules replace "each agent runs once".
   worktree; coders in different repositories run together. A read-only worker (explorer, documenter, qa)
   next to a running coder gets `--worktree <the repository's main checkout>`, never the coder's worktree: its guard
   would return `agent_wrote` for the coder's changes. If the provider starts refusing runs, make the wave smaller.
+- **Splitting a delivery** (only the wide and loose ones, see step *Implement*): list the files of each part first; two
+  parts of the same wave never share one. Up to 3 coders at a time, fewer when the machine is short of memory or you
+  cannot keep up with reading the diffs. Each part gets its own route, `--delivery E1-P1` and label, and its own
+  worktree next to the demand's: `git worktree add --detach <demand worktree>-p1 HEAD`; when the demand's worktree
+  already has changes, apply its `git diff --binary` there with `git apply --index` (`git add -N .` first, so new files
+  enter the diff). The task tells the coder to touch only its files and to stop if it needs another one. Read each
+  diff, then join without committing: `git add -N .` and `git diff --binary` in the part, `git apply --check` and
+  `git apply` in the demand's worktree. Build and test the joined result once, with no coder running, and review the
+  delivery as a whole; fixes go to one coder. Two parts that need the same file were tied: stop and give the rest to
+  one coder. Remove the parts' worktrees after joining. In T3 Code, do not split.
 - **Do not trust the report, check the work.** Read the whole diff of each delivery yourself, against the plan, and
   confirm the build and tests by their real output. Before your review, send explorers over the diff (callers of what
   changed, similar places left out, criteria with no code or test): they bring leads and you confirm each one in the
