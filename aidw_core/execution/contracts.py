@@ -19,6 +19,8 @@ ROLE_STATES = {
 
 _LISTS = ("files_changed", "tests", "commands", "covers", "errors", "questions", "approvals", "mcp_used", "notes")
 _CHECKS = ("build", "typecheck", "tests", "lint")
+_OPTIONAL_CHECKS = ("verify",)
+_RESULTS = ("passed", "failed", "skipped")
 _COMMAND = re.compile(r"^(?:python(?:\d+(?:\.\d+)*)?|pytest|npm|npx|dotnet|node|git|bash|sh|powershell|pwsh|cmd|uv|poetry|make)\s", re.IGNORECASE)
 
 
@@ -47,11 +49,14 @@ def contract_error(role: str, output: object, delivery: str = "") -> str:
     if any(_COMMAND.match(path.lstrip()) or re.search(r"[\r\n|;&<>]", path) for path in output["tests"]):
         return "tests must contain file paths"
     validation = output.get("validation")
-    if not isinstance(validation, dict) or any(validation.get(check) not in ("passed", "failed", "skipped") for check in _CHECKS):
+    if not isinstance(validation, dict) or any(validation.get(check) not in _RESULTS for check in _CHECKS):
         return "invalid validation checks"
-    if any(validation[check] == "failed" for check in _CHECKS):
+    if any(check in validation and validation[check] not in _RESULTS for check in _OPTIONAL_CHECKS):
+        return "invalid validation checks"
+    checks = (*_CHECKS, *_OPTIONAL_CHECKS)
+    if any(validation.get(check) == "failed" for check in checks):
         return "successful output has failed validation"
-    if any(validation[check] == "skipped" for check in _CHECKS) and not output["notes"]:
+    if any(validation.get(check) == "skipped" for check in checks) and not output["notes"]:
         return "skipped validation needs notes"
     if validation["tests"] == "passed" and not output["commands"]:
         return "passed tests need commands"

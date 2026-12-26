@@ -55,6 +55,36 @@ class WorkerContractTest(unittest.TestCase):
         result["tests"] = ["tests/fixtures with spaces/test_app.py"]
         self.assertEqual("", contract_error("coder", result))
 
+    def test_verify_is_optional_and_old_results_stay_valid(self):
+        self.assertNotIn("verify", self.result["validation"])
+        self.assertEqual("", contract_error("coder", self.result))
+        for value in ("passed", "skipped"):
+            with self.subTest(value=value):
+                result = copy.deepcopy(self.result)
+                result["validation"]["verify"] = value
+                self.assertEqual("", contract_error("coder", result))
+
+    def test_verify_failed_is_rejected_like_a_failed_validation(self):
+        failed = copy.deepcopy(self.result)
+        failed["validation"]["verify"] = "failed"
+        build_failed = copy.deepcopy(self.result)
+        build_failed["validation"]["build"] = "failed"
+        self.assertEqual("successful output has failed validation", contract_error("coder", failed))
+        self.assertEqual(contract_error("coder", build_failed), contract_error("coder", failed))
+
+    def test_verify_skipped_needs_notes_and_unknown_value_is_invalid(self):
+        skipped = copy.deepcopy(self.result)
+        skipped["validation"]["verify"] = "skipped"
+        skipped["notes"] = []
+        self.assertEqual("skipped validation needs notes", contract_error("coder", skipped))
+        skipped["notes"] = ["verify unavailable"]
+        self.assertEqual("", contract_error("coder", skipped))
+        for value in ("unknown", None, 1, True):
+            with self.subTest(value=value):
+                result = copy.deepcopy(self.result)
+                result["validation"]["verify"] = value
+                self.assertEqual("invalid validation checks", contract_error("coder", result))
+
 
 if __name__ == "__main__":
     unittest.main()
