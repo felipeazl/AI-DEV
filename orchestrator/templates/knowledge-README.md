@@ -41,6 +41,7 @@ sistemas: [payments]
 palavras-chave: [PAYMENT_API_URL, PaymentController, dbo.Order]
 fontes: ["C:/Projects/Payments/ARCHITECTURE.md", "us-1234"]
 atualizado: YYYY-MM-DD
+codigo: ["Payments:src/OrderService.cs#3f9a1c2d4e5b"]
 ---
 
 # Payments
@@ -54,6 +55,8 @@ Short text, with [[links]] to what already has a note.
   `context.toml`. **`evitar`** (conceito): terms not to use — they become the glossary. **`aliases`:** other names.
   **`palavras-chave`** (sistema, componente, integracao, norma, ambiente): identifiers, config keys, routes, tables and
   synonyms someone would type to find the note (5 to 15, exactly as in the code); they weigh in `kb search`.
+  **`codigo`** (optional): `Repo:path#hash` entries written by `kb stamp <note> <repo:path> [...]`, the 1 to 5 files
+  that support the fact. With `codigo`, the note is checked when the code changes, not by the 180 days.
 
 ## What goes in and what does not
 
@@ -68,4 +71,4 @@ Short text, with [[links]] to what already has a note.
 ## Validate
 
 `python aidw.py kb check` (it also runs in `context check`). It also warns about a note longer than 150 lines (split it
-into linked notes) and a note not checked for more than 6 months (check it again in the code).
+into linked notes) and a note without `codigo` not checked for more than 6 months (check it again in the code).
