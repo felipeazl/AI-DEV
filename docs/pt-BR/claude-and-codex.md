@@ -12,7 +12,15 @@ demanda), **Claude Code**, **Codex CLI**, **Gemini CLI** e **Antigravity** (alé
 
 ## Roteamento por host
 
-No T3, o chat planeja, revisa, define o roteiro de QA e acompanha os testes manuais. Busca, pesquisa, documentação, implementação, massas e testes automáticos usam DeepSeek Flash pelo OpenCode Go com `variant=high`. Sem essa capacidade, a delegação para. No Codex e Antigravity, o chat planeja e revisa. Por complexidade crescente, o Codex usa Luna, Terra e Sol para implementar. O Antigravity usa Helium em medium ou high. Claude Code mantém os agentes nativos.
+No T3, o chat planeja, revisa, define o roteiro de QA e acompanha os testes manuais. Busca, pesquisa, documentação, implementação, massas e testes automáticos usam DeepSeek Flash pelo OpenCode Go com `variant=high`. Sem essa capacidade, a delegação para. No Codex e Antigravity, o chat do host planeja e revisa. Por complexidade crescente, o Codex usa Luna, Terra e Sol para implementar. O Antigravity usa Helium em medium ou high.
+
+No Claude Code, o chat sempre orquestra, planeja e revisa. Três provedores de CLI podem ser ligados para a máquina com `/aidw providers` (ou `python aidw.py providers on <nome>`, ou o painel Provedores):
+
+- O **OpenCode** roda o explorer, o coder, o documenter e a massa de testes e os testes automáticos do QA, no DeepSeek Flash High (Max depois de 2 falhas seguidas do papel na mesma entrega).
+- O **Codex** dá a segunda opinião do revisor em entregas de nível padrão e complexo: uma vez por entrega, na 1ª rodada, só leitura, em paralelo com a revisão.
+- O **Antigravity** faz a pesquisa na web do pesquisador, só leitura (`agy`).
+
+Desligados, esses papéis ficam com os agentes nativos do Claude. A mudança vale para todos os chats do Claude Code da máquina já na próxima delegação, e o que está rodando termina normalmente. As cotas dos ligados ficam em `providers --usage` e no painel Provedores ([commands.md](commands.md#provedores-no-claude-code)).
 
 
 ## Comparação
@@ -27,7 +35,7 @@ No T3, o chat planeja, revisa, define o roteiro de QA e acompanha os testes manu
 | Workflows (`development`, `pr-review`, `survey`), QA, revisão | ✅ | ✅ (pelos modos e skills) | ✅ (pelas skills) |
 | Abrir e retomar demanda | ✅ | ✅ | ✅ |
 | Worktree por demanda (inclusive `--pr`) | ✅ | ✅ | ✅ (o sandbox pede aprovação no `worktree create`) |
-| Regras de permissão do AiDW (`~/.claude/settings.json`) | ✅ | — (`--approval-mode plan` em só-leitura) | — (sandbox e aprovações do seu Codex) |
+| Regras de permissão do AiDW (`~/.claude/settings.json`) | ✅ | — (`--settings` nega `write_file(*)` e `command(*)` para papéis de leitura) | — (sandbox e aprovações do seu Codex) |
 | Guard: agente só-leitura e `AIDW-TEST` | ✅ hooks do plugin + `aidw.py guard` | ✅ `aidw.py guard` em execução entre provedores | ✅ `aidw.py guard` em execução entre provedores |
 | MCP e ferramentas limitados por agente | ✅ `tools`/`disallowedTools` do subagente | — (config do `~/.gemini`) | — (config do `~/.codex/config.toml`) |
 | Métricas (`metrics.md`) | ✅ `aidw.py record` | ✅ `aidw.py record` (via T3) | ✅ `aidw.py record --codex-task` |
@@ -48,6 +56,8 @@ Para o **Antigravity**:
   sob o provedor `gemini` (régua `carbon` / `neon` / `hydrogen`).
 - No **Antigravity** direto, as skills em `~/.agents/skills/aidw-*` instaladas por `python aidw.py install --provider codex`
   são descobertas automaticamente (todas geradas com frontmatter YAML válido entre aspas).
+- Ligado como provedor no Claude Code, o **Antigravity** roda o pesquisador no `agy` só leitura: escrita e terminal
+  são negados.
 
 ## Usar o AiDW no Codex
 

@@ -24,6 +24,9 @@ from aidw_core.installation.install_claude import check_global_install
 from aidw_core.installation.install_codex import check_codex_install
 from aidw_core.installation.install_gemini import check_gemini_install
 from aidw_core.installation.install_manifest import load_manifest
+from aidw_core.installation.provider_state import (
+    WORKER_PROVIDERS, active_providers, check_ready, read_state,
+)
 from aidw_core.config.paths import (
     IS_WINDOWS,
     RUNTIME_FILE,
@@ -176,6 +179,30 @@ def check_provider(provider: str, cfg: dict, resolved: dict, rep: Report) -> Non
                       '[delegation] mode = "headless"')
 
 
+def check_worker_providers(ctx: dict | None, rep: Report) -> None:
+    """Active CLI providers in Claude Code: CLI in PATH and login, as ok/warn (never an error); off ones are skipped."""
+    heading("Providers")
+    active, error = read_state()
+    if error:
+        rep.warn(error)
+        return
+    names = active_providers(ctx)
+    if not names:
+        rep.info("no CLI provider turned on in Claude Code (see `python aidw.py providers`)")
+        return
+    for name in names:
+        meta = WORKER_PROVIDERS[name]
+        label, cli = meta["label"], meta["cli"]
+        reason = check_ready(name)
+        if not reason:
+            rep.ok(f"{label}: `{cli}` in PATH, logged in")
+        elif reason.startswith("not installed:"):
+            rep.warn(f"{label} is on in Claude Code, but {reason}")
+        else:
+            rep.ok(f"{label}: `{cli}` in PATH")
+            rep.warn(f"{label} is on in Claude Code: {reason}")
+
+
 def inside_git_repo(path: Path) -> bool:
     return path.is_dir() and run(["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"]) == "true"
 
@@ -264,6 +291,8 @@ def doctor(cfg: dict, catalog: dict) -> bool:
                 rep.ok(f"privacy: 0 sensitive context term(s) in {priv['scanned']} tracked AiDW file(s)")
     else:
         rep.info("no active work context")
+
+    check_worker_providers(ctx, rep)
 
     heading("MCP")
     check_mcp(cfg, ctx, rep)

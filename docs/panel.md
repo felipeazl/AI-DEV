@@ -12,9 +12,10 @@ The strip works in every context. The panels and the strip buttons disappear in 
   Claude's orange only marks what is happening now or waits for you. Only the labels have a background.
 - **Nothing opens by itself:** panels open by the strip button or the command. No toasts or notifications of their own.
 - **Made for the desktop app.** The terminal gets the same information in a simpler drawing (▰▱ bars, keys).
-- **The panels only inform:** every decision (keep or discard a finding, a manual step's result, what to publish,
-  approving a PR, answering a question, commenting on a card) is made in the chat, with the orchestrator and the agent
-  of the step. No panel has a decision button or an answer field.
+- **The demand panels only inform:** every decision (keep or discard a finding, a manual step's result, what to
+  publish, approving a PR, answering a question, commenting on a card) is made in the chat, with the orchestrator and
+  the agent of the step. No demand panel has a decision button or an answer field. The Providers panel
+  ([Providers](#providers)) is the exception: it has the on/off switch of the machine's CLI providers.
 - **No token budget or round limit** on any screen: a demand iterates until it is done.
 - **Colors** come from the Claude theme, so they follow light and dark mode: orange = now or waiting for you; blue =
   with the team, QA or UX; yellow = attention (bars from 75%, returned from the team or QA, implemented without a test);
@@ -36,21 +37,21 @@ US 1234  Review  Waits for you                    Context ▰▰▱▱▱ 41%, 8
    tokens, and the 7d and 5h windows.
 2. **Running agents**, one line each (name, model and effort, task label, tokens of the latest response, time), with
    the orange dot. When they do not fit in the height, the last line sums up the rest. With no agent, nothing is shown.
-   In DeepSeek mode (`aidw.py workers deepseek`), each CLI run is a line too: the tokens are the total so far and the
-   line also shows the last finished action ("edited calc.py"). It refreshes every 5 s.
+   With OpenCode on, each CLI run is a line too: the tokens are the total so far and the line also shows the last
+   finished action ("edited calc.py"). It refreshes every 5 s.
 3. **The buttons**, on one line to the right: **Diff** (when the demand has a repository: runs `/aidw diff`, the
    app's diff goes to the demand's next repository); **General**; **Metrics** (when a delegation or orchestrator turn is
-   recorded); **Tests and Review** (when the demand has a review, a script or PR comments; **Questions** in a survey),
-   with the number still waiting for a decision.
+   recorded); **Providers** (the CLI providers of the machine, in every demand); **Tests and Review** (when the demand
+   has a review, a script or PR comments; **Questions** in a survey), with the number still waiting for a decision.
 
 - Usage: grey up to 74% (only the context has a bar), yellow 75–89%, red from 90%. From 75% the 7d and 5h show the local time the window renews
   ("91%, renews 16:40"); at 100%, "limit, back 16:40".
-- **OpenCode on hover:** in DeepSeek mode, the pointer over the usage shows the OpenCode Go plan quota (5h, 7d and month, as
-  % used and when it renews) and the tokens of today and the last 7 days on this machine (`aidw.py workers --usage`, every 5 min). The quota
+- **OpenCode on hover:** with OpenCode on, the pointer over the usage shows the OpenCode Go plan quota (5h, 7d and month, as
+  % used and when it renews) and the tokens of today and the last 7 days on this machine (`aidw.py providers --usage`, every 5 min). The quota
   is asked from `opencode.ai` with the login saved in OpenCode (`opencode auth export`), which is never stored or shown.
   With an expired login, it leaves the card until OpenCode renews it on its next run.
 - Data: context and usage windows from the session (the windows only on a subscription); running agents from the mod; the
-  DeepSeek ones from the `worker-live-<pid>.json` that `delegate` keeps in the demand folder while it runs.
+  OpenCode ones from the `worker-live-<pid>.json` that `delegate` keeps in the demand folder while it runs.
 - The strip disappears in `DONE`; **`/strip`** hides and shows it.
 
 ## Panels
@@ -59,14 +60,17 @@ US 1234  Review  Waits for you                    Context ▰▰▱▱▱ 41%, 8
 |---|---|---|---|---|
 | General | **General** · `/panel [tab]` | map, criteria and rules | map | map, card × code, estimate |
 | Metrics | **Metrics** · `/metrics` | usage | usage | usage |
+| Providers | **Providers** · `/providers` | the machine's CLI providers and quotas | same | same |
 | Tests and Review | **Tests and Review** · `/review-tests` | tabs Review · Tests | Comments | becomes **Questions** |
 
 The use (development, PR review, survey) comes from the demand's files; the lean modes (question, investigation, new
 card, knowledge review), from the demand id's prefix (`ask-`, `inv-`, `card-`, `kb-review-`, `ref-`, `exp-`). A demand that finished
-its survey and moved on already shows as development, even before the plan is written.
+its survey and moved on already shows as development, even before the plan is written. The Providers panel needs no
+demand and also opens outside orchestrator mode.
 
-- **Each panel is its own pane** ("AiDW · General", "AiDW · Metrics", "AiDW · Tests and Review" or "AiDW · Questions");
-  with two or more open, the app shows tabs between them. Leaving orchestrator mode closes all of them. In a window too
+- **Each panel is its own pane** ("AiDW · General", "AiDW · Metrics", "AiDW · Providers", "AiDW · Tests and Review" or
+  "AiDW · Questions");
+  with two or more open, the app shows tabs between them. Leaving orchestrator mode closes the demand panels. In a window too
   narrow, the panel does not open and the command says why.
 - **`/panel <tab>`** opens the panel that has the tab: `review`, `tests`, `comments`, `questions` open Tests and
   Review; `metrics` opens Metrics; anything else opens General. The old Portuguese tab names still work.
@@ -89,6 +93,25 @@ The progress has two groups: **AiDW** and **Team and QA**.
 
 Outside steps the context adds (`[[workflows.external_steps]]`) appear only in a demand that goes through them
 (`demand set --extra-step`). Steps of the old flow fall into the equivalent phase.
+
+## Providers
+
+The CLI providers of this machine; it needs no demand and opens outside orchestrator mode too, unless the context sets
+`[mods] panel = false`.
+
+- **One section per provider:** **Claude** (always on: orchestrates, plans and reviews), **OpenCode** (code,
+  exploration, documentation and automated tests), **Codex** (second opinion in review) and **Antigravity** (web
+  research), each with its role, state (on, off, not installed or blocked by the context) and the reason when there is
+  one.
+- **On/off button** for each provider except Claude: runs `aidw.py providers on|off <name>`; while it runs the button
+  shows `…`, and an error stays in red under the provider. The change applies to every Claude Code chat on the machine
+  at the next delegation; what is running finishes normally.
+- **Quotas** of each active provider: Claude from the session (5h and 7d); OpenCode, Codex and Antigravity from
+  `aidw.py providers --usage --json`, the plan windows (`5h`, `7d`, `30d` as % used and when each one resets).
+  OpenCode also shows its tokens today and in the last 7 days on this machine. Without measurement or data it says
+  why ("quota unavailable · no data", "not installed", "not signed in", "timed out").
+- Data: `aidw.py providers --json` every 5 s while the panel draws and `providers --usage --json` every 5 min and on
+  opening or toggling; the same answer feeds the strip's OpenCode hover. Toggling does not spend tokens.
 
 ## General
 
@@ -190,3 +213,4 @@ during the test steps (`TEST`, `TEST_ADJUST`, `MANUAL_TEST`): before them nothin
 | Reviewer | the category in the title, `Before:` and `After:` and the `Recommendation:` of each finding |
 | qa | the `Criterion` and `How` columns and each step's `Result` in the script |
 | Explorer (survey) | the survey format |
+| `aidw.py providers` | `.aidw/providers-claude.json` (active CLI providers); quotas are asked from the CLIs when drawn |

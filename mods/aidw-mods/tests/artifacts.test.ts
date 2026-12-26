@@ -22,10 +22,10 @@ setLang('pt-BR')
 
 describe('tipo de uso e linha do tempo', () => {
   test('o tipo vem dos arquivos e dos repositórios', async () => {
-    expect(kindOf({ repos: [{ pr: '7586' }] }, ['diff-pr7586-Front.patch'])).toBe('pr-review')
+    expect(kindOf({ repos: [{ pr: '9586' }] }, ['diff-pr9586-Front.patch'])).toBe('pr-review')
     expect(kindOf({ title: 'Algo (levantamento)' }, ['summary-1.md'])).toBe('survey')
     expect(kindOf({}, ['survey-us-1.md'])).toBe('survey')
-    expect(kindOf({}, ['plan-131190.md', 'test-plan-131190.md'])).toBe('development')
+    expect(kindOf({}, ['plan-900190.md', 'test-plan-900190.md'])).toBe('development')
     expect(kindOf({ repos: [{ pr: '7' }] }, ['plan-1.md'])).toBe('development')
   })
 
@@ -103,7 +103,7 @@ describe('achados e triagem', () => {
   test('triagem em tabela, em lista e o que já foi publicado', async () => {
     const t = parseTriage(
       [
-        '# Triagem — review-131192-r1 (PR 7586)',
+        '# Triagem — review-900192-r1 (PR 9586)',
         '| ID | Revisor | Triagem | Motivo |',
         '|---|---|---|---|',
         '| R1-01 | CRITICO | **IMPORTANTE** | Bug real (confirmado em `LoginView.vue:102`) |',

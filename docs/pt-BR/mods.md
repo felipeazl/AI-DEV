@@ -23,7 +23,8 @@ Os mods do AiDW ficam ligados **só no modo orquestrador**:
   funciona. Sem demanda no registro, vale a pasta do chat quando ele abriu na demanda ou num worktree dela.
 - **Desligar:** `/aidw exit` ou `/aidw:done` tiram a sessão do registro, e os painéis fecham.
 
-Fora do modo orquestrador eles não travam, não gravam, não filtram nem mostram nada.
+Fora do modo orquestrador eles não travam, não gravam, não filtram nem mostram nada, exceto o painel Provedores e o
+`/providers`, que funcionam em qualquer sessão (não precisa de demanda).
 
 **Os painéis ficam ligados em todo contexto.** Um contexto pode desligá-los no `context.toml`:
 
@@ -41,6 +42,7 @@ resto (métricas, travas, filtro de segredos, notas no prompt, estado depois da 
 |---|---|---|
 | [Faixa da demanda](#faixa-da-demanda) | Demanda, etapa, barras de contexto e de uso do plano, agentes rodando, botões dos painéis | acima do prompt |
 | [Painéis](#painéis) | Geral, Métricas e Testes e Review, só informativos ([panel.md](panel.md)) | ao lado do chat, pelo botão ou pelo comando |
+| [Painel Provedores](#painel-provedores) | Os provedores de CLI da máquina: estado, botões de ligar/desligar e cotas dos planos | ao lado do chat, pelo botão ou por `/providers` |
 | [Métricas sozinhas](#métricas-sozinhas) | Cada delegação vira linha do `metrics.md`; cada turno do orquestrador soma no `orchestrator-metrics.md` | resultado do agente, fim do turno |
 | [Travas da delegação](#travas-da-delegação) | Regras do orquestrador que o modelo pode esquecer, conferidas antes de o agente rodar | a chamada é recusada |
 | [Contexto enxuto](#contexto-enxuto) | Compacta a conversa parada antes de o cache expirar | fim do turno |
@@ -73,19 +75,31 @@ e mostra. Ela atualiza ao vivo: o contexto a cada resposta, a demanda quando um 
 
 ## Painéis
 
-Três painéis, cada um ao lado do chat, abertos só quando você pede, pelo botão da faixa ou pelo comando:
+Quatro painéis, cada um ao lado do chat, abertos só quando você pede, pelo botão da faixa ou pelo comando:
 
 | Painel | Comando | Desenvolvimento | Revisão de PR | Levantamento |
 |---|---|---|---|---|
 | Geral | `/panel [aba]` | mapa da demanda, critérios e regras | mapa | mapa, card × código, estimativa |
 | Métricas | `/metrics` | consumo | consumo | consumo |
+| Provedores | `/providers` | provedores de CLI da máquina e cotas | igual | igual |
 | Testes e Review | `/review-tests` | Revisão · Testes | Comentários | Dúvidas |
 
 `/panel <aba>` abre o painel que tem a aba (`/panel review`, `/panel tests`, `/panel comments`, `/panel questions` — ou
 os nomes em português `revisao`, `testes`, `comentarios`, `duvidas` — abrem Testes e Review; `/panel metricas` abre
-Métricas). **Os painéis só informam:**
+Métricas; `/panel provedores` abre Provedores). **Os painéis da demanda só informam:**
 manter ou descartar um achado, o resultado de um passo manual, o que publicar, aprovar uma PR e responder uma dúvida são
 decididos no chat. O que cada painel mostra e de onde vem cada dado: [panel.md](panel.md).
+
+## Painel Provedores
+
+O `/providers` (ou o botão **Provedores** da faixa) abre os provedores de CLI desta máquina; não precisa de demanda e
+funciona fora do modo orquestrador. Detalhado em [panel.md](panel.md#provedores).
+
+- **Claude** fica sempre ligado; **OpenCode**, **Codex** e **Antigravity** têm botão de ligar/desligar.
+- O botão roda `aidw.py providers on|off <nome>`. A mudança vale para todos os chats do Claude Code da máquina já na
+  próxima delegação, e o que está rodando termina normalmente; não gasta tokens.
+- Cada provedor ligado mostra as cotas do plano (`5h`, `7d`, `30d`), consultadas na CLI do provedor; um erro aparece
+  embaixo do provedor e não esconde os outros.
 
 ## Métricas sozinhas
 
@@ -115,7 +129,7 @@ Ele recusa, com o motivo (`AiDW (trava da delegação): …` em português, `AiD
 | Modelo | a chamada passa `model` sem rota ativa em `routes.json` e você não falou de modelo nas mensagens recentes |
 | Formato | falta `Demand folder:` no prompt |
 | Agente | o `subagent_type` não é um dos 7 agentes base cadastrados ou o agente está desligado |
-| Workers DeepSeek | o `route` deixa o papel no chat ou manda para a CLI ([commands.md](commands.md#deepseek-pela-cli)) |
+| Rota de provedor | o `route` deixa o papel no chat ou manda para um provedor de CLI ([commands.md](commands.md#provedores-no-claude-code)) |
 | Insumo colado | o prompt passa de 6.000 caracteres (diff, plano e revisão vão por caminho) |
 
 Não há trava de rodadas: a demanda itera até terminar.

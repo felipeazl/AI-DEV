@@ -12,9 +12,10 @@ no `context.toml`); dentro deles, cada aba só aparece quando há o arquivo que 
   O laranja do Claude só marca o que está acontecendo agora ou espera você. Só as etiquetas têm fundo.
 - **Nada abre sozinho:** os painéis abrem pelo botão da faixa ou pelo comando. Sem toasts nem notificações próprias.
 - **Feito para o app desktop.** O terminal recebe a mesma informação num desenho mais simples (barras ▰▱, teclas).
-- **Os painéis só informam:** toda decisão (manter ou descartar um achado, o resultado de um passo manual, o que
-  publicar, aprovar uma PR, responder uma dúvida, comentar no card) é feita no chat, com o orquestrador e o agente da
-  etapa. Nenhum painel tem botão de decisão nem campo de resposta.
+- **Os painéis da demanda só informam:** toda decisão (manter ou descartar um achado, o resultado de um passo manual,
+  o que publicar, aprovar uma PR, responder uma dúvida, comentar no card) é feita no chat, com o orquestrador e o
+  agente da etapa. Nenhum painel da demanda tem botão de decisão nem campo de resposta. O painel Provedores
+  ([Provedores](#provedores)) é a exceção: tem o interruptor de ligar/desligar dos provedores de CLI da máquina.
 - **Sem orçamento de tokens nem limite de rodadas** em nenhuma tela: a demanda itera até terminar.
 - **Cores** vêm do tema do Claude, então acompanham o modo claro e o escuro: laranja = agora ou espera você; azul = com o
   time, a QA ou o UX; amarelo = atenção (barras a partir de 75%, voltou do time ou da QA, implementado sem teste);
@@ -36,21 +37,21 @@ US 1234  Revisão  Espera você                    Contexto ▰▰▱▱▱ 41%,
    tokens, e as janelas 7d e 5h.
 2. **Os agentes rodando**, uma linha por agente (nome, modelo e effort, label da tarefa, tokens da última resposta,
    tempo), com o ponto laranja. Quando não cabem na altura, a última linha resume o resto. Sem agente, nada aparece.
-   No modo DeepSeek (`aidw.py workers deepseek`), cada execução da CLI também vira uma linha: os tokens são o total até o
+   Com o OpenCode ligado, cada execução da CLI também vira uma linha: os tokens são o total até o
    momento e ela mostra ainda a última ação concluída ("editou calc.py"). Atualiza a cada 5 s.
 3. **Os botões**, numa linha só à direita: **Diff** (quando a demanda tem repositório: roda `/aidw diff`, o diff do
    app vai para o próximo repositório da demanda); **Geral**; **Métricas** (quando há delegação ou turno do orquestrador
-   gravado); **Testes e Review** (quando a demanda tem revisão, roteiro ou comentários de PR; **Dúvidas** no
-   levantamento), com o número do que ainda espera decisão.
+   gravado); **Provedores** (os provedores de CLI da máquina, em toda demanda); **Testes e Review** (quando a demanda
+   tem revisão, roteiro ou comentários de PR; **Dúvidas** no levantamento), com o número do que ainda espera decisão.
 
 - Uso: cinza até 74% (só o contexto tem barra), amarelo de 75% a 89%, vermelho a partir de 90%. A partir de 75%, o 7d e o 5h mostram a hora
   local em que a janela renova ("91%, renova 16:40"); em 100%, "limite, volta 16:40".
-- **OpenCode ao passar o mouse:** no modo DeepSeek, o mouse sobre o consumo mostra a cota do plano OpenCode Go (5h, 7d e mês,
-  em % usada e quando renova) e os tokens de hoje e dos últimos 7 dias nesta máquina (`aidw.py workers --usage`, a cada 5 min). A cota é
+- **OpenCode ao passar o mouse:** com o OpenCode ligado, o mouse sobre o consumo mostra a cota do plano OpenCode Go (5h, 7d e mês,
+  em % usada e quando renova) e os tokens de hoje e dos últimos 7 dias nesta máquina (`aidw.py providers --usage`, a cada 5 min). A cota é
   consultada em `opencode.ai` com o login salvo no OpenCode (`opencode auth export`), que não é gravado nem exibido. Com o
   login vencido, ela some do cartão até o OpenCode renová-lo na próxima execução.
 - Dados: contexto e janelas de uso vêm da sessão (as janelas só em conta de assinatura); agentes rodando, do próprio mod;
-  os do DeepSeek, do `worker-live-<pid>.json` que o `delegate` mantém na pasta da demanda enquanto roda.
+  os do OpenCode, do `worker-live-<pid>.json` que o `delegate` mantém na pasta da demanda enquanto roda.
 - A faixa some em `DONE`; **`/strip`** esconde e mostra.
 
 ## Painéis
@@ -59,15 +60,18 @@ US 1234  Revisão  Espera você                    Contexto ▰▰▱▱▱ 41%,
 |---|---|---|---|---|
 | Geral | **Geral** · `/panel [aba]` | mapa, critérios e regras | mapa | mapa, card × código, estimativa |
 | Métricas | **Métricas** · `/metrics` | consumo | consumo | consumo |
+| Provedores | **Provedores** · `/providers` | os provedores de CLI da máquina e suas cotas | igual | igual |
 | Testes e Review | **Testes e Review** · `/review-tests` | abas Revisão · Testes | Comentários | vira **Dúvidas** |
 
 O uso (desenvolvimento, revisão de PR, levantamento) vem dos arquivos da demanda; os modos enxutos (pergunta,
 investigação, card novo, revisão da base), do prefixo do id da demanda (`ask-`, `inv-`, `card-`, `kb-review-`, `ref-`, `exp-`). Uma
-demanda que fechou o levantamento e seguiu já aparece como desenvolvimento, mesmo antes de o plano ser gravado.
+demanda que fechou o levantamento e seguiu já aparece como desenvolvimento, mesmo antes de o plano ser gravado. O painel
+Provedores não precisa de demanda e também abre fora do modo orquestrador.
 
-- **Cada painel é um pane próprio** ("AiDW · Geral", "AiDW · Métricas", "AiDW · Testes e Review" ou "AiDW · Dúvidas");
-  com dois ou mais abertos, o app mostra abas entre eles. Ao sair do modo orquestrador, todos fecham. Numa janela estreita
-  demais o painel não abre e o comando diz por quê.
+- **Cada painel é um pane próprio** ("AiDW · Geral", "AiDW · Métricas", "AiDW · Provedores", "AiDW · Testes e Review"
+  ou "AiDW · Dúvidas");
+  com dois ou mais abertos, o app mostra abas entre eles. Ao sair do modo orquestrador, os painéis da demanda fecham.
+  Numa janela estreita demais o painel não abre e o comando diz por quê.
 - **`/panel <aba>`** abre o painel que tem a aba: `review`, `tests`, `comments`, `questions` (ou `revisao`, `testes`,
   `comentarios`, `duvidas`) abrem Testes e Review; `metrics` abre Métricas; qualquer outra coisa abre a Geral.
 - **Cabeçalho único:** tipo e número, a situação (`espera você`, `Code review · com o time` em azul,
@@ -89,6 +93,24 @@ O progresso tem dois grupos: **AiDW** e **Time e QA**.
 
 As etapas de fora que o contexto acrescenta (`[[workflows.external_steps]]`) entram só na demanda que passa por elas
 (`demand set --extra-step`). As etapas do fluxo antigo caem na fase equivalente.
+
+## Provedores
+
+Os provedores de CLI desta máquina; não precisa de demanda e também abre fora do modo orquestrador, a não ser que o
+contexto tenha `[mods] panel = false`.
+
+- **Uma seção por provedor:** **Claude** (sempre ligado: orquestra, planeja e revisa), **OpenCode** (código, exploração,
+  documentação e testes automáticos), **Codex** (segunda opinião na revisão) e **Antigravity** (pesquisa na web), cada
+  um com o papel, o estado (ligado, desligado, não instalado ou bloqueado pelo contexto) e o motivo quando há.
+- **Botão de ligar/desligar** para cada provedor, menos o Claude: roda `aidw.py providers on|off <nome>`; enquanto
+  roda, o botão mostra `…`, e um erro fica em vermelho embaixo do provedor. A mudança vale para todos os chats do
+  Claude Code da máquina já na próxima delegação; o que está rodando termina normalmente.
+- **Cotas** de cada provedor ligado: o Claude, da sessão (5h e 7d); OpenCode, Codex e Antigravity, de
+  `aidw.py providers --usage --json`, as janelas do plano (`5h`, `7d`, `30d` em % usada e quando cada uma renova). O
+  OpenCode mostra também os tokens de hoje e dos últimos 7 dias nesta máquina. Sem medição ou sem dado, diz por quê
+  ("cota indisponível · sem dados", "não instalado", "sem login", "demorou demais para responder").
+- Dados: `aidw.py providers --json` a cada 5 s enquanto o painel desenha e `providers --usage --json` a cada 5 min e ao
+  abrir ou ligar/desligar; a mesma resposta alimenta o hover do OpenCode na faixa. Ligar ou desligar não gasta tokens.
 
 ## Geral
 
@@ -190,3 +212,4 @@ só nas etapas de teste (`TEST`, `TEST_ADJUST`, `MANUAL_TEST`): antes delas nada
 | Reviewer | a categoria no título, `Before:` e `After:` e a `Recommendation:` de cada achado |
 | qa | as colunas `Criterion` e `How` e o `Result` de cada passo do roteiro |
 | Explorer (levantamento) | o formato do levantamento |
+| `aidw.py providers` | `.aidw/providers-claude.json` (provedores de CLI ligados); as cotas são consultadas nas CLIs quando o painel desenha |

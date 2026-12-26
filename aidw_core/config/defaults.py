@@ -34,6 +34,7 @@ ROUTER_RULES: list[tuple[str, str, str]] = [
     ("knowledge", r"\b(?:what do (?:we|you) know|o que (?:a base )?(?:se )?sab\w*|knowledge base|base de conhecimento|"
      r"knowledge)\b", "what the knowledge base knows about a topic"),
     ("context", r"\b(?:contexts?|contextos?)\b", "the AiDW contexts (list, use, create)"),
+    ("providers", r"\b(?:providers?|provedores?)\b", "the CLI providers (list, turn on or off)"),
     ("fix", r"(?=.*\b(?:fix|bug|corrig\w*|ajust\w*|devolv\w*|returned)\b)(?=.*" + ID_PATTERN + ")",
      "a demand that already has code and a bug, a fix or an adjustment"),
     ("investigate", r"\b(?:error|erro|exception|exce[çc][ãa]o|stack ?trace|log|falh\w*|fail\w*|stopped working|"

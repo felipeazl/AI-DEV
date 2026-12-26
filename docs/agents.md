@@ -70,9 +70,9 @@ asked for), it also drafts a *checklist candidate* for `/aidw:done`. In **PR mod
 the author comes with a draft comment; it never comments, approves or completes a PR.
 
 **QA** — the chat defines criteria, plans tests, and conducts manual steps with you, collecting evidence. In T3 Code,
-`--role qa` defaults to `--qa-task plan`; `plan` and `manual` run in chat. DeepSeek is used only for authorized test data
-search (`--qa-task data`) and automated backend/web checks (`--qa-task automated`). In native CLI workflows, QA behavior
-is unchanged.
+`--role qa` defaults to `--qa-task plan`; `plan` and `manual` run in chat. With OpenCode on (T3 or Claude Code),
+DeepSeek runs only authorized test data search (`--qa-task data`) and automated backend/web checks
+(`--qa-task automated`); `plan` and `manual` stay in the chat.
 
 **Documenter** — after the plan approval, writes the demand's README (`readme-<id>.md`: what the card delivers, in
 plain words, without the plan's technical detail or your decisions), attaches it to the card when the context says
@@ -84,9 +84,9 @@ fields.
 
 ## Models and routing
 
-In T3 the chat plans, reviews, defines QA criteria and guides manual testing. Search, research, documentation, implementation, test data and automation use DeepSeek Flash through OpenCode Go with `variant=high`. Missing support stops delegation. In Codex and Antigravity the chat plans and reviews. Codex routes implementation to Luna, Terra or Sol by increasing complexity. Antigravity uses Helium at medium or high. Claude Code keeps its native agents.
+In T3 the chat plans, reviews, defines QA criteria and guides manual testing. Search, research, documentation, implementation, test data and automation use DeepSeek Flash through OpenCode Go with `variant=high`. Missing support stops delegation. In Codex and Antigravity the host chat plans and reviews. Codex routes implementation to Luna, Terra or Sol by increasing complexity. Antigravity uses Helium at medium or high.
 
-In Claude, `python aidw.py workers deepseek` keeps these agents installed but unused: the chat plans and reviews, and DeepSeek does the rest through the OpenCode CLI ([commands.md](commands.md)). In this mode the orchestrator uses as many workers as the work asks for (parallel explorers, one coder per worktree), reads every diff itself and only calls a demand done when each criterion has evidence.
+On Claude Code the chat always orchestrates, plans and reviews. Providers turned on in Claude Code take their roles: **OpenCode** runs the explorer, the coder, the documenter and the QA's test data and automated tests (DeepSeek Flash High; Max after 2 consecutive failures of the role on the same delivery), **Codex** gives the reviewer a second opinion on standard and complex deliveries (once per delivery, first round, read-only, in parallel with the review) and **Antigravity** does the researcher's web research (read-only). Off providers leave those roles with native Claude agents; the researcher then runs on a cheaper Claude model. With OpenCode on, the orchestrator uses as many workers as the work asks for (parallel explorers, one coder per worktree), reads every diff itself and only calls a demand done when each criterion has evidence. See [commands.md](commands.md#providers-in-claude-code).
 
 Native hosts use the chat provider and the matrix below. In Claude, the `aidw-mods` lock checks `routes.json` and rejects a `model` you did not ask for.
 

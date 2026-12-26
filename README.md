@@ -26,7 +26,8 @@ steps and the OK for the PR.
 ```
 
 > **Multi-provider by design.** Works inside **T3 Code** (cross-provider `delegate_task` + diff panel per demand
-> thread), **Claude Code** (`aidw` plugin with hooks, permission rules and `/aidw diff`), **Codex CLI** (`install
+> thread), **Claude Code** (`aidw` plugin with hooks, permission rules, `/aidw diff` and optional CLI providers
+> OpenCode, Codex and Antigravity), **Codex CLI** (`install
 > --provider codex`, agents and `~/.agents/skills/aidw-*` skills — also discovered by **Antigravity**), and
 > **Gemini CLI** (`install --provider gemini` extension). Outside T3 Code, `aidw.py delegate --provider` bridges
 > providers. See [docs/claude-and-codex.md](docs/claude-and-codex.md).
@@ -35,7 +36,7 @@ steps and the OK for the PR.
 
 | Without AiDW | With AiDW |
 |---|---|
-| One chat does everything. | Native CLI uses chat-provider agents; T3 uses the chat for planner and reviewer and DeepSeek Flash High (OpenCode Go) for the other roles. |
+| One chat does everything. | Native CLI uses chat-provider agents; Claude Code can turn on OpenCode, Codex and Antigravity for their roles; T3 uses the chat for planner and reviewer and DeepSeek Flash High (OpenCode Go) for the other roles. |
 | The same expensive model reads files and decides architecture. | **Model, effort and provider per delegation**: `aidw.py route` picks tier and effort from each delivery's complexity signals and the host policy. |
 | You review what the model wrote, alone. | The **reviewer** covers quality, bugs and security; you decide each finding. In T3 this review runs inline in the chat. |
 | Team rules repeated in every prompt. | A **context** keeps systems, build commands, conventions and policies; every agent gets them. |
@@ -62,10 +63,10 @@ steps and the OK for the PR.
 | **Node.js LTS** | local MCP servers through `npx` | `winget install OpenJS.NodeJS.LTS` |
 | **Claude Code** | orchestrator, native subagents, hooks, mods, `/aidw diff` and permission rules | `irm https://claude.ai/install.ps1 \| iex` |
 | **T3 Code** (optional) | multi-provider desktop UI (Claude, Codex, Gemini/Antigravity) with per-demand threads and diff panel | — |
-| **Gemini CLI / Antigravity** (optional) | secondary provider (review and docs) or skills via `~/.agents/skills` | `npm i -g @google/gemini-cli` |
-| **Codex CLI** (optional) | standalone provider, agents (`~/.codex/agents`) and skills (`~/.agents/skills`) | `npm i -g @openai/codex` |
+| **Gemini CLI / Antigravity** (optional) | CLI provider in Claude Code (web research) or skills via `~/.agents/skills`; Gemini CLI extension | provider: the Antigravity CLI (`agy`), signed in; extension: `npm i -g @google/gemini-cli` |
+| **Codex CLI** (optional) | standalone provider, second opinion in Claude Code, agents (`~/.codex/agents`) and skills (`~/.agents/skills`) | `npm i -g @openai/codex` |
 
-No API key is needed: everything runs on the CLI login (Claude subscription, Google/Gemini account, or ChatGPT account).
+No API key is needed: everything runs on the CLI login (Claude subscription, OpenCode, Google/Antigravity or ChatGPT account).
 
 ### Steps
 
@@ -85,7 +86,8 @@ python aidw.py install                          # makes /aidw available in any f
 | `setup` | Makes sure Python is there, runs the **wizard** and writes `aidw.config.toml`. Checks Git, Node, the CLIs and the login (offers to install what is missing), creates missing folders, installs the plugin, offers to register the context's MCPs and ends with `doctor`. |
 | `install` | Builds the **`aidw`** plugin (7 base agents, skills, commands, hooks) and the **`aidw-mods`** plugin ([mods](docs/mods.md)) and installs both in Claude Code (CLI and desktop app). Adds AiDW's own rules to `~/.claude/settings.json`, only its items. Also updates Codex and Gemini when previously installed (or with `--provider gemini\|codex\|all`). |
 | `install --provider codex \| gemini` | Optional. Installs the `aidw-*` agents and skills for Codex and Antigravity (`~/.codex/agents`, `~/.agents/skills`) or the Gemini CLI extension (`~/.gemini/extensions/aidw/`). |
-| `doctor` | Checks core, CLIs, login, context, environment variables, MCPs, folders and install. Changes nothing. |
+| `doctor` | Checks core, CLIs, login, the active CLI providers, context, environment variables, MCPs, folders and install. Changes nothing. |
+| `providers [on\|off <name>]` | Optional. Turns OpenCode, Codex or Antigravity on or off in Claude Code for this machine (checks CLI and login); `providers --usage` shows the active plan quotas. |
 
 **The wizard**, on a first install, offers the **recommended setup** (Claude Code, the default models and agents):
 answer `y` and it only asks four things:
@@ -134,10 +136,11 @@ findings, your code review, manual steps, PR), locked actions, real doubts and a
 
 | Claude | Codex | What it does |
 |---|---|---|
-| `/aidw <mode or text>` | `$aidw <mode or text>` | The single entry. Modes: `go`, `fix`, `survey`, `pr-review`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`, `diff` (Claude), `knowledge`, `context` and the ones the active context adds |
+| `/aidw <mode or text>` | `$aidw <mode or text>` | The single entry. Modes: `go`, `fix`, `survey`, `pr-review`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`, `diff` (Claude), `knowledge`, `context`, `providers` and the ones the active context adds |
 | `/aidw:list` | `$aidw-list` | Lists the open demands, grouped by whose turn it is |
 | `/aidw:done` | `$aidw-done` | Closes the task: writes what it learned into the context and commits the context |
 | `/strip` · `/panel [tab]` · `/metrics` · `/review-tests` | — | Mods: hide/show the demand strip; open the General, Metrics and Tests and Review panels |
+| `/providers` | — | Mods: opens the Providers panel, with the CLI providers of this machine, on/off switches and plan quotas |
 
 What each mode does, and every command and flag: [docs/commands.md](docs/commands.md).
 
@@ -198,13 +201,15 @@ AiDW defines **6 delegated agents** (`explorer`, `planner`, `coder`, `reviewer`,
   newest available version via `aidw.py models`).
 How routing, the family ruler, and overrides work: [docs/agents.md](docs/agents.md#models-and-routing).
 
-In T3 Code, the chat owns QA criteria, the test plan, manual test steps, and evidence collection with you. DeepSeek Flash High (OpenCode Go) is delegated only to find authorized test data and run automated backend or web checks (`--role qa --qa-task data|automated`). The default `--qa-task plan` stays in chat; `manual` also stays in chat. Native CLI behavior is unchanged.
+In T3 Code, the chat owns QA criteria, the test plan, manual test steps, and evidence collection with you. DeepSeek Flash High (OpenCode Go) is delegated only to find authorized test data and run automated backend or web checks (`--role qa --qa-task data|automated`). The default `--qa-task plan` stays in chat; `manual` also stays in chat.
+
+In Claude Code, the chat always orchestrates, plans and reviews. Turned on with `/aidw providers` (or the Providers panel), OpenCode runs exploration, code, documentation and automated tests, Codex gives the reviewer a second opinion on standard and complex deliveries, and Antigravity does web research. Off, those roles stay with the native Claude agents.
 
 ### Skills
 
 `to-spec` (planner), `code-review` (reviewer), `verify-premise`, `prepare-worktree`, `database-safe`, plus the modes
 and commands `go`, `survey`, `fix`, `pr-review`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`,
-`diff`, `done`, `knowledge`, `context`. See [docs/skills.md](docs/skills.md).
+`diff`, `done`, `knowledge`, `context`, `providers`. See [docs/skills.md](docs/skills.md).
 
 ### Contexts
 
@@ -254,8 +259,9 @@ by field, language settings, and host routing:
 - **Per-agent scope:** each role has only the tools and MCP servers it needs.
 - **Context validators:** risky operations go through scripts that refuse what is not allowed.
 - **Locked actions become proposals:** the agent returns the exact command, the orchestrator asks for your OK once.
+- **CLI providers:** OpenCode edits only the demand folder (and the coder's working directory) and blocks commit, push and policy denials; Codex's second opinion runs in its read-only sandbox; Antigravity denies writes and terminal. Quotas carry no account data.
 
-On Codex, AiDW installs none of this: only Codex's own approvals apply. Details: [docs/security.md](docs/security.md).
+On Codex as the host, AiDW installs none of this: only Codex's own approvals apply. Details: [docs/security.md](docs/security.md).
 
 ## 6. Documentation
 

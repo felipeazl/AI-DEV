@@ -27,16 +27,18 @@ moments: `/aidw:list` and `/aidw:done`.
 | `/aidw context [list]` | `$aidw context` | Contexts, which one is active, repository, systems, plugin status |
 | `/aidw context use <name>` | `$aidw context use <name>` | Validates and activates a context and regenerates the environment |
 | `/aidw context create` | `$aidw context create` | Creates a new context (analysis of the repositories + at least 10 questions) |
+| `/aidw providers [list \| on <name> \| off <name>]` | `$aidw providers` | Lists, turns on or off the CLI providers of Claude Code (`opencode`, `codex`, `antigravity`) and shows plan quotas; never turns one on by itself ([Providers in Claude Code](#providers-in-claude-code)) |
 | `/aidw <context mode> …` | `$aidw <context mode> …` | A mode the active context adds: one of its skills with `user-invocable: true` (e.g. a support-ticket mode); the router lists it with the others ([skills.md](skills.md)) |
 | `/aidw:list [all\|<days>\|drop <id>…]` | `$aidw-list` | The open demands of the active context (not closed by `/aidw:done` nor `dropped`), grouped: your turn, waiting outside AiDW (code review, QA, UX), paused, idle for more than 14 days; with the PRs and how to resume. Offers to close abandoned ones and tests as `dropped`, only with your OK. Does not enter orchestrator mode |
 | `/aidw:done` | `$aidw-done` | Closes the task: writes what it learned into the context (the demand's note and the knowledge notes it touched; build and environment in `context.toml`), validates, reinstalls, commits and pushes only the context repository and marks the demand `done` |
 | `/strip` | — | Hides or shows the demand strip above the prompt (mod, [mods.md](mods.md)) |
 | `/panel [tab]` | — | Opens the General panel, or the panel that has the tab ([panel.md](panel.md)) |
+| `/providers` | — | Opens the Providers panel: the CLI providers of this machine, on/off switches and plan quotas ([panel.md](panel.md#providers)) |
 | `/metrics` | — | Opens the Metrics panel |
 | `/review-tests` | — | Opens the Tests and Review panel (Questions in a survey); read-only |
 
 `/aidw`, `/aidw:list` and `/aidw:done` run only when you call them, and they are the only AiDW entries in the `/`
-menu on Claude: the skills the modes call (`knowledge`, `context`, a context's) and the ones the agents use are hidden
+menu on Claude: the skills the modes call (`knowledge`, `context`, `providers`, a context's) and the ones the agents use are hidden
 (`user-invocable: false`); Codex shows every `$aidw-*` skill.
 
 ## Command line (`python aidw.py …`)
@@ -51,22 +53,31 @@ With T3 installed, plain `install` refreshes T3 and installed native profiles. P
 
 The session host controls folders. T3 tools manage project folders and create worktrees in the thread. AiDW registers them through `worktree adopt`. Claude Code, Codex and Antigravity retain their native workflows outside T3 even when installed alongside it.
 
-### DeepSeek through the CLI
+### Providers in Claude Code
 
-Turn the mode on with `python aidw.py workers deepseek` and off with `python aidw.py workers native` (`--profile codex` or `antigravity` for those hosts; with no mode it shows the current one). `route` reads the choice on every delegation: no install and no new chat, and your native agents stay installed. `install --profile claude --workers deepseek` does the same during an install, and refreshes preserve the setting. T3 keeps its own tools.
+Claude Code always orchestrates, plans and reviews. The extra CLI providers (`opencode`, `codex`, `antigravity`) are turned on or off for the whole machine, not per chat:
 
-| Who | Does |
+| Command | What it does |
 |---|---|
-| The chat | orchestrator, architect (plan) and reviewer (every round), plus QA criteria and the manual test |
-| Native researcher (Claude) | web research, on a model cheaper than the chat's: Haiku or Sonnet, never the top one |
-| DeepSeek Flash High | explorer, coder, documenter, test data and automated tests |
-| DeepSeek Flash Max | the same work, after 2 consecutive failures of the role on the same delivery |
+| `providers [--usage] [--json]` | Lists Claude and the three providers with state: on, off, blocked by the context or not installed. `--usage` adds each active provider's plan windows (`5h`, `7d`, `30d`, as % used and when they reset); `--json` gives the same as data |
+| `providers on <name>` | Turns one provider on after checking its CLI is in PATH and logged in; refuses without writing when it is not ready or the context blocks it |
+| `providers off <name>` | Turns it off, keeping the others |
+| `workers [native\|deepseek]` | Legacy switch for old chats: `deepseek` turns `opencode` on and `native` turns it off (`--usage` returns the OpenCode quota JSON) |
 
-A failure is a run that ends in error, times out or brings no valid result, or work sent back (`--kind fix` after a run that had ended well). A new task that ends well clears the count; a delivery that reached Max stays on it. The limit is `[routing.workers] escalate_after` in `orchestrator/config/routing.toml` (a context can override it). The runs are in `<demand>/worker-runs.jsonl`. `route` picks the newest stable `deepseek-v*-flash` listed by `opencode models`; when it is unavailable it stops with the reason, without swapping models.
+A change applies to every Claude Code chat on the machine at its next delegation: no install and no new chat, and anything already running finishes normally. `/aidw providers` (skill) and the Providers panel (`/providers`) do the same; the panel spends no tokens. The state lives in `.aidw/providers-claude.json`; the active context can restrict providers with `[execution] providers` in `context.toml` ([configuration.md](configuration.md#execution-providers-in-the-context)), and `doctor` checks the CLI and the login of each active one.
+
+| Provider | When on | When off |
+|---|---|---|
+| Claude | orchestrator, planner and reviewer (always on) | — |
+| OpenCode | explorer, coder, documenter, test data and automated tests, on DeepSeek Flash High (Max after 2 consecutive failures of the role on the same delivery) | native Claude agents |
+| Codex | reviewer's second opinion on standard and complex deliveries: once per delivery, first round, read-only, in parallel with the review; the reviewer confirms every finding before it enters the review | no second opinion |
+| Antigravity | web research: the `researcher` role runs on `agy`, read-only | native Claude researcher on a cheaper model (Haiku or Sonnet) |
+
+`route` reads the active set on every delegation. A failure is a run that ends in error, times out or brings no valid result, or work sent back (`--kind fix` after a run that had ended well). A new task that ends well clears the count; a delivery that reached Max stays on it. The limit is `[routing.workers] escalate_after` in `orchestrator/config/routing.toml` (a context can override it). The runs are in `<demand>/worker-runs.jsonl`. `route` picks the newest stable `deepseek-v*-flash` listed by `opencode models`; when it is unavailable it stops with the reason, without swapping models.
 
 **OpenCode updates:** `python aidw.py opencode schedule` creates a Windows task that looks for a new version every 4 hours and installs it with npm, with no window and no tokens (`unschedule` removes it). `opencode check` only looks, `opencode update` updates now, and `opencode` with no action shows the schedule and the last result (`state/opencode-update.json`). While an OpenCode worker or its interface is running, the update waits for the next time. OpenCode's background server is stopped and started again. When the new version does not answer, the previous one comes back. A new major version (3.x) is only reported.
 
-For one delivery use `python aidw.py route --workers deepseek --role coder --demand <dir> --delivery E1 --json`, then `python aidw.py delegate --provider opencode --agent coder --task <task.md> --demand <dir> --delivery E1 --worktree <worktree>`. A saved route is required. Route again after switching hosts. OpenCode Go receives the role contract and the task and can read the working directory: use authorized data only. Each run has its own permissions: read-only roles write only in the demand folder, and commit, push and whatever the policies ask or deny are blocked. A shell command can still write files, so the read-only guard keeps checking the worktree. Outside the demand folder and, for the coder, the working directory, the edit tools are refused.
+For one delivery use `python aidw.py route --role coder --demand <dir> --delivery E1 --json`, then `python aidw.py delegate --provider opencode --agent coder --task <task.md> --demand <dir> --delivery E1 --worktree <worktree>`. For the second opinion, `route --role reviewer --second-opinion` and `delegate --second-opinion --provider codex --agent reviewer …`; for research, `route --role researcher` (`--provider antigravity` when it is on). A saved route is required. Route again after switching hosts. OpenCode Go receives the role contract and the task and can read the working directory: use authorized data only. Each run has its own permissions: read-only roles write only in the demand folder, and commit, push and whatever the policies ask or deny are blocked. A shell command can still write files, so the read-only guard keeps checking the worktree. Outside the demand folder and, for the coder, the working directory, the edit tools are refused.
 
 **Worker MCPs:** each run gets the local servers `config/mcp.toml` allows its role: Context7 for all; Playwright and Chrome DevTools for the coder and the qa, with no window and in an empty profile (`worker_args`). There is nothing to configure in OpenCode. The board, Figma and screens that need your login stay with the chat. Web search and the orchestration skills are blocked; `database-safe` and `verify-premise` remain. The context's `disallowed_tools` and the policies' `mcp__` rules apply too.
 
@@ -152,7 +163,7 @@ On resume, run `demand show <id>`. The `workspace` field gives the current host,
 |---|---|
 | `record --agent <name> [--effort e] --label <x> --demand <dir> [--state s] [--provider p] [--host h] [--t3-task id] [--model m] [--executed-model id] [--executed-effort e] [--level l] [--signals s] [--tokens N --tool-uses N --duration-ms N \| --codex-task <t>]` | Records a delegation in `metrics.md` (with `Level` and `Signals`) and prints the header and summary. Each call appends an entry to `executions.jsonl` in the demand folder. The JSON result compares requested and observed values in `execution` for model and effort separately (`match`, `mismatch`, `unknown`). Pass T3 `executedModel` only after completion. Omit unconfirmed fields. Request options alone cannot confirm effort. |
 | `record --orchestrator --demand <dir> --session <id> [--model m] [--step S] …` | Adds a turn of the main chat to `orchestrator-metrics.md` |
-| `delegate [--provider claude\|codex\|gemini] --agent <a> --task <file> --demand <dir> [--worktree <dir>] [--effort e] [--model m] [--label x] [--max-turns n] [--timeout s]` | Cross-provider executor outside T3 Code: runs the provider adapter with automatic read-only `guard` when `--worktree` is passed. `AIDW_DEBUG=1` writes a debug log in the demand |
+| `delegate [--provider claude\|codex\|opencode\|antigravity] --agent <a> --task <file> --demand <dir> [--worktree <dir>] [--effort e] [--model m] [--label x] [--second-opinion] [--max-turns n] [--timeout s]` | Cross-provider executor outside T3 Code: runs the provider adapter with automatic read-only `guard` when `--worktree` is passed. `AIDW_DEBUG=1` writes a debug log in the demand |
 
 ## Scripts and tests
 

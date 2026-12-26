@@ -135,7 +135,7 @@ class InstallTest(unittest.TestCase):
             done = files[f"{base}/skills/done/SKILL.md"].decode("utf-8")
             self.assertIn("disable-model-invocation: true", done, "/aidw:done only when the user calls it")
             self.assertNotIn("user-invocable", done, "a command of its own: stays in the / menu")
-            for mode_skill in ("knowledge", "context", "suporte-exemplo"):  # modes of /aidw, out of the / menu
+            for mode_skill in ("knowledge", "context", "providers", "suporte-exemplo"):  # modes of /aidw, out of the / menu
                 self.assertIn("\nuser-invocable: false\n", files[f"{base}/skills/{mode_skill}/SKILL.md"].decode("utf-8"))
             self.assertEqual(sorted(k.split("/")[3] for k in files if k.startswith(f"{base}/skills/")
                                     and k.endswith("/SKILL.md") and "user-invocable: false"

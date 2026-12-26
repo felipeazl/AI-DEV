@@ -25,7 +25,8 @@ The AiDW mods are on **only in orchestrator mode**:
   one of its worktrees.
 - **Off:** `/aidw exit` or `/aidw:done` remove the session from the registry, and the panels close.
 
-Outside orchestrator mode they do not block, record, filter or show anything.
+Outside orchestrator mode they do not block, record, filter or show anything, except the providers panel and
+`/providers`, which work in any session (no demand needed).
 
 **The panels are on in every context.** A context can turn them off in `context.toml`:
 
@@ -43,6 +44,7 @@ Everything else (metrics, locks, secret filter, notes in the prompt, state after
 |---|---|---|
 | [Demand strip](#demand-strip) | Demand, step, context and plan usage bars, running agents, panel buttons | above the prompt |
 | [Panels](#panels) | General, Metrics and Tests and Review, read-only ([panel.md](panel.md)) | next to the chat, by button or command |
+| [Providers panel](#providers-panel) | The machine's CLI providers: state, on/off switches and plan quotas | next to the chat, by button or `/providers` |
 | [Automatic metrics](#automatic-metrics) | Each delegation becomes a line of `metrics.md`; each orchestrator turn adds to `orchestrator-metrics.md` | agent result, end of turn |
 | [Delegation locks](#delegation-locks) | Orchestrator rules the model may forget, checked before the agent runs | the call is denied |
 | [Lean context](#lean-context) | Compacts an idle conversation before the cache expires | end of turn |
@@ -75,18 +77,31 @@ updates live: the context on every response, the demand when a file in its folde
 
 ## Panels
 
-Three panels, each next to the chat, opened only when you ask, by the strip button or the command:
+Four panels, each next to the chat, opened only when you ask, by the strip button or the command:
 
 | Panel | Command | Development | PR review | Survey |
 |---|---|---|---|---|
 | General | `/panel [tab]` | demand map, criteria and rules | map | map, card × code, estimate |
 | Metrics | `/metrics` | usage | usage | usage |
+| Providers | `/providers` | CLI providers of the machine and quotas | same | same |
 | Tests and Review | `/review-tests` | Review · Tests | Comments | Questions |
 
 `/panel <tab>` opens the panel that has the tab (`/panel review`, `/panel tests`, `/panel comments`,
-`/panel questions` open Tests and Review; `/panel metrics` opens Metrics). **The panels only inform:** keeping or discarding a finding, a manual
+`/panel questions` open Tests and Review; `/panel metrics` opens Metrics; `/panel providers` opens Providers).
+**The demand panels only inform:** keeping or discarding a finding, a manual
 step's result, what to publish, approving a PR and answering a question are decided in the chat. What each panel shows
 and where its data comes from: [panel.md](panel.md).
+
+## Providers panel
+
+`/providers` (or the **Providers** button in the strip) opens the CLI providers of this machine; it needs no demand
+and works outside orchestrator mode. Detailed in [panel.md](panel.md#providers).
+
+- **Claude** is always on; **OpenCode**, **Codex** and **Antigravity** have an on/off button.
+- The button runs `aidw.py providers on|off <name>`. The change applies to every Claude Code chat on the machine at its
+  next delegation, and anything already running finishes normally; it spends no tokens.
+- Each active provider shows its plan quotas (`5h`, `7d`, `30d`), asked from the provider CLI; an error appears under
+  the provider and does not hide the others.
 
 ## Automatic metrics
 
@@ -118,7 +133,7 @@ to `aidw.py record`. It refuses, with the reason (`AiDW (delegation lock): …`)
 | Model | the call passes `model` without an active route in `routes.json` and you did not mention a model in your recent messages |
 | Format | the prompt lacks `Demand folder:` |
 | Agent | the `subagent_type` is not one of the 7 registered base agents or the agent is off |
-| DeepSeek workers | `route` keeps the role in the chat or sends it to the CLI ([commands.md](commands.md#deepseek-through-the-cli)) |
+| Provider route | `route` keeps the role in the chat or sends it to a CLI provider ([commands.md](commands.md#providers-in-claude-code)) |
 | Pasted input | the prompt is over 6,000 characters (diff, plan and review go by path) |
 
 There is no round lock: a demand iterates until it is done.

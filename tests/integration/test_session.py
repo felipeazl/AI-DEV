@@ -327,7 +327,7 @@ class RouterTest(WorktreeSupport, unittest.TestCase):
 
     def test_suggestion_and_shortcut(self) -> None:
         aidw = load_aidw(REPO)
-        modes = (*aidw.MODE_SOURCES, "knowledge", "context", "suporte-exemplo")
+        modes = (*aidw.MODE_SOURCES, "knowledge", "context", "providers", "suporte-exemplo")
         cases = {
             # first word: straight to the mode (any case), the request is the rest
             "survey 1234": ("survey", True), "FIX us-1 bug 5": ("fix", True), "context use x": ("context", True),
@@ -349,6 +349,7 @@ class RouterTest(WorktreeSupport, unittest.TestCase):
             "criar uma dívida técnica para o retry": ("card", False),
             "revisar as notas da base de conhecimento do sistema A": ("kb-review", False),
             "o que sabemos do sistema A": ("knowledge", False), "trocar de contexto": ("context", False),
+            "ligar o codex nos provedores": ("providers", False), "providers on codex": ("providers", True),
             "analisar o suporte-exemplo 55": ("suporte-exemplo", False),
         }
         for text, expected in cases.items():
@@ -375,7 +376,7 @@ class RouterTest(WorktreeSupport, unittest.TestCase):
                 self.assertIn(f"| `{m}` | `/aidw {m}", skill, f"{m} in the router table")
                 if aidw.MODE_SOURCES[m]:
                     self.assertTrue(aidw.MODE_SOURCES[m].is_file(), m)
-            for name in ("knowledge", "context", "suporte-exemplo"):
+            for name in ("knowledge", "context", "providers", "suporte-exemplo"):
                 self.assertIn(f"| `{name}` | `/aidw {name}", skill, f"the skill mode {name} is offered")
             self.assertNotIn("| `done` |", skill, "done stays a command of its own")
             # the shared part is written once, in SKILL.md; each mode keeps exactly its own text
@@ -407,7 +408,7 @@ class RouterTest(WorktreeSupport, unittest.TestCase):
         docs = [REPO / "docs" / "commands.md", REPO / "docs" / "pt-BR" / "commands.md"]
         for doc in docs:
             text = doc.read_text(encoding="utf-8")
-            for m in (*aidw.MODE_SOURCES, "knowledge", "context"):
+            for m in (*aidw.MODE_SOURCES, "knowledge", "context", "providers"):
                 self.assertIn(f"`/aidw {m}", text, f"{doc.name}: {m}")
             for cmd in ("`/aidw:list", "`/aidw:done`", "`/aidw <"):
                 self.assertIn(cmd, text, doc)

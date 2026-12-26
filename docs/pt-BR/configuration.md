@@ -41,7 +41,34 @@ padrão, que podem sair. O **contexto ativo** não fica neste arquivo: o `python
 
 ### Política por host
 
-No T3, o chat planeja, revisa, define o roteiro de QA e acompanha os testes manuais. Busca, pesquisa, documentação, implementação, massas e testes automáticos usam DeepSeek Flash pelo OpenCode Go com `variant=high`. Sem essa capacidade, a delegação para. No Codex e Antigravity, o chat planeja e revisa. Por complexidade crescente, o Codex usa Luna, Terra e Sol para implementar. O Antigravity usa Helium em medium ou high. Claude Code mantém os agentes nativos.
+No T3, o chat planeja, revisa, define o roteiro de QA e acompanha os testes manuais. Busca, pesquisa, documentação, implementação, massas e testes automáticos usam DeepSeek Flash pelo OpenCode Go com `variant=high`. Sem essa capacidade, a delegação para. No Codex e Antigravity, o chat do host planeja e revisa. Por complexidade crescente, o Codex usa Luna, Terra e Sol para implementar. O Antigravity usa Helium em medium ou high.
+
+No Claude Code, o chat sempre orquestra, planeja e revisa. Três provedores de CLI podem ser ligados para a máquina com `python aidw.py providers on <nome>` (ou `/aidw providers`, ou o painel Provedores): **OpenCode** para exploração, código, documentação e testes automáticos; **Codex** para a segunda opinião do revisor; **Antigravity** para pesquisa na web. Desligados, esses papéis ficam com os agentes nativos do Claude. Ligar um provedor vale para todos os chats do Claude Code da máquina já na próxima delegação; o que está rodando termina normalmente ([commands.md](commands.md#provedores-no-claude-code)).
+
+### `[execution] providers` no contexto
+
+```toml
+[execution]
+providers = ["claude", "opencode", "codex", "antigravity"]   # padrão: todos
+```
+
+O `context.toml` de um contexto pode restringir quais provedores de CLI podem ser ligados no Claude Code. Os nomes públicos são `claude`, `opencode`, `codex` e `antigravity` (`claude` está sempre ligado). Um provedor fora da lista aparece como bloqueado em `aidw.py providers` e no painel Provedores, não pode ser ligado e o `route` não manda trabalho para ele. Esta configuração é do contexto, não do `aidw.config.toml`.
+
+### `[routing.providers.*]`
+
+Em `orchestrator/config/routing.toml` (o `routing.toml` de um contexto pode sobrescrever):
+
+```toml
+[routing.providers.codex]        # segunda opinião do revisor
+tier = "top"
+effort = "high"
+
+[routing.providers.antigravity]  # pesquisa na web do pesquisador
+tier = "mid"
+effort = "medium"
+```
+
+O `tier` escolhe a família de modelo na régua (`top`, `mid`, `fast`) e o `effort` define o esforço dessas execuções de CLI, independentemente da matriz de complexidade. Valem só com o provedor ligado no Claude Code.
 
 ### `[workspace]`, e `[worktree]` (avançado)
 
@@ -175,8 +202,8 @@ Mudanças aqui valem para todos que usam o AiDW: faça por PR.
 | Arquivo | O que define |
 |---|---|
 | `config/models.toml` | Catálogo de modelos e **régua de famílias**: `[providers.<p>]` (famílias `top`/`mid`/`fast`, `chat_only`), `[models.*]` (`model_id`, `label`, `tiers`, `efforts`, `min_cli`, `alias`) |
-| `orchestrator/config/routing.toml` | `[rules]` (`state` → ação, inclusive `agent_wrote`) e `[routing.matrix.<papel>]` (`light`, `standard`, `complex` e `floor` opcional) |
-| `config/mcp.toml` | Catálogo de MCPs: comando ou URL, `auth`, `allow`, os papéis que podem usar (`agents`), `use_when`, `triggers` e `worker_args` (argumentos extras nos workers do DeepSeek) |
+| `orchestrator/config/routing.toml` | `[rules]` (`state` → ação, inclusive `agent_wrote`), `[routing.matrix.<papel>]` (`light`, `standard`, `complex` e `floor` opcional) e `[routing.providers.codex]` / `[routing.providers.antigravity]` (`tier`, `effort` da segunda opinião e da pesquisa na web) |
+| `config/mcp.toml` | Catálogo de MCPs: comando ou URL, `auth`, `allow`, os papéis que podem usar (`agents`), `use_when`, `triggers` e `worker_args` (argumentos extras nos workers de CLI) |
 | `orchestrator/ORCHESTRATOR.md` · `FIX.md` · `SURVEY.md` · `ASK.md` · `INVESTIGATE.md` · `CARD.md` · `KB_REVIEW.md` · `REFINE.md` · `EXPLAIN.md` | Um por modo do `/aidw` (`MODE_SOURCES` no `aidw.py`): o núcleo do orquestrador (`go`), o caminho curto (`fix`) e os orquestradores enxutos do `survey`, `ask`, `investigate`, `card`, `kb-review`, `refine` e `explain`. O frontmatter traz o título, o resumo e o uso da tabela do roteador, os papéis para os quais um modo enxuto delega e as referências que ele inclui; o texto antes do 1º título é a introdução do modo. O `install` gera cada um como `skills/aidw/modes/<modo>.md`, e a parte comum (runtime, delegação, skills, sistemas, policies) uma vez só no `skills/aidw/SKILL.md` |
 | `orchestrator/reference/` | O que o orquestrador lê sob demanda (`short-path`, `testing`, `pr-review`, `pr-triage`, `survey`) |
 | `orchestrator/policies/` | Políticas genéricas: git, banco, produção, segredos, permissões |

@@ -52,6 +52,7 @@ Toda seção é opcional, menos a identificação. Num relance:
 | [`[worktree]`](#worktree) | prefixo da branch e as pastas ligadas em cada worktree |
 | [`[environments]`](#ambientes) | ordem dos ambientes, onde os testes rodam, onde o explorador lê |
 | [`[permissions]`](#permissões) | o que roda sem perguntar, o que sempre pergunta, o que é bloqueado |
+| [`[execution]`](#provedores) | quais provedores de CLI do Claude Code o contexto permite |
 | [`[systems.<chave>]`](#sistemas) | cada sistema: repositórios, stack, comandos de build e teste, dependências |
 | [`[workflows]`](#workflows-por-tipo-de-card) | qual workflow cada tipo de card usa, e as [etapas de fora](#etapas-de-fora) |
 | [`[mods]`](#painéis) | desliga os painéis |
@@ -136,6 +137,15 @@ deny = []                                    # bloqueados sempre
 - Precedência: **deny > ask > allow**.
 - O `git_ask` gera as regras para `git <sub>` e `git -C <pasta> <sub>`, no Bash e no PowerShell.
 - A sintaxe é a do Claude Code e as regras valem no Claude Code. O Codex mantém as próprias permissões e regras de sandbox.
+
+### Provedores
+
+```toml
+[execution]
+providers = ["claude", "opencode", "codex", "antigravity"]   # padrão: todos
+```
+
+Restringe quais provedores de CLI podem ser ligados no Claude Code ([commands.md](commands.md#provedores-no-claude-code)). Um provedor fora da lista aparece como bloqueado em `providers` e no painel Provedores, não pode ser ligado e não é usado pelo `route`; `claude` está sempre ligado. Os nomes são públicos: `claude`, `opencode`, `codex` e `antigravity`.
 
 ### Sistemas
 

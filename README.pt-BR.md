@@ -26,7 +26,8 @@ passos manuais do teste e o OK da PR.
 ```
 
 > **Multi-provedor desde o núcleo.** Roda no **T3 Code** (roteamento entre provedores com `delegate_task` e painel de
-> diff por thread da demanda), no **Claude Code** (plugin `aidw` com hooks, regras de permissão e `/aidw diff`), no
+> diff por thread da demanda), no **Claude Code** (plugin `aidw` com hooks, regras de permissão, `/aidw diff` e
+> provedores de CLI opcionais OpenCode, Codex e Antigravity), no
 > **Codex CLI** (`install --provider codex`, agentes e skills em `~/.agents/skills/aidw-*` — descobertas também pelo
 > **Antigravity**) e no **Gemini CLI** (extensão `install --provider gemini`). Fora do T3 Code, `aidw.py delegate
 > --provider` faz a ponte entre provedores. Veja [docs/pt-BR/claude-and-codex.md](docs/pt-BR/claude-and-codex.md).
@@ -35,7 +36,7 @@ passos manuais do teste e o OK da PR.
 
 | Sem AiDW | Com AiDW |
 |---|---|
-| Um chat faz tudo. | No CLI nativo, os agentes usam o provedor do chat; no T3, planner e reviewer atuam no chat e os demais usam DeepSeek Flash High (OpenCode Go). |
+| Um chat faz tudo. | No CLI nativo, os agentes usam o provedor do chat; no Claude Code dá para ligar OpenCode, Codex e Antigravity nos papéis deles; no T3, planner e reviewer atuam no chat e os demais usam DeepSeek Flash High (OpenCode Go). |
 | O mesmo modelo caro para ler arquivo e para decidir arquitetura. | **Modelo, effort e provedor por delegação**: o `aidw.py route` escolhe tier e effort pelos sinais de complexidade de cada entrega e pela política do host. |
 | Você revisa sozinho o que o modelo escreveu. | O **reviewer** cobre qualidade, bugs e segurança; você decide cada achado. No T3, a revisão ocorre no chat. |
 | Regras do time repetidas a cada prompt. | Um **contexto** guarda sistemas, comandos de build, convenções e políticas; todo agente já recebe. |
@@ -62,10 +63,10 @@ passos manuais do teste e o OK da PR.
 | **Node.js LTS** | servidores MCP locais via `npx` | `winget install OpenJS.NodeJS.LTS` |
 | **Claude Code** | orquestrador, subagentes nativos, hooks, mods, `/aidw diff` e regras de permissão | `irm https://claude.ai/install.ps1 \| iex` |
 | **T3 Code** (opcional) | app multi-provedor (Claude, Codex, Gemini/Antigravity) com thread e painel de diff por demanda | — |
-| **Gemini CLI / Antigravity** (opcional) | provedor secundário (revisão e documentação) ou skills via `~/.agents/skills` | `npm i -g @google/gemini-cli` |
-| **Codex CLI** (opcional) | provedor independente, agentes (`~/.codex/agents`) e skills (`~/.agents/skills`) | `npm i -g @openai/codex` |
+| **Gemini CLI / Antigravity** (opcional) | provedor de CLI no Claude Code (pesquisa na web) ou skills via `~/.agents/skills`; extensão do Gemini CLI | provedor: a CLI do Antigravity (`agy`), com login; extensão: `npm i -g @google/gemini-cli` |
+| **Codex CLI** (opcional) | provedor independente, segunda opinião no Claude Code, agentes (`~/.codex/agents`) e skills (`~/.agents/skills`) | `npm i -g @openai/codex` |
 
-Não é preciso API key: tudo roda com o login do CLI (assinatura do Claude, conta Google/Gemini ou conta do ChatGPT).
+Não é preciso API key: tudo roda com o login do CLI (assinatura do Claude, OpenCode, Google/Antigravity ou conta do ChatGPT).
 
 ### Passo a passo
 
@@ -85,7 +86,8 @@ python aidw.py install                            # o /aidw passa a existir em q
 | `setup` | Garante o Python, roda o **wizard** e grava o `aidw.config.toml`. Confere Git, Node, os CLIs e o login (oferece instalar o que falta), cria as pastas que faltam, instala o plugin, oferece registrar os MCPs do contexto e termina com o `doctor`. |
 | `install` | Gera o plugin **`aidw`** (7 agentes base, skills, comandos, hooks) e o plugin **`aidw-mods`** ([mods](docs/pt-BR/mods.md)) e instala os dois no Claude Code (CLI e app desktop). Acrescenta ao `~/.claude/settings.json` só as regras do AiDW. Também atualiza Codex e Gemini se já tiverem sido instalados (ou com `--provider gemini\|codex\|all`). |
 | `install --provider codex \| gemini` | Opcional. Instala os agentes e skills `aidw-*` para Codex e Antigravity (`~/.codex/agents`, `~/.agents/skills`) ou a extensão no Gemini CLI (`~/.gemini/extensions/aidw/`). |
-| `doctor` | Verifica núcleo, CLIs, login, contexto, variáveis de ambiente, MCPs, pastas e instalação. Não altera nada. |
+| `doctor` | Verifica núcleo, CLIs, login, os provedores de CLI ligados, contexto, variáveis de ambiente, MCPs, pastas e instalação. Não altera nada. |
+| `providers [on\|off <nome>]` | Opcional. Liga ou desliga OpenCode, Codex ou Antigravity no Claude Code para esta máquina (confere a CLI e o login); `providers --usage` mostra as cotas dos planos ligados. |
 
 **O wizard**, na primeira instalação, oferece a **configuração recomendada** (Claude Code, os modelos e agentes
 padrão): responda `y` e ele só pergunta quatro coisas:
@@ -134,10 +136,11 @@ código, passos manuais, PR), as ações travadas, as dúvidas reais e o que sai
 
 | Claude | Codex | O que faz |
 |---|---|---|
-| `/aidw <modo ou texto>` | `$aidw <modo ou texto>` | A entrada única. Modos: `go`, `fix`, `survey`, `pr-review`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`, `diff` (Claude), `knowledge`, `context` e os que o contexto ativo acrescenta |
+| `/aidw <modo ou texto>` | `$aidw <modo ou texto>` | A entrada única. Modos: `go`, `fix`, `survey`, `pr-review`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`, `diff` (Claude), `knowledge`, `context`, `providers` e os que o contexto ativo acrescenta |
 | `/aidw:list` | `$aidw-list` | Lista as demandas abertas, em grupos por de quem é a vez |
 | `/aidw:done` | `$aidw-done` | Fecha a tarefa: grava no contexto o que ela ensinou e faz commit do contexto |
 | `/strip` · `/panel [aba]` · `/metrics` · `/review-tests` | — | Mods: esconder/mostrar a faixa da demanda; abrir os painéis Geral, Métricas e Testes e Review |
+| `/providers` | — | Mods: abre o painel Provedores, com os provedores de CLI desta máquina, os botões de ligar/desligar e as cotas dos planos |
 
 O que cada modo faz, e todos os comandos e opções: [docs/pt-BR/commands.md](docs/pt-BR/commands.md).
 
@@ -198,13 +201,15 @@ O AiDW define **6 agentes delegados** (`explorer`, `planner`, `coder`, `reviewer
   mais nova disponível via `aidw.py models`).
 Como o roteamento, a régua de modelos e as sobreposições funcionam: [docs/pt-BR/agents.md](docs/pt-BR/agents.md#modelos-e-roteamento).
 
-No T3 Code, o chat define os critérios de QA, planeja os testes e conduz os passos manuais com você, coletando evidências. `--role qa` usa `--qa-task plan` por padrão; `plan` e `manual` ficam no chat. DeepSeek Flash High (OpenCode Go) só busca massas autorizadas (`--qa-task data`) e executa verificações automáticas de backend/web (`--qa-task automated`). Nos fluxos de CLI nativo, o comportamento de QA permanece igual.
+No T3 Code, o chat define os critérios de QA, planeja os testes e conduz os passos manuais com você, coletando evidências. `--role qa` usa `--qa-task plan` por padrão; `plan` e `manual` ficam no chat. DeepSeek Flash High (OpenCode Go) só busca massas autorizadas (`--qa-task data`) e executa verificações automáticas de backend/web (`--qa-task automated`).
+
+No Claude Code, o chat sempre orquestra, planeja e revisa. Ligados com `/aidw providers` (ou pelo painel Provedores), o OpenCode roda exploração, código, documentação e testes automáticos, o Codex dá a segunda opinião do revisor em entregas de nível padrão e complexo, e o Antigravity faz a pesquisa na web. Desligados, esses papéis ficam com os agentes nativos do Claude.
 
 ### Skills
 
 `to-spec` (planner), `code-review` (reviewer), `verify-premise`, `prepare-worktree`, `database-safe`, além dos modos e
 comandos `go`, `survey`, `fix`, `pr-review`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`,
-`diff`, `done`, `knowledge`, `context`. Veja [docs/pt-BR/skills.md](docs/pt-BR/skills.md).
+`diff`, `done`, `knowledge`, `context`, `providers`. Veja [docs/pt-BR/skills.md](docs/pt-BR/skills.md).
 
 ### Contextos
 
@@ -254,8 +259,9 @@ campo, idioma e perfis de execução: [docs/pt-BR/configuration.md](docs/pt-BR/c
 - **Escopo por agente:** cada papel tem só as ferramentas e os MCPs que precisa.
 - **Validadores do contexto:** operações de risco passam por scripts que recusam o que não é permitido.
 - **Ação travada vira proposta:** o agente devolve o comando exato, o orquestrador pede o seu OK uma vez.
+- **Provedores de CLI:** o OpenCode edita só a pasta da demanda (e o diretório de trabalho do Dev) e bloqueia commit, push e o que as políticas negam; a segunda opinião do Codex roda no sandbox só-leitura; o Antigravity nega escrita e terminal. As cotas não trazem dados da conta.
 
-No Codex o AiDW não instala nada disso: valem só as aprovações do próprio Codex. Detalhes:
+No Codex como host, o AiDW não instala nada disso: valem só as aprovações do próprio Codex. Detalhes:
 [docs/pt-BR/security.md](docs/pt-BR/security.md).
 
 ## 6. Documentação

@@ -98,7 +98,7 @@ describe('resultado do agente', () => {
 
   test('rótulo vem da tarefa, sem tarefa- e sem o agente', async () => {
     expect(labelFor('C:/d/task-codificador-rota-fast.md', 'aidw:codificador-high', 'x')).toBe('rota-fast')
-    expect(labelFor('task-aidw-revisor-pr7586.md', 'revisor', 'x')).toBe('pr7586')
+    expect(labelFor('task-aidw-revisor-pr9586.md', 'revisor', 'x')).toBe('pr9586')
     expect(labelFor(null, 'explorador', 'Explorar fluxo de cadastro')).toBe('explorar-fluxo-de-cadastro')
   })
 })
@@ -144,7 +144,7 @@ describe('estado da demanda', () => {
   })
 
   test('rodada da revisão do código e do plano', async () => {
-    const files = ['review-131190-r1.md', 'review-131190-r4.md', 'plan-review-131190-r2.md', 'plan-131190.md']
+    const files = ['review-900190-r1.md', 'review-900190-r4.md', 'plan-review-900190-r2.md', 'plan-900190.md']
     expect(roundFor('CODER_FIX', files)).toEqual({ round: 4, kind: 'review' })
     expect(roundFor('PLAN_FIX', files)).toEqual({ round: 2, kind: 'plan' })
     expect(roundFor('IMPLEMENT', ['plan.md'])).toEqual({ round: 0, kind: null })
@@ -158,7 +158,7 @@ describe('estado da demanda', () => {
   })
 
   test('demand set no shell', async () => {
-    expect(demandSetId('python "C:/AiDW/aidw.py" demand set us-131190 --step REVIEW')).toBe('us-131190')
+    expect(demandSetId('python "C:/AiDW/aidw.py" demand set us-900190 --step REVIEW')).toBe('us-900190')
     expect(demandSetId('python aidw.py demand show us-1')).toBe(null)
   })
 

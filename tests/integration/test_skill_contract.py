@@ -17,6 +17,7 @@ CORE_SKILLS = {
     "done",
     "knowledge",
     "prepare-worktree",
+    "providers",
     "to-spec",
     "verify-premise",
 }

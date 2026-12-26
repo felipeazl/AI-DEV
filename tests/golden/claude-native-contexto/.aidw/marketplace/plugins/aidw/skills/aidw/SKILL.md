@@ -29,6 +29,7 @@ User request (may be empty): $ARGUMENTS
 | `diff` | `/aidw diff [repo\|exit]` | Moves the session (and the diff panel) to the demand's next repository, or the one named. |
 | `context` | `/aidw context [list \| use <name> \| create]` | List, activate or create an AiDW work context on request, including /aidw context. |
 | `knowledge` | `/aidw knowledge [topic]` | Answer from the active context knowledge base or update a note on explicit request. |
+| `providers` | `/aidw providers [list \| on <name> \| off <name>]` | List, turn on or turn off the CLI providers of Claude Code on request, including /aidw providers. |
 | `suporte-exemplo` | `/aidw suporte-exemplo <número do chamado>` | Analisa um chamado de suporte de exemplo. |
 
 - **The first word is a mode** of the table (any case): go straight to it; the request is the rest.
@@ -43,18 +44,19 @@ User request (may be empty): $ARGUMENTS
    7. review the knowledge base or its notes → `kb-review`
    8. what the knowledge base knows about a topic → `knowledge`
    9. the AiDW contexts (list, use, create) → `context`
-   10. a demand that already has code and a bug, a fix or an adjustment → `fix`
-   11. an error, a log, a stack trace or a stuck record → `investigate`
-   12. a question → `ask`
-   13. a card (id or link) or a task to implement → `go`
-   14. anything else (a task to implement) → `go`
+   10. the CLI providers (list, turn on or off) → `providers`
+   11. a demand that already has code and a bug, a fix or an adjustment → `fix`
+   12. an error, a log, a stack trace or a stuck record → `investigate`
+   13. a question → `ask`
+   14. a card (id or link) or a task to implement → `go`
+   15. anything else (a task to implement) → `go`
   Then ask the user with AskUserQuestion (if it is deferred, load it with ToolSearch `select:AskUserQuestion`): the suggestion first (recommended), then the two next most likely modes, each with a short line from the table; the user may name another mode. The request stays the whole text. Do not start anything before the answer.
 
 ## 2. Start the mode
 
 - **Orchestrator modes** (the ones with a file): `python "<ROOT>/aidw.py" session bind --mode <mode> --request "<the request, up to 200 characters, without quotes>"`, which turns on orchestrator mode in this session; then read the mode's file, `<ROOT>/.aidw/marketplace/plugins/aidw/skills/aidw/modes/<mode>.md`, and follow it with the request. `pr-review` is `go` with the request `pr <request>` (`--mode go`).
 - **`exit` and `diff`:** read the file the same way and follow it; they do not enter orchestrator mode.
-- **Skill modes** (`context`, `knowledge`, `suporte-exemplo`): call the skill `aidw:<name>` with the Skill tool, the request as its `args`. No orchestrator mode.
+- **Skill modes** (`context`, `knowledge`, `providers`, `suporte-exemplo`): call the skill `aidw:<name>` with the Skill tool, the request as its `args`. No orchestrator mode.
 - `/aidw:list` and `/aidw:done` are commands of their own, not modes.
 
 The sections below are the shared instructions of the orchestrator modes; they do not apply to `exit`, `diff`, a skill mode or the commands of their own.

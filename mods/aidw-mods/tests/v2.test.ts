@@ -154,7 +154,7 @@ describe('revisão V2', () => {
     expect(fixed?.title).not.toContain('IMPORTANTE')
     expect(roundName(s.findings.find(f => f.file.startsWith('review-otim')) ?? r1!)).toBe('Otimização')
     const named = (file: string) => roundName({ ...r1!, file })
-    expect([named('review-T3-a3-r1.md'), named('review-us-131190-r2.md'), named('review-otimizacao-101662-r1.md')])
+    expect([named('review-T3-a3-r1.md'), named('review-us-900190-r2.md'), named('review-otimizacao-900662-r1.md')])
       .toEqual(['T3-a3', 'Código', 'Otimização'])
     const [o] = parseFindings('### O1-02 — REDUZIR — `Utils/Saneador.cs:1-110`\n**O quê:** enxugar', 1, 'review', 'review-otimizacao-x-r1.md')
     expect([o?.id, o?.severity, o?.where]).toEqual(['O1-02', 'SUGESTAO', 'Utils/Saneador.cs:1-110'])

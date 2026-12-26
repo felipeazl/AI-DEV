@@ -511,7 +511,7 @@ test('contexto pequeno parado: não compacta', async ($, on) => {
 
 test('agente em segundo plano: grava o contexto da última resposta, não a soma do turno', async ($, on) => {
   const f = fake(on, { orchestrating: true, demand: 'us-1', background: true })
-  // three subagent answers; the cache read grows with each one (real case of m-144245: plan reviewer r1)
+  // three subagent answers; the cache read grows with each one (real case of m-900245: plan reviewer r1)
   const steps = [
     { input_tokens: 3, cache_creation_input_tokens: 10_000, cache_read_input_tokens: 20_000, output_tokens: 500 },
     { input_tokens: 2, cache_creation_input_tokens: 5_000, cache_read_input_tokens: 120_000, output_tokens: 800 },

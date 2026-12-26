@@ -41,7 +41,34 @@ which can go. The **active context** is not in this file: `python aidw.py contex
 
 ### Host policy
 
-In T3 the chat plans, reviews, defines QA criteria and guides manual testing. Search, research, documentation, implementation, test data and automation use DeepSeek Flash through OpenCode Go with `variant=high`. Missing support stops delegation. In Codex and Antigravity the chat plans and reviews. Codex routes implementation to Luna, Terra or Sol by increasing complexity. Antigravity uses Helium at medium or high. Claude Code keeps its native agents.
+In T3 the chat plans, reviews, defines QA criteria and guides manual testing. Search, research, documentation, implementation, test data and automation use DeepSeek Flash through OpenCode Go with `variant=high`. Missing support stops delegation. In Codex and Antigravity the host chat plans and reviews. Codex routes implementation to Luna, Terra or Sol by increasing complexity. Antigravity uses Helium at medium or high.
+
+On Claude Code the chat always orchestrates, plans and reviews. Three CLI providers can be turned on for the machine with `python aidw.py providers on <name>` (or `/aidw providers`, or the Providers panel): **OpenCode** for exploration, code, documentation and automated tests; **Codex** for the reviewer's second opinion; **Antigravity** for web research. Off, those roles stay with native Claude agents. Turning a provider on applies to every Claude Code chat on the machine at the next delegation; running work finishes normally ([commands.md](commands.md#providers-in-claude-code)).
+
+### `[execution] providers` in the context
+
+```toml
+[execution]
+providers = ["claude", "opencode", "codex", "antigravity"]   # default: all of them
+```
+
+A context's `context.toml` can restrict which CLI providers may be turned on in Claude Code. The public names are `claude`, `opencode`, `codex` and `antigravity` (`claude` is always on). A provider outside the list shows as blocked in `aidw.py providers` and in the Providers panel, cannot be turned on, and `route` does not send work to it. This setting is the context's, not `aidw.config.toml`'s.
+
+### `[routing.providers.*]`
+
+In `orchestrator/config/routing.toml` (a context's `routing.toml` can override it):
+
+```toml
+[routing.providers.codex]        # reviewer's second opinion
+tier = "top"
+effort = "high"
+
+[routing.providers.antigravity]  # researcher's web search
+tier = "mid"
+effort = "medium"
+```
+
+`tier` picks the model family from the model ruler (`top`, `mid`, `fast`) and `effort` sets the effort of those CLI runs, independent of the complexity matrix. They apply only while the provider is on in Claude Code.
 
 ### `[workspace]`, and `[worktree]` (advanced)
 
@@ -175,8 +202,8 @@ Changes here apply to everyone who uses AiDW: do them by PR.
 | File | What it defines |
 |---|---|
 | `config/models.toml` | Model catalog and **provider family ruler**: `[providers.<p>]` (`top`/`mid`/`fast` families, `chat_only`), `[models.*]` (`model_id`, `label`, `tiers`, `efforts`, `min_cli`, `alias`) |
-| `orchestrator/config/routing.toml` | `[rules]` (`state` → action, including `agent_wrote`) and `[routing.matrix.<role>]` (`light`, `standard`, `complex`, and optional `floor`) |
-| `config/mcp.toml` | MCP catalog: command or URL, `auth`, `allow`, the roles that may use each (`agents`), `use_when`, `triggers` and `worker_args` (extra arguments for the DeepSeek workers) |
+| `orchestrator/config/routing.toml` | `[rules]` (`state` → action, including `agent_wrote`), `[routing.matrix.<role>]` (`light`, `standard`, `complex`, and optional `floor`) and `[routing.providers.codex]` / `[routing.providers.antigravity]` (`tier`, `effort` of the second opinion and web research) |
+| `config/mcp.toml` | MCP catalog: command or URL, `auth`, `allow`, the roles that may use each (`agents`), `use_when`, `triggers` and `worker_args` (extra arguments for the CLI workers) |
 | `orchestrator/ORCHESTRATOR.md` · `FIX.md` · `SURVEY.md` · `ASK.md` · `INVESTIGATE.md` · `CARD.md` · `KB_REVIEW.md` · `REFINE.md` · `EXPLAIN.md` | One per mode of `/aidw` (`MODE_SOURCES` in `aidw.py`): the orchestrator's core (`go`), the short path (`fix`) and the lean orchestrators of `survey`, `ask`, `investigate`, `card`, `kb-review`, `refine` and `explain`. The frontmatter has the title, the router table's summary and usage, the roles a lean mode delegates to and the references it includes; the text before the first heading is the mode's intro. `install` renders each as `skills/aidw/modes/<mode>.md`, and the shared part (runtime, delegation, skills, systems, policies) once in `skills/aidw/SKILL.md` |
 | `orchestrator/reference/` | What the orchestrator reads on demand (`short-path`, `testing`, `pr-review`, `pr-triage`, `survey`) |
 | `orchestrator/policies/` | Generic policies: git, database, production, secrets, permissions |

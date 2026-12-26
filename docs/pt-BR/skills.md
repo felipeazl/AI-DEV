@@ -8,7 +8,7 @@ a passo em toda demanda, sem depender de o modelo lembrar.
 
 | Tipo | Como se reconhece | Quem chama | Exemplos |
 |---|---|---|---|
-| **Administração (uso direto)** | frontmatter `aidw: admin` | você, a qualquer momento, também fora de uma demanda: um modo do `/aidw` (`/aidw knowledge`), ou um comando próprio quando também tem `disable-model-invocation: true` (`/aidw:done`) | `context`, `done`, `knowledge` |
+| **Administração (uso direto)** | frontmatter `aidw: admin` | você, a qualquer momento, também fora de uma demanda: um modo do `/aidw` (`/aidw knowledge`), ou um comando próprio quando também tem `disable-model-invocation: true` (`/aidw:done`) | `context`, `done`, `knowledge`, `providers` |
 | **Modo do contexto** | frontmatter `user-invocable: true` (num contexto) | você, pelo `/aidw <nome>`; o roteador lista junto com os outros modos | um modo de chamado de suporte |
 | **Gerada pelo plugin** | escrita pelo `install` | você | a entrada `/aidw` (roteador e um arquivo por modo: `go`, `survey`, `fix`, `ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`, `exit`, `diff`) e o `/aidw:list` |
 | **De fluxo** | as demais (`user-invocable: false` no plugin: fora do menu `/`) | o orquestrador ou um agente, quando a etapa pede | `to-spec`, `code-review` |
@@ -39,6 +39,7 @@ Uma skill de fluxo **só vale dentro de uma demanda** conduzida pelo orquestrado
 | `done` | Fecha a tarefa: a partir do `kb collect`, grava no contexto só o que foi verificado e vale para as próximas demandas — a nota da demanda e as notas da base que ela tocou, ligadas sem duplicar; build e ambiente no `context.toml` —, pergunta uma vez quais candidatos entram no checklist do reviewer, valida, reinstala, faz commit e push do repositório do contexto, marca a demanda como `done` e sai do modo orquestrador. Nunca grava segredo nem dado pessoal |
 | `knowledge [tema]` | O que a base de conhecimento do contexto sabe sobre um sistema, contrato, conceito ou demanda (`kb show` + `kb search`), seguindo os links só até onde a pergunta pede; corrige ou completa uma nota quando você pede ([contexts.md](contexts.md#base-de-conhecimento)) |
 | `context` (`list`, `use <nome>`, `create`) | Lista os contextos (também sem argumento), ativa um, ou cria um novo a partir da análise dos repositórios e de no mínimo 10 perguntas ([contexts.md](contexts.md#criar-um-contexto)) |
+| `providers [list \| on <nome> \| off <nome>]` | Lista os provedores de CLI do Claude Code e suas cotas, ou liga/desliga um provedor (`opencode`, `codex`, `antigravity`); nunca liga outro por conta própria e mostra o resultado em tabela no seu idioma ([commands.md](commands.md#provedores-no-claude-code)) |
 
 ### O fluxo chama
 

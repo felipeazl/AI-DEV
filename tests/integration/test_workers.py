@@ -404,6 +404,28 @@ class WorkersTest(unittest.TestCase):
         self.assertIn("Codex", status.stdout)
         self.assertNotIn("DeepSeek workers", status.stdout)
 
+    def test_doctor_checks_only_active_worker_providers(self) -> None:
+        self.stub_cli("codex", CODEX_STUB)
+        self.stub_cli("agy", AGY_USAGE_STUB)
+        proc = run_aidw(self.root, "doctor", env_extra=self.env)
+        section = proc.stdout.split("== Providers ==", 1)[1].split("\n==", 1)[0]
+        self.assertIn("no CLI provider turned on", section)
+        self.assertNotIn("Codex", section)
+        self.assertNotIn("Antigravity", section)
+
+        proc = run_aidw(self.root, "providers", "on", "codex", "--json", env_extra=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        proc = run_aidw(self.root, "doctor", env_extra=self.env)
+        section = proc.stdout.split("== Providers ==", 1)[1].split("\n==", 1)[0]
+        self.assertIn("[ok]    Codex: `codex` in PATH, logged in", section)
+        self.assertNotIn("[error]", section)
+        self.assertNotIn("Antigravity", section, "off providers are not checked")
+
+        proc = run_aidw(self.root, "doctor", env_extra={**self.env, "CODEX_STUB_FAIL": "1"})
+        section = proc.stdout.split("== Providers ==", 1)[1].split("\n==", 1)[0]
+        self.assertIn("[warn]  Codex is on in Claude Code: not logged in: run `codex login`", section)
+        self.assertNotIn("[error]", section)
+
     def test_providers_on_without_login_fails_without_writing(self) -> None:
         self.stub_cli("codex", CODEX_STUB)
         proc = run_aidw(self.root, "providers", "on", "codex", "--json",

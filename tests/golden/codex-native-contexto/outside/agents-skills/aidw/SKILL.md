@@ -26,6 +26,7 @@ User request (may be empty): the text of the message that called this skill, aft
 | `exit` | `$aidw exit` | Leaves orchestrator mode, recording where the demand stopped. |
 | `context` | `$aidw context [list \| use <name> \| create]` | List, activate or create an AiDW work context on request, including $aidw context. |
 | `knowledge` | `$aidw knowledge [topic]` | Answer from the active context knowledge base or update a note on explicit request. |
+| `providers` | `$aidw providers [list \| on <name> \| off <name>]` | List, turn on or turn off the CLI providers of Claude Code on request, including $aidw providers. |
 | `suporte-exemplo` | `$aidw suporte-exemplo <número do chamado>` | Analisa um chamado de suporte de exemplo. |
 
 - **The first word is a mode** of the table (any case): go straight to it; the request is the rest.
@@ -40,18 +41,19 @@ User request (may be empty): the text of the message that called this skill, aft
    7. review the knowledge base or its notes → `kb-review`
    8. what the knowledge base knows about a topic → `knowledge`
    9. the AiDW contexts (list, use, create) → `context`
-   10. a demand that already has code and a bug, a fix or an adjustment → `fix`
-   11. an error, a log, a stack trace or a stuck record → `investigate`
-   12. a question → `ask`
-   13. a card (id or link) or a task to implement → `go`
-   14. anything else (a task to implement) → `go`
+   10. the CLI providers (list, turn on or off) → `providers`
+   11. a demand that already has code and a bug, a fix or an adjustment → `fix`
+   12. an error, a log, a stack trace or a stuck record → `investigate`
+   13. a question → `ask`
+   14. a card (id or link) or a task to implement → `go`
+   15. anything else (a task to implement) → `go`
   Then ask the user with a question in the chat with numbered options: the suggestion first (recommended), then the two next most likely modes, each with a short line from the table; the user may name another mode. The request stays the whole text. Do not start anything before the answer.
 
 ## 2. Start the mode
 
 - **Orchestrator modes** (the ones with a file): read the mode's file, `<TMP>/agents-skills/aidw/modes/<mode>.md`, and follow it with the request. `pr-review` is `go` with the request `pr <request>`.
 - **`exit`:** read its file the same way and follow it; it does not enter orchestrator mode.
-- **Skill modes** (`context`, `knowledge`, `suporte-exemplo`): read `<TMP>/agents-skills/aidw-<name>/SKILL.md` and follow it, with the request. No orchestrator mode.
+- **Skill modes** (`context`, `knowledge`, `providers`, `suporte-exemplo`): read `<TMP>/agents-skills/aidw-<name>/SKILL.md` and follow it, with the request. No orchestrator mode.
 - `$aidw-list` and `$aidw-done` are commands of their own, not modes.
 
 The sections below are the shared instructions of the orchestrator modes; they do not apply to `exit`, a skill mode or the commands of their own.

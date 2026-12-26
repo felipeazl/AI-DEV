@@ -72,9 +72,9 @@ mudança da revisão do time), também redige um *candidato ao checklist* para o
 vale contar ao autor vem com o rascunho do comentário; ele nunca comenta, aprova nem conclui a PR.
 
 **QA** — o chat define os critérios, planeja os testes e conduz os passos manuais com você, coletando evidências. No
-T3 Code, `--role qa` usa `--qa-task plan` por padrão; `plan` e `manual` ficam no chat. DeepSeek é usado somente para
-buscar massas de teste autorizadas (`--qa-task data`) e executar verificações automáticas de backend/web
-(`--qa-task automated`). O comportamento de QA nos fluxos de CLI nativo permanece igual.
+T3 Code, `--role qa` usa `--qa-task plan` por padrão; `plan` e `manual` ficam no chat. Com o OpenCode ligado (T3 ou
+Claude Code), o DeepSeek só busca massas de teste autorizadas (`--qa-task data`) e executa verificações automáticas de
+backend/web (`--qa-task automated`); `plan` e `manual` ficam no chat.
 
 **Documenter** — depois da aprovação do plano, escreve o README da demanda (`readme-<id>.md`: o que o card entrega, em
 palavras simples, sem o detalhe técnico do plano nem as suas decisões), anexa ao card quando o contexto pede e cria uma Task por
@@ -86,9 +86,9 @@ commit, o push, abre a PR e troca o README no card é o orquestrador, com o seu 
 
 ## Modelos e roteamento
 
-No T3, o chat planeja, revisa, define o roteiro de QA e acompanha os testes manuais. Busca, pesquisa, documentação, implementação, massas e testes automáticos usam DeepSeek Flash pelo OpenCode Go com `variant=high`. Sem essa capacidade, a delegação para. No Codex e Antigravity, o chat planeja e revisa. Por complexidade crescente, o Codex usa Luna, Terra e Sol para implementar. O Antigravity usa Helium em medium ou high. Claude Code mantém os agentes nativos.
+No T3, o chat planeja, revisa, define o roteiro de QA e acompanha os testes manuais. Busca, pesquisa, documentação, implementação, massas e testes automáticos usam DeepSeek Flash pelo OpenCode Go com `variant=high`. Sem essa capacidade, a delegação para. No Codex e Antigravity, o chat do host planeja e revisa. Por complexidade crescente, o Codex usa Luna, Terra e Sol para implementar. O Antigravity usa Helium em medium ou high.
 
-No Claude, `python aidw.py workers deepseek` mantém estes agentes instalados, mas sem uso: o chat planeja e revisa, e o DeepSeek faz o resto pela CLI do OpenCode ([commands.md](commands.md)). Nesse modo, o orquestrador usa quantos agentes o trabalho pedir (exploradores em paralelo, um Dev por worktree), lê todo diff ele mesmo e só dá a demanda por concluída quando cada critério tem evidência.
+No Claude Code, o chat sempre orquestra, planeja e revisa. Os provedores ligados no Claude Code assumem os papéis: o **OpenCode** roda o explorer, o coder, o documenter e a massa de testes e os testes automáticos do QA (DeepSeek Flash High; Max depois de 2 falhas seguidas do papel na mesma entrega); o **Codex** dá a segunda opinião do revisor em entregas de nível padrão e complexo (uma vez por entrega, na 1ª rodada, só leitura, em paralelo com a revisão); e o **Antigravity** faz a pesquisa na web do pesquisador (só leitura). Provedores desligados deixam esses papéis com os agentes nativos do Claude; o pesquisador roda então num modelo Claude mais barato. Com o OpenCode ligado, o orquestrador usa quantos agentes o trabalho pedir (exploradores em paralelo, um Dev por worktree), lê todo diff ele mesmo e só dá a demanda por concluída quando cada critério tem evidência. Veja [commands.md](commands.md#provedores-no-claude-code).
 
 Nos hosts nativos, vale a matriz abaixo com o provedor do chat. No Claude, a trava do `aidw-mods` confere o `routes.json` e recusa um `model` que você não pediu.
 

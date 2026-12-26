@@ -52,6 +52,7 @@ Every section is optional except the identity. At a glance:
 | [`[worktree]`](#worktree) | branch prefix and the folders linked into each worktree |
 | [`[environments]`](#environments) | environment order, where tests run, where the explorer reads |
 | [`[permissions]`](#permissions) | what runs without asking, what always asks, what is blocked |
+| [`[execution]`](#providers) | which CLI providers of Claude Code the context allows |
 | [`[systems.<key>]`](#systems) | each system: repositories, stack, build and test commands, dependencies |
 | [`[workflows]`](#workflows-by-card-type) | which workflow each card type uses, and [outside steps](#outside-steps) |
 | [`[mods]`](#panels) | turns the panels off |
@@ -136,6 +137,15 @@ deny = []                                    # always blocked
 - Precedence: **deny > ask > allow**.
 - `git_ask` generates the rules for `git <sub>` and `git -C <dir> <sub>`, in Bash and PowerShell.
 - The syntax is Claude Code's and the rules apply on Claude Code. Codex keeps its own permission and sandbox rules.
+
+### Providers
+
+```toml
+[execution]
+providers = ["claude", "opencode", "codex", "antigravity"]   # default: all
+```
+
+Limits which CLI providers may be turned on in Claude Code ([commands.md](commands.md#providers-in-claude-code)). A provider outside the list appears as blocked in `providers` and in the Providers panel, cannot be turned on and is not used by `route`; `claude` is always on. The names are public: `claude`, `opencode`, `codex` and `antigravity`.
 
 ### Systems
 
