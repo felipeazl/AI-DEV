@@ -55,7 +55,7 @@ O ambiente da sessão determina como administrar as pastas. No T3, use as ferram
 
 ### Provedores no Claude Code
 
-O Claude Code sempre orquestra, planeja e revisa. Os provedores de CLI extras (`opencode`, `codex`, `antigravity`) são ligados ou desligados para a máquina inteira, não por chat:
+No Claude Code, o chat sempre orquestra; com o OpenCode ligado, também planeja e revisa. Os provedores de CLI extras (`opencode`, `codex`, `antigravity`) são ligados ou desligados para a máquina inteira, não por chat:
 
 | Comando | O que faz |
 |---|---|
@@ -68,7 +68,7 @@ Uma mudança vale para todos os chats do Claude Code da máquina já na próxima
 
 | Provedor | Quando ligado | Quando desligado |
 |---|---|---|
-| Claude | orquestrador, planejador e revisor (sempre ligado) | — |
+| Claude | orquestrador (sempre ligado); com o OpenCode ligado, também planejador e revisor | — |
 | OpenCode | explorer, coder, documenter, massa de testes e testes automáticos, no DeepSeek Flash High (Max depois de 2 falhas seguidas do papel na mesma entrega) | agentes nativos do Claude |
 | Codex | segunda opinião do revisor em entregas de nível padrão e complexo: uma vez por entrega, na 1ª rodada, só leitura, em paralelo com a revisão; o revisor confirma cada achado antes de entrar na revisão | sem segunda opinião |
 | Antigravity | pesquisa na web: o papel `researcher` roda no `agy`, só leitura | pesquisador nativo do Claude num modelo mais barato (Haiku ou Sonnet) |
@@ -103,8 +103,8 @@ Ao retomar, consulte `demand show <id>`. O campo `workspace` identifica o ambien
 |---|---|
 | `open [--provider claude\|codex] [--demand <id> [--repo <repo>] \| --path <pasta>] [--no-orchestrate] [--print] [--app]` | Abre o CLI no worktree da demanda (ou numa pasta), já chamando o orquestrador. `--print` só mostra o comando; `--app` (Codex) abre o app desktop do Codex |
 | `project detect [--path <pasta>] [--json]` | Repositório, sistema do contexto e demanda de uma pasta |
-| `demand set <id> [--step S] [--status active\|paused\|done\|dropped] [--title t] [--note n] [--summary s] [--pr REPO=N] [--task TICKET=ID] [--loop ID\|-] [--extra-step STEP]` | Grava o estado da demanda (abaixo) |
-| `demand show <id>` · `demand list [--active] [--stale-days N]` | Consulta o estado; `--active` agrupa as não concluídas (sua vez, esperando fora do AiDW, pausadas, paradas há mais de N dias, padrão 14) |
+| `demand set <id> [--step S] [--status active\|paused\|done\|dropped] [--title t] [--note n] [--summary s] [--pr REPO=N] [--task TICKET=ID] [--loop ID\|-] [--extra-step STEP] [--dead-end T] [--open-question T] [--answered T]` | Grava o estado da demanda (abaixo) |
+| `demand show <id>` · `demand list [--active] [--stale-days N]` | Consulta o estado (inclusive `interruption`, `dead_ends` e `open_questions`); `--active` agrupa as não concluídas (sua vez, esperando fora do AiDW, pausadas, paradas há mais de N dias, padrão 14) |
 | `session bind [--mode <modo>] [--request <texto>] [--demand <id>]` · `session unbind` | Põe esta sessão do Claude Code no (ou tira do) modo orquestrador e liga a demanda que ela conduz; o roteador do `/aidw` roda com o modo que escolheu (a sessão retoma nesse modo depois de uma compactação); `--session` substitui o `$CLAUDE_CODE_SESSION_ID` |
 | `worktree create --repo <pasta> --demand <id> [--slug s] [--base b] [--pr n]` | Worktree da demanda, branch e junctions (idempotente); `--pr` cria o worktree só leitura da PR de outra pessoa |
 | `worktree list` · `inspect <id ou pasta>` · `remove <id ou pasta>` · `cleanup [--closed] [--older-than N] [--prune-build] [--dry-run]` | Situação, remoção segura (`--repo` quando a demanda tem vários), limpeza do registro, remoção segura de demandas encerradas (`--closed`, opcionalmente `--older-than N` dias) e limpeza de pastas `bin/` e `obj/` não rastreadas/ignoradas (`--prune-build`) |
@@ -125,6 +125,9 @@ Opções do `demand set`:
 | `--task TICKET=ID` | O work item criado para uma entrega, ex.: `E1=5001` (repetível) |
 | `--loop ID` | Um laço de correção depois da entrega (ex.: `bug-1234`): as rodadas de revisão dele contam a partir de 1; `-` limpa |
 | `--extra-step STEP` | Uma etapa de fora do contexto pela qual a demanda passa (repetível; `-STEP` tira) |
+| `--dead-end TEXT` | Caminho descartado e por quê (repetível; até 300 caracteres; guarda os 20 mais recentes; repetido não duplica) |
+| `--open-question TEXT` | Dúvida em aberto para depois (repetível; até 300 caracteres; guarda as 20 mais recentes; repetido não duplica) |
+| `--answered TEXT` | Fecha a dúvida aberta com esse texto ou a única que começa assim; nenhuma ou várias: erro com a lista das abertas |
 
 ### Contextos
 
@@ -141,10 +144,13 @@ Opções do `demand set`:
 | Comando | O que faz |
 |---|---|
 | `kb show <sistema\|nota> [--brief] [--json]` | Uma nota, os links dela e quem a cita (chave do sistema, nome, alias ou título). `--brief`: só a nota |
-| `kb search <palavras> [--limit n] [--json]` | Notas com todas as palavras, sem acento nem caixa; título e palavras-chave pesam mais |
-| `kb check [--json]` | Links quebrados, nomes repetidos, frontmatter, sistemas inexistentes, sistema sem nota, órfãs, texto com cara de segredo; avisa nota com mais de 150 linhas ou sem conferência há 6 meses (também roda no `context check`) |
+| `kb search <palavras> [--limit n] [--json]` | Notas com todas as palavras, sem acento nem caixa; título e palavras-chave pesam mais. Sem nenhuma com todas as palavras (e com 2+ palavras), devolve as parciais com mais palavras, marcadas e com as que faltaram |
+| `kb stamp <nota> <repo:caminho>… [--json]` | Grava no frontmatter `codigo: ["Repo:caminho#hash"]` com o hash do conteúdo na branch principal, para os 1 a 5 arquivos que sustentam o fato; o hash nunca é escrito à mão. Nota, repositório ou arquivo inexistente (ou ainda sem merge na base) é erro sem gravar |
+| `kb stale [--json]` | Notas com `codigo` que não estão em dia, com a referência e o motivo (`changed`, `missing`, `unmerged`); `unknown` num grupo à parte, que não é problema; termina com 0 e diz quantas notas têm `codigo` e quantas não |
+| `kb affected --demand <id> [--json]` | Notas que citam arquivos alterados pela demanda: lê o diff do worktree (ou `<base>...<branch>` sem worktree; sem os dois, aviso sem falhar) e mostra as notas e os arquivos que as ligam |
+| `kb check [--json]` | Links quebrados, nomes repetidos, frontmatter, sistemas inexistentes, sistema sem nota, órfãs, texto com cara de segredo; nota com `codigo` válido não recebe o aviso dos 180 dias e `codigo` malformado é erro; avisa nota com mais de 150 linhas ou sem conferência há 6 meses (também roda no `context check`) |
 | `kb index` | Regenera o `index.md`: as notas por tipo e o glossário dos conceitos |
-| `kb collect <demanda> [--json]` | Junta o que a demanda aprendeu (as seções *Knowledge base* dos relatórios, o `learnings-<id>.md`, as notas do resumo, as decisões do plano, as dúvidas respondidas do levantamento, do refinamento ou do entendimento) no `collect-<id>.md`, para o `/aidw:done` |
+| `kb collect <demanda> [--json]` | Junta o que a demanda aprendeu (as seções *Knowledge base* dos relatórios, o `learnings-<id>.md`, as notas do resumo, as decisões do plano, as dúvidas respondidas do levantamento, do refinamento ou do entendimento) no `collect-<id>.md`, para o `/aidw:done`. Mascara segredos reconhecíveis (senha, token, CPF…) e informa quantos por arquivo; é ajuda, não garantia |
 
 ### Roteamento, modelos e host
 
@@ -153,7 +159,7 @@ Opções do `demand set`:
 | `models [--capabilities <arquivo>] [--json]` | Mostra a régua de famílias (`config/models.toml`), os modelos mais novos resolvidos por provedor (`claude`, `codex`, `gemini`), famílias só de chat (`fable`, `astra`) e avisos de famílias desconhecidas |
 | `route --role <r> [--demand <d>] [--delivery E1] [--round N] [--kind k] [--signal s] [--raise-to lvl --reason r] [--dev-provider p] [--host h] [--chat-provider p] [--capabilities f] [--no-save] [--json]` | Resolve nível de complexidade, tier, effort, provedor, modelo e método (`native` \| `t3` \| `inline`) antes de delegar e grava `<demanda>/routes.json` |
 | `route --session [--json]` | Mostra a tabela de roteamento da sessão atual para os 6 papéis delegados |
-| `route --report [--json]` | Relatório de calibração entre demandas: nível × provedor × delegações × achados mantidos/descartados × custo |
+| `route --report [--json]` | Relatório de calibração entre demandas: nível × provedor × delegações × achados mantidos/descartados × custo (preços de API conferidos em 26/12/2026) |
 | `host [--json]` | Detecta o host atual (`t3-code`, `claude-code`, `codex`, `gemini`) e o provedor do chat |
 | `guard snapshot\|check --worktree <pasta> --demand <d> [--label x] [--json]` | Tira o retrato do worktree antes de um agente só-leitura de outro provedor e verifica se algo mudou (`state: "agent_wrote"` se modificou) |
 
@@ -184,6 +190,8 @@ python tests/test_apply.py --update  # atualiza referências golden para uma mud
 ```
 
 O runner aceita filtros por classe, método e nome qualificado. A opção `-j` controla os processos paralelos. Os testes unitários rodam no processo do runner com controles de I/O externo. Os de integração e arquitetura rodam em processos separados. Uma seleção sem testes falha.
+
+O CI (`.github/workflows/tests.yml`) roda a suíte inteira em Ubuntu, Windows e macOS (Python 3.13; Ubuntu também com 3.11) a cada push na `main` e a cada pull request, com `python tests/run.py -j 4`, sem segredo e com 30 minutos de limite.
 
 `--profile` mostra os tempos por operação, os dez casos isolados mais lentos e o tempo ocioso dos processos no fim da fila. Os tempos se sobrepõem. Por exemplo, o tempo da CLI inclui as chamadas ao Git feitas pelo `subprocess.run` do Python. Compare a duração das execuções com o perfil desligado.
 

@@ -14,13 +14,13 @@ demanda), **Claude Code**, **Codex CLI**, **Gemini CLI** e **Antigravity** (alé
 
 No T3, o chat planeja, revisa, define o roteiro de QA e acompanha os testes manuais. Busca, pesquisa, documentação, implementação, massas e testes automáticos usam DeepSeek Flash pelo OpenCode Go com `variant=high`. Sem essa capacidade, a delegação para. No Codex e Antigravity, o chat do host planeja e revisa. Por complexidade crescente, o Codex usa Luna, Terra e Sol para implementar. O Antigravity usa Helium em medium ou high.
 
-No Claude Code, o chat sempre orquestra, planeja e revisa. Três provedores de CLI podem ser ligados para a máquina com `/aidw providers` (ou `python aidw.py providers on <nome>`, ou o painel Provedores):
+No Claude Code, o chat sempre orquestra. Com o OpenCode ligado, ele também planeja e revisa. Três provedores de CLI podem ser ligados para a máquina com `/aidw providers` (ou `python aidw.py providers on <nome>`, ou o painel Provedores):
 
 - O **OpenCode** roda o explorer, o coder, o documenter e a massa de testes e os testes automáticos do QA, no DeepSeek Flash High (Max depois de 2 falhas seguidas do papel na mesma entrega).
 - O **Codex** dá a segunda opinião do revisor em entregas de nível padrão e complexo: uma vez por entrega, na 1ª rodada, só leitura, em paralelo com a revisão.
 - O **Antigravity** faz a pesquisa na web do pesquisador, só leitura (`agy`).
 
-Desligados, esses papéis ficam com os agentes nativos do Claude. A mudança vale para todos os chats do Claude Code da máquina já na próxima delegação, e o que está rodando termina normalmente. As cotas dos ligados ficam em `providers --usage` e no painel Provedores ([commands.md](commands.md#provedores-no-claude-code)).
+Desligados, esses papéis ficam com os agentes nativos do Claude; sem o OpenCode, o plano e a revisão também vão para eles. A mudança vale para todos os chats do Claude Code da máquina já na próxima delegação, e o que está rodando termina normalmente. As cotas dos ligados ficam em `providers --usage` e no painel Provedores ([commands.md](commands.md#provedores-no-claude-code)).
 
 
 ## Comparação

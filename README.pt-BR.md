@@ -203,7 +203,7 @@ Como o roteamento, a régua de modelos e as sobreposições funcionam: [docs/pt-
 
 No T3 Code, o chat define os critérios de QA, planeja os testes e conduz os passos manuais com você, coletando evidências. `--role qa` usa `--qa-task plan` por padrão; `plan` e `manual` ficam no chat. DeepSeek Flash High (OpenCode Go) só busca massas autorizadas (`--qa-task data`) e executa verificações automáticas de backend/web (`--qa-task automated`).
 
-No Claude Code, o chat sempre orquestra, planeja e revisa. Ligados com `/aidw providers` (ou pelo painel Provedores), o OpenCode roda exploração, código, documentação e testes automáticos, o Codex dá a segunda opinião do revisor em entregas de nível padrão e complexo, e o Antigravity faz a pesquisa na web. Desligados, esses papéis ficam com os agentes nativos do Claude.
+No Claude Code, o chat sempre orquestra. Com o OpenCode ligado (via `/aidw providers` ou o painel Provedores), ele também planeja e revisa, e o OpenCode roda exploração, código, documentação e testes automáticos; o Codex dá a segunda opinião do revisor em entregas de nível padrão e complexo, e o Antigravity faz a pesquisa na web. Com o OpenCode desligado, plano, revisão e os demais papéis ficam com os agentes nativos do Claude.
 
 ### Skills
 

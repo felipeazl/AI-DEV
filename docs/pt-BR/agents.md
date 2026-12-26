@@ -52,7 +52,9 @@ já tem confiança alta.
 autossuficiente** — premissas verificadas, comportamento atual e desejado, os critérios de aceite e as regras de negócio
 do card (`CA1`, `RN1`) e as **entregas** `E1`, `E2`… Cada entrega é o que um coder termina numa passada: os arquivos e o
 que muda em cada um, os critérios que cobre, os testes de código que precisa, a doc do repositório que fica
-desatualizada e o build. No **modo fix**, aplica os ajustes que você pediu. Se precisa de código que não conhece,
+desatualizada, o build e o `Verify` do sistema quando ele declara um. Quando a tarefa cita `PRODUCT.md`, `DESIGN.md` ou
+`SECURITY.md`, lê esses arquivos antes de desenhar; o plano aponta a linha que limita a solução
+([contexts.md](contexts.md#modelos-do-produto-do-desenho-e-da-segurança)). No **modo fix**, aplica os ajustes que você pediu. Se precisa de código que não conhece,
 devolve `plan_needs_exploration`.
 Premissa que ele não conseguiu confirmar e que pode mudar o que o usuário consegue fazer (um limite, um valor de
 configuração) vira pergunta para você antes da aprovação, com o efeito se o valor real for menor e se for maior.
@@ -60,14 +62,21 @@ configuração) vira pergunta para você antes da aprovação, com o efeito se o
 **Coder** — implementa **uma entrega por vez** no worktree, segue as convenções do projeto, roda só os comandos de build
 e teste do plano, revisa o próprio diff e grava o patch. Num bloqueio de ambiente, reporta o comando e o erro exatos e
 para. Nunca faz commit: o trabalho fica no worktree até a etapa PR. Testes de código só onde o ponta a ponta não
-enxerga (um cálculo, um mapeamento, uma transição de estado…). **Ajuste de teste** (a pedido do qa): mudança temporária
+enxerga (um cálculo, um mapeamento, uma transição de estado…). Quando o sistema declara `Verify`, roda esse comando
+depois do build e dos testes, antes de entregar; se falhar, corrige o código e nunca enfraquece a referência com que ele
+compara (referência errada → `implementation_has_open_questions`). O resultado vai em `validation.verify` (`passed`,
+`failed` ou `skipped`, com o motivo em `notes`; `failed` não é aceito como pronto)
+([contexts.md](contexts.md#sistemas)). **Ajuste de teste** (a pedido do qa): mudança temporária
 marcada com `AIDW-TEST`, num patch só; a revisão e o commit nunca o veem.
 
 **Reviewer** — revisa o **diff** de cada entrega contra o plano numa passada (skill `code-review`, pré-carregada):
 qualidade (o guia do time e as convenções do repositório), **bugs** (cada um com o cenário de falha) e **segurança**
 (cada falha com o caminho de ataque). Cada achado tem ID estável, severidade, categoria, a correção mínima, o código antes
 e depois e a **recomendação** (manter ou descartar, e por quê). Quando o contexto tem um checklist de revisão, roda só
-os itens cujo gatilho aparece no diff. Ao revisar a correção de um **escape** (um bug devolvido pela QA, um pedido de
+os itens cujo gatilho aparece no diff. A tarefa traz o resultado de `validation.verify`; mudança na referência que o
+`Verify` compara (resposta gravada, contrato, arquivo esperado) é ponto de atenção, e `skipped` sem motivo aceitável
+vira achado. Com `SECURITY.md`, ele é o modelo de ameaça: achado de segurança `CRITICO` cita a linha `S<n>` que o torna
+real, o que o modelo diz não ser ameaça nunca é `CRITICO`, e sem modelo o achado diz `no threat model`. Ao revisar a correção de um **escape** (um bug devolvido pela QA, um pedido de
 mudança da revisão do time), também redige um *candidato ao checklist* para o `/aidw:done`. No **modo PR** (a PR de outra pessoa), cada achado que
 vale contar ao autor vem com o rascunho do comentário; ele nunca comenta, aprova nem conclui a PR.
 
@@ -88,7 +97,7 @@ commit, o push, abre a PR e troca o README no card é o orquestrador, com o seu 
 
 No T3, o chat planeja, revisa, define o roteiro de QA e acompanha os testes manuais. Busca, pesquisa, documentação, implementação, massas e testes automáticos usam DeepSeek Flash pelo OpenCode Go com `variant=high`. Sem essa capacidade, a delegação para. No Codex e Antigravity, o chat do host planeja e revisa. Por complexidade crescente, o Codex usa Luna, Terra e Sol para implementar. O Antigravity usa Helium em medium ou high.
 
-No Claude Code, o chat sempre orquestra, planeja e revisa. Os provedores ligados no Claude Code assumem os papéis: o **OpenCode** roda o explorer, o coder, o documenter e a massa de testes e os testes automáticos do QA (DeepSeek Flash High; Max depois de 2 falhas seguidas do papel na mesma entrega); o **Codex** dá a segunda opinião do revisor em entregas de nível padrão e complexo (uma vez por entrega, na 1ª rodada, só leitura, em paralelo com a revisão); e o **Antigravity** faz a pesquisa na web do pesquisador (só leitura). Provedores desligados deixam esses papéis com os agentes nativos do Claude; o pesquisador roda então num modelo Claude mais barato. Com o OpenCode ligado, o orquestrador usa quantos agentes o trabalho pedir (exploradores em paralelo, um Dev por worktree), lê todo diff ele mesmo e só dá a demanda por concluída quando cada critério tem evidência. Veja [commands.md](commands.md#provedores-no-claude-code).
+No Claude Code, o chat sempre orquestra. Com o OpenCode ligado, ele também planeja e revisa, e os provedores ligados no Claude Code assumem os papéis: o **OpenCode** roda o explorer, o coder, o documenter e a massa de testes e os testes automáticos do QA (DeepSeek Flash High; Max depois de 2 falhas seguidas do papel na mesma entrega); o **Codex** dá a segunda opinião do revisor em entregas de nível padrão e complexo (uma vez por entrega, na 1ª rodada, só leitura, em paralelo com a revisão); e o **Antigravity** faz a pesquisa na web do pesquisador (só leitura). Com o OpenCode desligado, o plano, a revisão e os demais papéis vão para os agentes nativos do Claude; o pesquisador também, num modelo Claude mais barato, se o Antigravity estiver desligado. Com o OpenCode ligado, o orquestrador usa quantos agentes o trabalho pedir (exploradores em paralelo, um Dev por worktree), lê todo diff ele mesmo e só dá a demanda por concluída quando cada critério tem evidência. Veja [commands.md](commands.md#provedores-no-claude-code).
 
 Nos hosts nativos, vale a matriz abaixo com o provedor do chat. No Claude, a trava do `aidw-mods` confere o `routes.json` e recusa um `model` que você não pediu.
 
