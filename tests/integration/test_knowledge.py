@@ -71,6 +71,42 @@ class KnowledgeTest(WorktreeSupport, unittest.TestCase):
             self.assertNotIn("summary-us-1.md", text, "the next heading ends the group")
             self.assertNotIn("refine-ref-sprint-48.md", text, "the index has no answered group")
 
+    def test_collect_redacts_secrets(self) -> None:
+        """`kb collect` masks secrets in the collected sections per source file, warns, and reports the counts."""
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            demand = root / "contexts" / "exemplo" / "demandas" / "us-redact"
+            demand.mkdir(parents=True)
+            password = "S3nh" + "a-Ficticia!9"
+            token = "ghp_" + "a" * 36
+            cpf = "123." + "456.789-01"
+            (demand / "exploration-us-redact.md").write_text(
+                "# Exploration\n\n## Knowledge base\n"
+                f"- password={password}\n- access_token: {token}\n- CPF {cpf}\n",
+                encoding="utf-8")
+            (demand / "learnings-us-redact.md").write_text(f"- Pwd={password}\n", encoding="utf-8")
+            (demand / "review-us-redact-r1.md").write_text(
+                f"## Knowledge base\n- token: {token}\n", encoding="utf-8")
+            out = run_aidw(root, "kb", "collect", "us-redact", "--json")
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            result = json.loads(out.stdout)
+            self.assertEqual(result["redacted"], {"exploration-us-redact.md": 3, "learnings-us-redact.md": 1,
+                                                  "review-us-redact-r1.md": 1})
+            text = (demand / "collect-us-redact.md").read_text(encoding="utf-8")
+            for secret in (password, token, cpf):
+                self.assertNotIn(secret, text)
+            self.assertIn("password=[REMOVED]", text)
+            self.assertIn("access_token: [REMOVED]", text)
+            self.assertIn("CPF [REMOVED]", text)
+            self.assertIn("Pwd=[REMOVED]", text)
+            text_out = run_aidw(root, "kb", "collect", "us-redact")
+            self.assertEqual(text_out.returncode, 0, text_out.stdout + text_out.stderr)
+            self.assertIn("[warn]", text_out.stdout)
+            self.assertIn("masked 5 secret(s)", text_out.stdout)
+            self.assertIn("exploration-us-redact.md (3)", text_out.stdout)
+            for secret in (password, token, cpf):
+                self.assertNotIn(secret, text_out.stdout)
+
     def test_collect_effort_of_a_surveyed_demand(self) -> None:
         """A surveyed demand that reached the PR: the collect measures it from what the flow recorded, without the
         survey's own exploration (also the one of its open questions) and apart from what came after the PR."""
