@@ -152,7 +152,7 @@ preload = ["code-review"]
 | `documenter` | `fast` / `fast` / `fast` | `medium` |
 
 These come from `[routing.matrix]` in `orchestrator/config/routing.toml` and the family ruler in `config/models.toml`
-([agents.md](agents.md#where-the-defaults-live)).
+([agents.md](agents.md#models-and-routing)).
 
 - Each `[agents.<role>]` goes on top of that role's default: a config that names one agent keeps every other agent with
   its default. A removed role (`api-db`, `bug-hunter`, `security`) is an error: `python aidw.py migrate --apply`
