@@ -237,8 +237,8 @@ class SessionModeTest(WorktreeSupport, unittest.TestCase):
             plug = aidw.build_plugin(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))
             files = plug["files"]
             hooks = json.loads(files["plugins/aidw/hooks/hooks.json"])["hooks"]
-            self.assertEqual(set(hooks), {"PreToolUse", "UserPromptSubmit", "SessionStart", "WorktreeCreate",
-                                          "WorktreeRemove"})
+            self.assertEqual(set(hooks), {"PreToolUse", "UserPromptSubmit", "SessionStart", "StopFailure",
+                                          "PreCompact", "WorktreeCreate", "WorktreeRemove"})
             self.assertEqual(hooks["SessionStart"][0]["matcher"], "startup|compact|resume")
             self.assertIn("aidw_guard.py", hooks["UserPromptSubmit"][0]["hooks"][0]["command"])
             market = json.loads(files[".claude-plugin/marketplace.json"])
