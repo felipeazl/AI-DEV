@@ -396,9 +396,9 @@ async function atWork($: EngineInterface): Promise<RunningAgent[]> {
   return [...(await read($, running)), ...(await read($, workers))]
 }
 
-/** The 5 s clock: on, re-reads the demand when a folder file changed; off, re-reads the registry (a `session bind` mid-turn). */
+/** The 5 s clock: with a demand, re-reads it when a folder file changed; off or without one, re-reads the registry (a `session bind` or `demand set` mid-turn). */
 async function watchSession($: EngineInterface): Promise<void> {
-  if (await read($, active)) await watchDemand($)
+  if ((await read($, active)) && (await read($, snap))) await watchDemand($)
   else await checkActive($)
 }
 
@@ -1008,7 +1008,7 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const s = await read($, snap)
-    if (e.props.hasSurvey || !s || s.step === 'DONE' || !(await read($, active)) || (await read($, hidden))) {
+    if (e.props.hasSurvey || s?.step === 'DONE' || !(await read($, active)) || (await read($, hidden))) {
       return next(e)
     }
     const ui = $.ui.resolve(e) as unknown as UI
@@ -1017,11 +1017,12 @@ export const register: Register = (on, options) => {
     const nav: BandNav | undefined = (await panelOn($))
       ? {
           open: view => void openPanel($, view),
-          canDecide: visibleTabs(s, 'decide').length > 0,
-          pending: pendingCount({ snap: s, reviewFile: await read($, reviewFile) }),
-          hasMetrics: tabHasData(s, 'metrics'),
+          hasDemand: s !== null,
+          canDecide: s !== null && visibleTabs(s, 'decide').length > 0,
+          pending: s ? pendingCount({ snap: s, reviewFile: await read($, reviewFile) }) : 0,
+          hasMetrics: s !== null && tabHasData(s, 'metrics'),
           // the same as typing /aidw diff (the `aidw` skill of the `aidw` plugin): queued and run once the session is idle
-          ...(s.repos.length ? { diff: () => void $.command.run({ command: 'aidw:aidw', args: 'diff' }).catch(() => undefined) } : {}),
+          ...(s?.repos.length ? { diff: () => void $.command.run({ command: 'aidw:aidw', args: 'diff' }).catch(() => undefined) } : {}),
         }
       : undefined
     return Band(ui, s, await atWork($), await read($, usage), await $.clock.now(), nav,

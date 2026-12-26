@@ -52,6 +52,8 @@ US 1234  Revisão  Espera você                    Contexto ▰▰▱▱▱ 41%,
   login vencido, ela some do cartão até o OpenCode renová-lo na próxima execução.
 - Dados: contexto e janelas de uso vêm da sessão (as janelas só em conta de assinatura); agentes rodando, do próprio mod;
   os do OpenCode, do `worker-live-<pid>.json` que o `delegate` mantém na pasta da demanda enquanto roda.
+- Antes de haver demanda (`/aidw go` com um pedido livre), a faixa diz "sem demanda ainda"; ela muda para a demanda em
+  até 5 segundos depois da criação.
 - A faixa some em `DONE`; **`/strip`** esconde e mostra.
 
 ## Painéis

@@ -123,6 +123,7 @@ const en = {
   'band.goRenews': 'Renewal',
   'band.goTokens': '{tokens} tokens',
   'band.goWeek': 'Last 7 days',
+  'band.noDemand': 'no demand yet',
   'band.waitsForYou': 'Waits for you',
   'band.diff': 'Diff',
   // views and tabs
@@ -484,6 +485,7 @@ const ptBR: Record<Key, string> = {
   'band.goRenews': 'Renovação',
   'band.goTokens': '{tokens} tokens',
   'band.goWeek': 'Últimos 7 dias',
+  'band.noDemand': 'sem demanda ainda',
   'band.waitsForYou': 'Espera você',
   'band.diff': 'Diff',
   'view.general': 'Geral',

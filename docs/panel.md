@@ -52,6 +52,8 @@ US 1234  Review  Waits for you                    Context ▰▰▱▱▱ 41%, 8
   With an expired login, it leaves the card until OpenCode renews it on its next run.
 - Data: context and usage windows from the session (the windows only on a subscription); running agents from the mod; the
   OpenCode ones from the `worker-live-<pid>.json` that `delegate` keeps in the demand folder while it runs.
+- Before a demand is chosen (`/aidw go` with a free request) the strip says "no demand yet"; it changes to the demand
+  within 5 seconds of its creation.
 - The strip disappears in `DONE`; **`/strip`** hides and shows it.
 
 ## Panels

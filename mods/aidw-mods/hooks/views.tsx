@@ -440,6 +440,8 @@ const level = (p: number) => (p >= HIGH ? C.red : p >= WARN ? C.amber : C.dim)
 
 /** The panel buttons in the strip; without them (panel off in the context), the strip only has the demand. */
 export type BandNav = {
+  /** False before `/aidw go` has a demand: only the usage and the providers show. */
+  hasDemand: boolean
   open: (view: View) => void
   /** There are tests, review or questions in this demand (the button shows). */
   canDecide: boolean
@@ -554,7 +556,8 @@ function goCard(ui: UI, go: GoUsage, now: number) {
   )
 }
 
-export function Band(ui: UI, s: Snapshot, running: RunningAgent[], usage: Usage | null, now: number, nav?: BandNav,
+/** The strip; without a demand (`/aidw go` before one is chosen) it says so and keeps the usage and the providers. */
+export function Band(ui: UI, s: Snapshot | null, running: RunningAgent[], usage: Usage | null, now: number, nav?: BandNav,
   space: BandSpace = { columns: 0, rows: 0 }, go: GoUsage | null = null) {
   const { Box, Text, Button } = ui
   const parts: unknown[] = []
@@ -581,16 +584,16 @@ export function Band(ui: UI, s: Snapshot, running: RunningAgent[], usage: Usage 
     }
   }
   // the current step next to the id; the model when it is not development
-  const where = [s.kind === 'development' ? '' : kindLabel(s.kind), s.progress.current].filter(Boolean).join(' · ')
+  const where = s ? [s.kind === 'development' ? '' : kindLabel(s.kind), s.progress.current].filter(Boolean).join(' · ') : t('band.noDemand')
   // one line per agent, in the lines left by the demand, the buttons and the gaps between them
   const shown = agentsShown(running.length, space.rows - (nav ? 4 : 2))
   return (
     <Box flexDirection="column" rowGap="xs">
       <Box key="info" justifyContent="space-between" alignItems="center" flexWrap="wrap" columnGap="md" rowGap="xs">
         <Box columnGap="xs" alignItems="center">
-          <Text size="footnote" weight="medium">{idLabel(s.id)}</Text>
+          <Text size="footnote" weight="medium">{s ? idLabel(s.id) : 'AiDW'}</Text>
           {where && <Text size="footnote" color={C.dim}>{where}</Text>}
-          {s.waiting && pill(ui, 'waiting', t('band.waitsForYou'), C.claude)}
+          {s?.waiting && pill(ui, 'waiting', t('band.waitsForYou'), C.claude)}
         </Box>
         {/* the metrics together, with a fixed gap between them; loose in space-between, they spread across the line */}
         {parts.length > 0 && (
@@ -612,10 +615,10 @@ export function Band(ui: UI, s: Snapshot, running: RunningAgent[], usage: Usage 
       {nav && (
         <Box key="nav" justifyContent="flex-end" gap={1} flexWrap="nowrap">
           {nav.diff && <Button key="run-diff" label={t('band.diff')} plain dimColor onPress={nav.diff} />}
-          <Button key="open-general" label={t('view.general')} plain dimColor onPress={() => nav.open('general')} />
+          {nav.hasDemand && <Button key="open-general" label={t('view.general')} plain dimColor onPress={() => nav.open('general')} />}
           {nav.hasMetrics && <Button key="open-metrics" label={t('view.metrics')} plain dimColor onPress={() => nav.open('metrics')} />}
           <Button key="open-providers" label={t('view.providers')} plain dimColor onPress={() => nav.open('providers')} />
-          {nav.canDecide && (
+          {s && nav.canDecide && (
             <Button key="open-decide" plain dimColor={!nav.pending} onPress={() => nav.open('decide')}>
               <Text>
                 {viewTitle('decide', s.kind)}

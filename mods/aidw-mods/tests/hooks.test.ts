@@ -346,6 +346,21 @@ test('session bind no meio do turno (sessão filha): o relógio liga a faixa sem
   await band.unmount()
 })
 
+test('/aidw go sem demanda: a faixa aparece e mostra a demanda criada no meio do turno', async ($, on) => {
+  const f = fake(on, { orchestrating: true, demand: 'us-1', cwd: 'C:/www/site' })
+  await $.session.start({ ...START('us-1'), cwd: 'C:/www/site' })
+  let band = await $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'AbovePrompt', props: PROPS_BAND })
+  await has(band, /^AiDW$/)
+  await has(band, /^sem demanda ainda$/)
+  await band.unmount()
+  // `aidw.py demand set` binds the new demand during the turn; no new message arrives
+  f.files['C:/AiDW/state/sessions.json'] = JSON.stringify({ [SESSION]: { plugin: 'aidw', folder: `${STATE}/us-1` } })
+  await f.clock.advance(5_000)
+  band = await $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'AbovePrompt', props: PROPS_BAND })
+  await has(band, /^US 1$/)
+  await band.unmount()
+})
+
 test('travas: variante fora da tabela e model sem pedido são recusados', async ($, on) => {
   const f = fake(on, { orchestrating: true, demand: 'us-1' })
   await $.session.start(START('us-1'))
