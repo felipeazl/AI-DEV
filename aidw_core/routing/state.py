@@ -76,7 +76,8 @@ def record_worker_run(demand_dir: Path, run: dict, limit: int) -> None:
     run included) and `limit` are for the panel; the route counts again from the runs."""
     run = {"at": datetime.now().isoformat(timespec="seconds"), **run}
     run["failures"] = consecutive_worker_failures([*load_worker_runs(demand_dir), run], run["role"],
-                                                  run.get("delivery") or "")
+                                                  run.get("delivery") or "",
+                                                  provider=run.get("provider") or "opencode")
     line = json.dumps({**run, "limit": limit}, ensure_ascii=False)
     with (demand_dir / WORKER_RUNS_FILE_NAME).open("a", encoding="utf-8", newline="\n") as f:
         f.write(line + "\n")
@@ -100,14 +101,18 @@ def load_worker_runs(demand_dir: Path | None) -> list[dict]:
     return runs
 
 
-def consecutive_worker_failures(runs: list[dict], role: str, delivery: str = "", kind: str = "default") -> int:
+def consecutive_worker_failures(runs: list[dict], role: str, delivery: str = "", kind: str = "default",
+                                provider: str = "opencode") -> int:
     """Failures in a row of a role on a delivery, counting the call about to be made. A failure is a run that ended
     in error or without a valid result, or work sent back: a `fix` after a run that had ended well. Only a new task
     (not a fix) that ends well clears the count, so a delivery that reached Max stays on Max until it is accepted.
-    A run or a call without a delivery counts for all of them (the short path does not name one)."""
+    A run or a call without a delivery counts for all of them (the short path does not name one). Only runs of
+    `provider` count (a record without `provider` is OpenCode): Codex and Antigravity failures never move OpenCode."""
     wanted = delivery.strip().upper()
     failures, last_ok = 0, False
     for run in runs:
+        if (run.get("provider") or "opencode") != provider:
+            continue
         ran_on = str(run.get("delivery") or "").upper()
         if run.get("role") != role or (wanted and ran_on and ran_on != wanted):
             continue

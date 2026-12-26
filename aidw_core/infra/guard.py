@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -13,7 +15,6 @@ from aidw_core.config.defaults import GUARD_SNAPSHOT_FILE
 
 def worktree_fingerprint(worktree: Path) -> dict:
     """Deterministic fingerprint of a worktree's working tree and index (`git status`, `git diff`, `git diff --cached`)."""
-    import hashlib
     wt = worktree.resolve()
     status_p = git_proc(wt, "status", "--porcelain=v1", "-uall")
     if status_p.returncode != 0:
@@ -40,25 +41,24 @@ def worktree_fingerprint(worktree: Path) -> dict:
             "diff_stat": stat_p.stdout.strip()}
 
 
+def snapshot_file(demand_dir: Path, label: str, worktree: Path) -> Path:
+    """One file per label and worktree: two snapshots starting together cannot overwrite each other."""
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", label).strip("._")[:60] or "default"
+    digest = hashlib.sha256(str(worktree.resolve()).lower().encode("utf-8", errors="replace")).hexdigest()[:12]
+    stem = GUARD_SNAPSHOT_FILE[:-5] if GUARD_SNAPSHOT_FILE.endswith(".json") else GUARD_SNAPSHOT_FILE
+    return demand_dir / f"{stem}-{safe}-{digest}.json"
+
+
 def guard_snapshot(worktree: Path, demand_dir: Path, label: str = "default") -> dict:
     """Records the pre-delegation fingerprint of a worktree before a read-only cross-provider agent runs."""
     fp = worktree_fingerprint(worktree)
     if not fp.get("ok"):
         return fp
     demand_dir.mkdir(parents=True, exist_ok=True)
-    snap_file = demand_dir / GUARD_SNAPSHOT_FILE
-    try:
-        data = json.loads(snap_file.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            data = {}
-    except (OSError, json.JSONDecodeError):
-        data = {}
-    key = f"{label}:{fp['worktree'].lower()}"
     entry = {"at": datetime.now().isoformat(timespec="seconds"), "label": label,
              "worktree": fp["worktree"], "hash": fp["hash"], "status": fp["status"]}
-    data[key] = entry
-    data["_last"] = entry
-    write_json_atomic(snap_file, data)
+    snap_file = snapshot_file(demand_dir, label, worktree)
+    write_json_atomic(snap_file, entry)
     return {"ok": True, "action": "snapshot", "file": snap_file.as_posix(), **entry}
 
 
@@ -67,15 +67,14 @@ def guard_check(worktree: Path, demand_dir: Path, label: str = "default") -> dic
     fp = worktree_fingerprint(worktree)
     if not fp.get("ok"):
         return fp
-    snap_file = demand_dir / GUARD_SNAPSHOT_FILE
+    snap_file = snapshot_file(demand_dir, label, worktree)
     try:
-        data = json.loads(snap_file.read_text(encoding="utf-8"))
+        before = json.loads(snap_file.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return {"ok": False, "error": f"no guard snapshot found in {snap_file.as_posix()} (run `guard snapshot` first)"}
-    key = f"{label}:{fp['worktree'].lower()}"
-    before = data.get(key) or data.get("_last")
-    if not isinstance(before, dict):
-        return {"ok": False, "error": f"no guard snapshot for {fp['worktree']} in {snap_file.as_posix()}"}
+        return {"ok": False, "error": f"no guard snapshot found for label {label!r} in {snap_file.as_posix()} "
+                                      "(run `guard snapshot` first)"}
+    if not isinstance(before, dict) or before.get("worktree") != fp["worktree"]:
+        return {"ok": False, "error": f"no guard snapshot for label {label!r} in {snap_file.as_posix()}"}
     changed = before.get("hash") != fp["hash"]
     if not changed:
         return {"ok": True, "changed": False, "state": None, "worktree": fp["worktree"], "hash": fp["hash"]}

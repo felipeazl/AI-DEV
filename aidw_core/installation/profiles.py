@@ -21,6 +21,7 @@ PROVIDER_PROFILES = {
     "claude": ("claude",),
     "codex": ("codex",),
     "gemini": ("antigravity",),
+    "antigravity": ("antigravity",),
     "all": ("claude", "codex", "antigravity"),
 }
 

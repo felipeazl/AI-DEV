@@ -28,6 +28,92 @@ def step_tokens(part: dict) -> tuple[int, int]:
             tokens.get("output", 0) + tokens.get("reasoning", 0))
 
 
+def live_action(kind: str, target: str) -> dict:
+    return {"kind": kind, "target": " ".join(str(target or "").split())[:300]}
+
+
+def agy_tokens(usage: dict | None) -> tuple[int, int]:
+    """(input with cache, output with thinking) of an Antigravity `usage`."""
+    u = usage if isinstance(usage, dict) else {}
+    def num(key: str) -> int:
+        try:
+            return int(u.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0
+    return num("input_tokens") + num("cache_read_tokens"), num("output_tokens")
+
+
+def codex_live_event(event: dict) -> tuple[dict | None, int | None]:
+    """Translates one Codex `--json` event to (action, token delta)."""
+    kind = event.get("type")
+    if kind == "item.started":
+        item = event.get("item") or {}
+        item_type = item.get("type")
+        if item_type == "command_execution":
+            command = str(item.get("command") or "")
+            wrapped = CODEX_CMD_WRAPPER_RE.match(command)
+            return live_action("shell", wrapped.group(2) if wrapped else command), None
+        if item_type == "file_change":
+            changes = [c for c in (item.get("changes") or []) if isinstance(c, dict)]
+            path = next((str(c.get("path") or c.get("file_path") or "") for c in changes
+                         if c.get("path") or c.get("file_path")), "")
+            path = path or str(item.get("path") or item.get("file_path") or "")
+            return live_action("edit", path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]), None
+        if item_type == "mcp_tool_call":
+            server, tool = str(item.get("server") or ""), str(item.get("tool") or "")
+            return live_action("other", ".".join(filter(None, (server, tool))) or "mcp_tool_call"), None
+        if item_type == "web_search":
+            return live_action("web", str(item.get("query") or item.get("url") or "")), None
+        return None, None
+    if kind == "turn.completed":
+        u = event.get("usage") or {}
+        try:
+            tokens = int(u.get("input_tokens") or 0) + int(u.get("output_tokens") or 0)
+        except (TypeError, ValueError):
+            tokens = 0
+        return None, tokens
+    return None, None
+
+
+def antigravity_live_event(event: dict) -> tuple[dict | None, int | None]:
+    """Translates one Antigravity `stream-json` event to (action, token delta)."""
+    if event.get("event") != "step_update":
+        return None, None
+    step = event.get("step_update") or {}
+    kind, state = step.get("step_type"), step.get("state")
+    if kind == "tool" and state == "ACTIVE":
+        tool = str(step.get("tool_name") or "")
+        info = step.get("tool_info") or {}
+        params = info.get("parameters") if isinstance(info, dict) else {}
+        params = params if isinstance(params, dict) else {}
+        target = next((str(params[key]) for key in ("query", "command", "path", "file_path", "url", "pattern", "target")
+                       if params.get(key)), "")
+        low = tool.lower()
+        if ("search" in low and "web" in low) or low in ("search_web", "web_search", "google_search"):
+            action_kind = "web"
+        elif any(word in low for word in ("command", "shell", "terminal", "bash", "exec")):
+            action_kind = "shell"
+        elif any(word in low for word in ("write", "edit", "replace", "delete", "create")):
+            action_kind = "edit"
+        elif any(word in low for word in ("read", "view", "open")):
+            action_kind = "read"
+        elif any(word in low for word in ("search", "grep", "find", "list")):
+            action_kind = "search"
+        else:
+            action_kind = "other"
+        if action_kind in ("edit", "read") and target:
+            target = target.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
+        return live_action(action_kind, target or tool), None
+    if kind == "agent_response" and state == "DONE":
+        tokens_in, tokens_out = agy_tokens(step.get("usage"))
+        return None, tokens_in + tokens_out
+    return None, None
+
+
+CODEX_CMD_WRAPPER_RE = re.compile(
+    r"""^\s*"?[^"]*?(?:pwsh|powershell)(?:\.exe)?"?\s+(?:-\w+\s+)*?-Command\s+(["']?)(.*)\1\s*$""", re.I | re.S)
+
+
 MCP_CALL_RE = re.compile(r"""\btools(?:\.(\w+)|\[["']([^"']+)["']\])(?:\.(\w+)|\[["']([^"']+)["']\])""")
 
 
@@ -52,7 +138,8 @@ class LiveRun:
     def __init__(self, demand: Path, info: dict) -> None:
         self.path = Path(demand) / f"{WORKER_LIVE_PREFIX}{os.getpid()}.json"
         self.lock = threading.Lock()
-        self.data = {**info, "started_ms": int(time.time() * 1000), "tokens": 0, "action": None}
+        self.data = {**info, "provider": info.get("provider", ""),
+                     "started_ms": int(time.time() * 1000), "tokens": 0, "action": None}
         for old in self.path.parent.glob(f"{WORKER_LIVE_PREFIX}*.json"):  # left by a killed run
             try:
                 if time.time() - old.stat().st_mtime > STALE_S:
@@ -69,14 +156,14 @@ class LiveRun:
             except OSError:
                 pass  # Windows: someone is reading it; the next beat writes. Progress never breaks the run.
 
-    def event(self, event: dict) -> None:
-        part = event.get("part") or {}
-        if event.get("type") == "tool_use":
-            self.data["action"] = action_of(part)
-        elif event.get("type") == "step_finish":
-            self.data["tokens"] += sum(step_tokens(part))
-        else:
+    def event(self, action: dict | None = None, tokens: int | None = None) -> None:
+        """Applies an already translated action and/or token delta; nothing is written for an empty event."""
+        if action is None and tokens is None:
             return
+        if action is not None:
+            self.data["action"] = action
+        if tokens is not None:
+            self.data["tokens"] += tokens
         self.save()
 
     def close(self) -> None:

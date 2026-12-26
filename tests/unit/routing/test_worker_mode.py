@@ -43,8 +43,11 @@ class WorkerModeTest(unittest.TestCase):
             self.assertEqual(discover.call_count, 12)
 
     def test_consecutive_failures(self):
-        def run(ok, kind="default", delivery="E1", role="coder"):
-            return {"role": role, "delivery": delivery, "kind": kind, "ok": ok}
+        def run(ok, kind="default", delivery="E1", role="coder", provider=None):
+            out = {"role": role, "delivery": delivery, "kind": kind, "ok": ok}
+            if provider:
+                out["provider"] = provider
+            return out
         for name, runs, kind, expected in (
                 ("no runs", [], "default", 0),
                 ("one failure", [run(False)], "default", 1),
@@ -55,9 +58,15 @@ class WorkerModeTest(unittest.TestCase):
                 ("a new task that ends well clears it", [run(False), run(True)], "default", 0),
                 ("another delivery and another role do not count",
                  [run(False, delivery="E2"), run(False, role="qa")], "default", 0),
-                ("a run without a delivery counts for it", [run(False, delivery=""), run(False)], "default", 2)):
+                ("a run without a delivery counts for it", [run(False, delivery=""), run(False)], "default", 2),
+                ("codex and antigravity failures do not count for opencode",
+                 [run(False, provider="codex"), run(False, provider="antigravity")], "default", 0),
+                ("opencode failures still count beside codex",
+                 [run(False, provider="codex"), run(False, provider="opencode")], "default", 1)):
             with self.subTest(name):
                 self.assertEqual(consecutive_worker_failures(runs, "coder", "e1", kind), expected)
+        self.assertEqual(consecutive_worker_failures(
+            [run(False, provider="codex"), run(False, provider="codex")], "coder", "e1", provider="codex"), 2)
 
     def test_escalates_to_max_and_never_swaps_silently(self):
         cfg = {"execution": {"workers": "deepseek"}}

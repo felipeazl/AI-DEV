@@ -11,7 +11,7 @@ import time
 import urllib.request
 
 from aidw_core.config.defaults import READ_ONLY_ROLES
-from aidw_core.execution.live import LiveRun, run_streaming, step_tokens
+from aidw_core.execution.live import LiveRun, action_of, step_tokens, run_streaming
 from aidw_core.execution.opencode_update import wait_for_update
 from aidw_core.installation.render_mcp import opencode_mcp
 from aidw_core.routing.models import CLI_EFFORTS, resolve_t3_flash_capability
@@ -169,14 +169,20 @@ def run_opencode(agent, role, model, effort, prompt, args, ctx, cfg, servers):
            "OPENCODE_CONFIG_CONTENT": json.dumps({"permissions": worker_permissions(role, args.demand, cfg, ctx),
                                                   "mcp": {"servers": mcp}})}
     start = time.monotonic()
-    live = LiveRun(args.demand, {"agent": agent["name"], "display": agent.get("display") or agent["name"],
+    live = LiveRun(args.demand, {"provider": "opencode", "agent": agent["name"],
+                                 "display": agent.get("display") or agent["name"],
                                  "label": args.label or Path(args.task).stem, "model_id": model["model_id"],
                                  "effort": effort or "high"})
 
     def on_line(line):
         event = _event(line)
-        if event:
-            live.event(event)
+        if not event:
+            return
+        kind = event.get("type")
+        if kind == "tool_use":
+            live.event(action_of(event.get("part") or {}), None)
+        elif kind == "step_finish":
+            live.event(None, sum(step_tokens(event.get("part") or {})))
 
     try:
         stdout, _, code = run_streaming(command, cwd=args.worktree, text=f"{definition}\n\n{note}\n\n{prompt}\n\n{task}",

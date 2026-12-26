@@ -26,7 +26,7 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
                         help="registers in user scope the catalog MCPs that are missing (they start in every session)")
     p_inst.add_argument("--skip-cli", action="store_true", help=argparse.SUPPRESS)  # tests: without the Claude CLI
     inst_target = p_inst.add_mutually_exclusive_group()
-    inst_target.add_argument("--provider", choices=("claude", "codex", "gemini", "all"),
+    inst_target.add_argument("--provider", choices=("claude", "codex", "gemini", "antigravity", "all"),
                              help="legacy native target (cannot be combined with --profile)")
     inst_target.add_argument("--profile", action="append", choices=PROFILE_NAMES,
                              help="profile to install (repeatable; antigravity uses the Gemini installer)")
@@ -34,7 +34,7 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     p_uninst.add_argument("--dry-run", action="store_true", help="shows what would change, without changing anything")
     p_uninst.add_argument("--skip-cli", action="store_true", help=argparse.SUPPRESS)
     uninst_target = p_uninst.add_mutually_exclusive_group()
-    uninst_target.add_argument("--provider", choices=("claude", "codex", "gemini", "all"),
+    uninst_target.add_argument("--provider", choices=("claude", "codex", "gemini", "antigravity", "all"),
                                help="legacy native target (cannot be combined with --profile)")
     uninst_target.add_argument("--profile", action="append", choices=PROFILE_NAMES,
                                help="profile to remove (repeatable; antigravity uses the Gemini installer)")
@@ -234,7 +234,8 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     p_mig.add_argument("--apply", action="store_true", help="writes the changes (default: only shows them)")
     p_mig.add_argument("--json", action="store_true", help="JSON output")
     p_del = sub.add_parser("delegate", help="runs an agent via a provider CLI executor (claude, codex, gemini, opencode)")
-    p_del.add_argument("--provider", choices=tuple(adapters), help="provider to execute on (default: routes.json or config)")
+    p_del.add_argument("--provider", choices=tuple(dict.fromkeys((*adapters, "antigravity"))),
+                       help="provider to execute on (default: routes.json or config)")
     p_del.add_argument("--agent", required=True, help="agent name or role")
     p_del.add_argument("--effort", choices=efforts, help="effort of this task (default: routes.json or agent's)")
     p_del.add_argument("--model", help="model id or catalog key (default: routes.json or provider ruler)")
@@ -281,7 +282,8 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
                                                                        "subagent")
     p_rec.add_argument("--session", help="with --orchestrator: chat session id")
     p_rec.add_argument("--model", help="requested model (alias or model_id; with --orchestrator: API id that answered)")
-    p_rec.add_argument("--provider", choices=(*execution_providers, "opencode"), help="provider that ran the delegation")
+    p_rec.add_argument("--provider", choices=(*execution_providers, "opencode", "antigravity"),
+                       help="provider that ran the delegation")
     p_rec.add_argument("--host", help="host where the delegation ran (e.g. t3, claude-code, codex)")
     p_rec.add_argument("--t3-task", help="T3 Code delegate_task id (recorded with --host t3)")
     p_rec.add_argument("--executed-model", help="model ID reported by the execution host, e.g. T3 executedModel")

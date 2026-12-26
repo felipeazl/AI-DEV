@@ -3,12 +3,86 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 from support.apply_support import git, make_sandbox, run_aidw
+
+CODEX_DELEGATE_STUB = r'''import json, os, subprocess, sys, time
+log = os.environ.get("STUB_LOG")
+stdin = sys.stdin.read()
+mode = os.environ.get("CODEX_STUB_MODE", "ok")
+if log:
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(),
+                            "stdin_has_note": "You cannot write files" in stdin}) + "\n")
+if mode == "quota":
+    print(json.dumps({"type": "error", "error": {"message": "usage limit reached"}}), flush=True)
+    sys.exit(1)
+if mode == "timeout":
+    marker = os.environ["STUB_MARKER"]
+    child = "import time; time.sleep(2); open(" + repr(marker) + ", 'w').close()"
+    subprocess.Popen([sys.executable, "-c", child])
+    print(json.dumps({"type": "item.started", "item": {"type": "command_execution", "command": "sleep"}}), flush=True)
+    time.sleep(5)
+    sys.exit(0)
+if mode == "sleep":
+    print(json.dumps({"type": "item.started", "item": {
+        "type": "command_execution",
+        "command": '"C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe" -Command "Get-ChildItem"'}}), flush=True)
+    time.sleep(float(os.environ.get("STUB_SLEEP", "3")))
+print(json.dumps({"type": "thread.started", "thread_id": "t-1"}))
+print(json.dumps({"type": "item.started", "item": {"type": "command_execution", "command": "echo ok"}}))
+print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 100, "output_tokens": 20}}))
+print(json.dumps({"item": {"type": "agent_message", "text": '{"state": "implementation_complete"}'}}))
+'''
+
+AGY_DELEGATE_STUB = r'''import json, os, subprocess, sys, time
+log = os.environ.get("STUB_LOG")
+argv = sys.argv[1:]
+prompt_path = ""
+for item in argv:
+    if item.startswith("-p=Read the file `"):
+        prompt_path = item.split("`", 2)[1]
+content = ""
+if prompt_path and os.path.exists(prompt_path):
+    content = open(prompt_path, encoding="utf-8").read()
+if log:
+    with open(log, "a", encoding="utf-8") as f:
+        f.write(json.dumps({"argv": argv, "cwd": os.getcwd(), "prompt_path": prompt_path,
+                            "prompt_exists": bool(content),
+                            "has_note": "You cannot write files" in content,
+                            "has_task": "do it" in content}) + "\n")
+mode = os.environ.get("AGY_STUB_MODE", "ok")
+if mode == "timeout":
+    marker = os.environ["STUB_MARKER"]
+    child = "import time; time.sleep(2); open(" + repr(marker) + ", 'w').close()"
+    subprocess.Popen([sys.executable, "-c", child])
+    print(json.dumps({"event": "step_update", "step_update": {
+        "state": "ACTIVE", "step_type": "tool", "tool_name": "search_web",
+        "tool_info": {"parameters": {"query": "x"}}}}), flush=True)
+    time.sleep(5)
+    sys.exit(0)
+if mode == "sleep":
+    print(json.dumps({"event": "step_update", "step_update": {
+        "state": "ACTIVE", "step_type": "tool", "tool_name": "search_web",
+        "tool_info": {"parameters": {"query": "python release notes"}}}}), flush=True)
+    time.sleep(3)
+print(json.dumps({"event": "step_update", "step_update": {
+    "state": "ACTIVE", "step_type": "tool", "tool_name": "search_web",
+    "tool_info": {"parameters": {"query": "python release notes"}}}}))
+print(json.dumps({"event": "step_update", "step_update": {
+    "state": "DONE", "step_type": "agent_response",
+    "usage": {"input_tokens": 100, "cache_read_tokens": 50, "output_tokens": 20, "thinking_tokens": 5}}}))
+print(json.dumps({"event": "result", "result": {
+    "status": "SUCCESS", "response": 'Found it.\n{"state": "review_approved"}',
+    "usage": {"input_tokens": 100, "cache_read_tokens": 50, "output_tokens": 20, "thinking_tokens": 5},
+    "denied_actions": []}}))
+'''
 
 STUB = '''import json, os, sys
 if sys.argv[1] == "models":
@@ -82,6 +156,47 @@ class WorkersTest(unittest.TestCase):
         proc = run_aidw(self.root, "delegate", "--provider", "opencode", "--agent", role, "--task",
                         str(self.demand / "task.md"), "--demand", str(self.demand), "--worktree", str(self.wt), *extra,
                         env_extra={**self.env, "STUB_STATE": state})
+        return proc.returncode, json.loads(proc.stdout.strip().splitlines()[-1])
+
+    def aidw_env(self, extra: dict | None = None) -> dict:
+        env = {**os.environ, "CODEX_HOME": str(self.tmp / "codex-home"),
+               "CLAUDE_CONFIG_DIR": str(self.tmp / "claude-home"),
+               "AIDW_CODEX_SKILLS_DIR": str(self.tmp / "agents-skills"),
+               "GEMINI_HOME": str(self.tmp / "gemini-home"),
+               "AIDW_GEMINI_EXTENSIONS_DIR": str(self.tmp / "gemini-extensions"),
+               "PYTHONIOENCODING": "utf-8"}
+        for key in ("T3_ACP_MCP_CALL", "T3_ACP_MCP_NODE", "T3_ACP_MCP_ENTRYPOINT", "T3_ACP_MCP_ENDPOINT",
+                    "T3_ACP_MCP_AUTHORIZATION", "T3CODE_THREAD_ID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDECODE",
+                    "CODEX_THREAD_ID", "GEMINI_CLI", "GEMINI_SESSION_ID", "AIDW_GEMINI_MODELS", "TERM_PROGRAM"):
+            env.pop(key, None)
+        env.update(self.env)
+        env.update(extra or {})
+        return env
+
+    def spawn_aidw(self, *args: str, env_extra: dict | None = None) -> subprocess.Popen:
+        return subprocess.Popen([sys.executable, "-m", "aidw", *args], cwd=self.root, env=self.aidw_env(env_extra),
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                                errors="replace")
+
+    def write_route(self, role: str, provider: str, model_id: str, effort: str) -> None:
+        self.demand.mkdir(parents=True, exist_ok=True)
+        (self.demand / "routes.json").write_text(json.dumps({
+            "active": {role: {"provider": provider, "method": "cli", "model_id": model_id, "effort": effort,
+                              "delivery": "", "kind": "default", "level": "standard", "signals": []}},
+            "history": [],
+        }), encoding="utf-8")
+
+    def delegate_codex(self, label: str, *extra: str, role: str = "coder", env: dict | None = None) -> tuple[int, dict]:
+        proc = run_aidw(self.root, "delegate", "--provider", "codex", "--agent", role, "--task",
+                        str(self.demand / "task.md"), "--demand", str(self.demand), "--worktree", str(self.wt),
+                        "--label", label, *extra, env_extra={**self.env, **(env or {})})
+        return proc.returncode, json.loads(proc.stdout.strip().splitlines()[-1])
+
+    def delegate_agy(self, label: str, role: str = "reviewer", *extra: str,
+                     env: dict | None = None) -> tuple[int, dict]:
+        proc = run_aidw(self.root, "delegate", "--provider", "antigravity", "--agent", role, "--task",
+                        str(self.demand / "task.md"), "--demand", str(self.demand), "--worktree", str(self.wt),
+                        "--label", label, *extra, env_extra={**self.env, **(env or {})})
         return proc.returncode, json.loads(proc.stdout.strip().splitlines()[-1])
 
     def test_switch_keeps_the_agents(self) -> None:
@@ -172,6 +287,171 @@ class WorkersTest(unittest.TestCase):
         self.assertEqual((rows["codex"]["state"], rows["codex"]["active"]), ("off", False))
         self.assertFalse((self.root / ".aidw" / "providers-claude.json").exists())
         self.assertFalse((self.root / ".aidw" / "workers-claude.txt").exists())
+
+    def wait_for(self, predicate, timeout: float = 15.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            value = predicate()
+            if value:
+                return value
+            time.sleep(0.1)
+        return None
+
+    def test_codex_delegate_runs_in_worktree_and_records_provider(self) -> None:
+        self.stub_cli("codex", CODEX_DELEGATE_STUB)
+        self.write_route("coder", "codex", "gpt-6.2-sol", "high")
+        code, out = self.delegate_codex("e1-r1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual((out["provider"], out["state"], out["tokens_in"], out["tokens_out"]),
+                         ("codex", "implementation_complete", 100, 20))
+        entry = json.loads(self.log.read_text(encoding="utf-8").splitlines()[-1])
+        argv = entry["argv"]
+        self.assertEqual(argv[argv.index("-C") + 1], str(self.wt.resolve()))
+        self.assertEqual(Path(entry["cwd"]).resolve(), self.wt.resolve())
+        self.assertIn('approval_policy="never"', argv)
+        self.assertIn("--json", argv)
+        self.assertFalse(entry["stdin_has_note"])
+        run = json.loads((self.demand / "worker-runs.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual((run["provider"], run["ok"], run["state"]),
+                         ("codex", True, "implementation_complete"))
+        self.assertEqual(list(self.demand.glob(".lock-*")), [])
+        self.assertEqual(list(self.demand.glob("worker-live-*")), [])
+        self.write_route("reviewer", "codex", "gpt-6.2-sol", "high")
+        routes = self.demand / "routes.json"
+        routes.write_text(routes.read_text(encoding="utf-8").replace('"cli"', '"native"'), encoding="utf-8")
+        code, out = self.delegate_codex("headless", role="reviewer")
+        self.assertEqual((code, out["provider"]), (0, "codex"), "the headless mode delegates without a cli route")
+        self.assertEqual(list(self.demand.glob("guard-snapshot-*")), [], "the snapshot goes away with the run")
+
+    def test_codex_failure_reason_and_does_not_count_for_opencode(self) -> None:
+        self.stub_cli("codex", CODEX_DELEGATE_STUB)
+        self.write_route("coder", "codex", "gpt-6.2-sol", "high")
+        code, out = self.delegate_codex("e1-fail", env={"CODEX_STUB_MODE": "quota"})
+        self.assertEqual((code, out["state"], out["provider"], out["reason"]),
+                         (1, "environment_blocked", "codex", "quota"))
+        run = json.loads((self.demand / "worker-runs.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual((run["provider"], run["ok"]), ("codex", False))
+        self.assertEqual(run_aidw(self.root, "workers", "deepseek", env_extra=self.env).returncode, 0)
+        routed = run_aidw(self.root, "route", "--host", "claude-code", "--role", "coder", "--delivery", "E1",
+                          "--json", env_extra=self.env)
+        self.assertEqual(routed.returncode, 0, routed.stdout + routed.stderr)
+        decision = json.loads(routed.stdout)
+        self.assertEqual((decision["provider"], decision["method"], decision["effort"],
+                          decision["worker_failures"]),
+                         ("opencode", "cli", "high", 0))
+
+    def test_antigravity_delegate_command_prompt_file_and_refusal(self) -> None:
+        self.stub_cli("agy", AGY_DELEGATE_STUB)
+        self.write_route("reviewer", "antigravity", "gemini-4-neon-medium", "medium")
+        code, out = self.delegate_agy("e1-r1")
+        self.assertEqual(code, 0, out)
+        self.assertEqual((out["provider"], out["state"], out["tokens_in"], out["tokens_out"]),
+                         ("antigravity", "review_approved", 150, 20))
+        entry = json.loads(self.log.read_text(encoding="utf-8").splitlines()[-1])
+        argv = entry["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "gemini-4-neon-medium")
+        self.assertEqual(argv[argv.index("--output-format") + 1], "stream-json")
+        self.assertEqual(argv[argv.index("--print-timeout") + 1], "3600s")
+        self.assertEqual(argv[argv.index("--settings") + 1],
+                         '{"permissions":{"deny":["write_file(*)","command(*)"]}}')
+        self.assertEqual(argv[argv.index("--add-dir") + 1], str(self.wt.resolve()))
+        self.assertNotIn("--mode", argv)
+        self.assertTrue(any(a.startswith("-p=") for a in argv))
+        self.assertEqual(Path(entry["cwd"]).resolve(), self.demand.resolve())
+        self.assertTrue(entry["prompt_exists"])
+        self.assertTrue(entry["has_note"])
+        self.assertTrue(entry["has_task"])
+        self.assertEqual(list(self.demand.glob(".prompt-*")), [])
+        self.assertEqual(list(self.demand.glob(".lock-*")), [])
+        run = json.loads((self.demand / "worker-runs.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual((run["provider"], run["ok"], run["state"]), ("antigravity", True, "review_approved"))
+
+        self.log.unlink(missing_ok=True)
+        code_bad, out_bad = self.delegate_agy("e1-bad", "coder")
+        self.assertEqual((code_bad, out_bad["state"]), (2, "environment_blocked"))
+        self.assertIn("read-only roles", out_bad["error"])
+        self.assertFalse(self.log.exists(), "agy must not start for a writing role")
+
+    def test_duplicate_delegate_refused_and_dead_lock_taken(self) -> None:
+        self.stub_cli("codex", CODEX_DELEGATE_STUB)
+        self.write_route("coder", "codex", "gpt-6.2-sol", "high")
+        args = ("delegate", "--provider", "codex", "--agent", "coder", "--task", str(self.demand / "task.md"),
+                "--demand", str(self.demand), "--worktree", str(self.wt), "--label", "dup")
+        proc = self.spawn_aidw(*args, env_extra={"CODEX_STUB_MODE": "sleep", "STUB_SLEEP": "30"})
+        try:
+            lock = self.wait_for(lambda: next(self.demand.glob(".lock-coder-dup*"), None))
+            self.assertIsNotNone(lock, "lock file with the running PID")
+            self.assertEqual(lock.read_text(encoding="utf-8").strip(), str(proc.pid))
+            live = self.wait_for(lambda: next((p for p in self.demand.glob("worker-live-*.json")
+                                               if json.loads(p.read_text(encoding="utf-8")).get("action")), None))
+            self.assertIsNotNone(live, "the running delegate keeps its live file")
+            live_data = json.loads(live.read_text(encoding="utf-8"))
+            self.assertEqual((live_data["provider"], live_data["action"]),
+                             ("codex", {"kind": "shell", "target": "Get-ChildItem"}))
+            code2, out2 = self.delegate_codex("dup")
+            self.assertEqual((code2, out2["state"]), (2, "environment_blocked"))
+            self.assertIn("already running", out2["error"])
+            self.assertTrue(live.exists(), "the refused duplicate did not touch the live run")
+            self.assertTrue(lock.exists())
+        finally:
+            if proc.poll() is None:
+                if os.name == "nt":
+                    subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+                else:
+                    proc.kill()
+            try:
+                proc.communicate(timeout=15)
+            except (subprocess.TimeoutExpired, ValueError):
+                pass
+        # The killed process left its lock behind: a dead PID is taken over, not refused.
+        self.assertTrue(lock.exists(), "killed process left its lock")
+        code3, out3 = self.delegate_codex("dup")
+        self.assertEqual((code3, out3["state"]), (0, "implementation_complete"))
+        self.assertFalse(lock.exists())
+
+    def test_antigravity_live_file_has_provider_and_action(self) -> None:
+        self.stub_cli("agy", AGY_DELEGATE_STUB)
+        self.write_route("reviewer", "antigravity", "gemini-4-neon-medium", "medium")
+        args = ("delegate", "--provider", "antigravity", "--agent", "reviewer", "--task", str(self.demand / "task.md"),
+                "--demand", str(self.demand), "--worktree", str(self.wt), "--label", "live")
+        proc = self.spawn_aidw(*args, env_extra={"AGY_STUB_MODE": "sleep"})
+        try:
+            live = self.wait_for(lambda: next((p for p in self.demand.glob("worker-live-*.json")
+                                               if json.loads(p.read_text(encoding="utf-8")).get("action")), None))
+            self.assertIsNotNone(live, "live file with the search action")
+            data = json.loads(live.read_text(encoding="utf-8"))
+            self.assertEqual((data["provider"], data["action"]),
+                             ("antigravity", {"kind": "web", "target": "python release notes"}))
+            stdout, stderr = proc.communicate(timeout=30)
+            self.assertEqual(proc.returncode, 0, stderr)
+            self.assertEqual(json.loads(stdout.strip().splitlines()[-1])["tokens_in"], 150)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        self.assertEqual(list(self.demand.glob("worker-live-*")), [])
+
+    def test_worker_timeouts_end_the_process_tree(self) -> None:
+        self.stub_cli("codex", CODEX_DELEGATE_STUB)
+        self.stub_cli("agy", AGY_DELEGATE_STUB)
+        for provider in ("codex", "antigravity"):
+            with self.subTest(provider=provider):
+                marker = self.tmp / f"marker-{provider}"
+                if provider == "codex":
+                    self.write_route("coder", "codex", "gpt-6.2-sol", "high")
+                    code, out = self.delegate_codex(f"to-{provider}", "--timeout", "1",
+                                                    env={"CODEX_STUB_MODE": "timeout", "STUB_MARKER": str(marker)})
+                else:
+                    self.write_route("reviewer", "antigravity", "gemini-4-neon-medium", "medium")
+                    code, out = self.delegate_agy(f"to-{provider}", "reviewer", "--timeout", "1",
+                                                  env={"AGY_STUB_MODE": "timeout", "STUB_MARKER": str(marker)})
+                self.assertEqual((code, out["state"]), (1, "environment_blocked"))
+                self.assertIn("timeout of 1s", out["error"])
+                time.sleep(2.5)
+                self.assertFalse(marker.exists(), "the grandchild outlived the timeout")
+                self.assertEqual(list(self.demand.glob(".lock-*")), [])
+                self.assertEqual(list(self.demand.glob(".prompt-*")), [])
+                self.assertEqual(list(self.demand.glob("worker-live-*")), [])
 
 
 if __name__ == "__main__":
