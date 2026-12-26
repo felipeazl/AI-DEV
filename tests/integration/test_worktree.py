@@ -18,6 +18,14 @@ from aidw_core.infra.filesystem import make_link
 from aidw_core.workspace import worktree_layout
 
 
+def host_env(env: dict, chat: str) -> dict:
+    """Pins the chat host variables read by detect_host: the testing machine can be inside Claude Code or Codex."""
+    return {**env, "CLAUDECODE": "1" if chat == "claude" else None,
+            "CODEX_THREAD_ID": "thread" if chat == "codex" else None,
+            "GEMINI_CLI": None, "GEMINI_SESSION_ID": None, "TERM_PROGRAM": None,
+            "CLAUDE_CODE_ENTRYPOINT": None}
+
+
 class WorktreeTest(WorktreeSupport, unittest.TestCase):
     """worktree create/list/inspect/remove/cleanup, project detect, the WorktreeCreate hook and the guard."""
 
@@ -681,9 +689,19 @@ class WorktreeTest(WorktreeSupport, unittest.TestCase):
             env = self.t3_env(tmp, mock)
             seed_demand(root, "us-12", status="active", title="Short title")
 
+            aidw_abs = (root / "aidw.py").as_posix()
+            code, claude = self.aidw_json(root, "worktree", "t3-launch", "--demand", "us-12", "--repo", str(repo),
+                                          "--repo", str(front), "--slug", "slug", "--base-for", "Front=dep",
+                                          "--json", env_extra=host_env({**env, "T3CODE_THREAD_ID": "th-0"}, "claude"))
+            self.assertEqual(code, 0, claude)
+            message = claude["launch"]["message"]
+            self.assertIn(f'1) run `python "{aidw_abs}" session bind --demand us-12 --mode go`', message)
+            self.assertIn(f'2) run `python "{aidw_abs}" worktree adopt --demand us-12`', message)
+            self.assertIn("3) continue `/aidw go us-12`", message)
+
             code, res = self.aidw_json(root, "worktree", "t3-launch", "--demand", "us-12", "--repo", str(repo),
                                        "--repo", str(front), "--slug", "slug", "--base-for", "Front=dep",
-                                       "--json", env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+                                       "--json", env_extra=host_env({**env, "T3CODE_THREAD_ID": "th-0"}, "codex"))
             self.assertEqual(code, 0, res)
             launch = res["launch"]
             self.assertEqual(launch["title"], "us-12 · Short title")
@@ -692,7 +710,6 @@ class WorktreeTest(WorktreeSupport, unittest.TestCase):
                 "type": "worktree", "branch": "feature/12-slug", "baseRef": "origin/main", "startFromOrigin": True,
                 "repositories": [{"path": os.path.normpath(str(repo))}, {"path": os.path.normpath(str(front))}]})
             self.assertNotIn("modelSelection", launch, "the model is inherited")
-            aidw_abs = (root / "aidw.py").as_posix()
             self.assertIn(f'1) run `python "{aidw_abs}" worktree adopt --demand us-12`', launch["message"])
             self.assertIn("2) continue `$aidw go us-12`", launch["message"])
             self.assertEqual([r["repoint"] for r in res["repos"]], [False, True])
@@ -728,7 +745,7 @@ class WorktreeTest(WorktreeSupport, unittest.TestCase):
             proc = run_aidw(root, "session", "bind", "--demand", "us-12", "--session", "s2",
                             env_extra={**env, "T3CODE_THREAD_ID": "th-2"})
             self.assertIn("continue in t3-thread://v2/env-1/th-1", proc.stdout)
-            proc = run_aidw(root, "demand", "list", "--active")
+            proc = run_aidw(root, "demand", "list", "--active", env_extra={"T3CODE_THREAD_ID": "th-1"})
             self.assertIn("continue in t3-thread://v2/env-1/th-1", proc.stdout)
             code, res = self.aidw_json(root, "worktree", "t3-launch", "--demand", "us-12", "--repo", str(repo),
                                        "--json", env_extra=env)
@@ -771,8 +788,18 @@ class WorktreeTest(WorktreeSupport, unittest.TestCase):
             mock, _ = self.t3_mock(tmp, [])
             env = self.t3_env(tmp, mock)
             seed_demand(root, "us-7", status="active")
+            aidw_abs = (root / "aidw.py").as_posix()
+            code, claude = self.aidw_json(root, "worktree", "t3-launch", "--demand", "us-7", "--repo", str(repo),
+                                          "--pr", "1", "--json",
+                                          env_extra=host_env({**env, "T3CODE_THREAD_ID": "th-0"}, "claude"))
+            self.assertEqual(code, 0, claude)
+            message = claude["launch"]["message"]
+            self.assertIn(f'1) run `python "{aidw_abs}" session bind --demand us-7 --mode pr-review`', message)
+            self.assertIn(f'2) run `python "{aidw_abs}" worktree adopt --demand us-7 --pr 1`', message)
+            self.assertIn("3) continue `/aidw pr-review us-7`", message)
+
             code, res = self.aidw_json(root, "worktree", "t3-launch", "--demand", "us-7", "--repo", str(repo),
-                                       "--pr", "1", "--json", env_extra={**env, "T3CODE_THREAD_ID": "th-0"})
+                                       "--pr", "1", "--json", env_extra=host_env({**env, "T3CODE_THREAD_ID": "th-0"}, "codex"))
             self.assertEqual(code, 0, res)
             ws = res["launch"]["workspaceStrategy"]
             self.assertEqual((ws["branch"], ws["baseRef"]), ("review/pr-1", "origin/main"))
