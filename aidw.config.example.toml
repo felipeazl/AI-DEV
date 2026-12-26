@@ -12,6 +12,12 @@ language = "en"
 # Your project folders. Open to the orchestrator and every agent.
 project_dirs = []
 
+[review]
+# Automated triage of review findings. "off" (default): every finding goes to the user.
+# "suggestions": a SUGESTAO the reviewer and the orchestrator agree on is decided without asking, recorded in
+# triage-<id>-r<N>.md (`Decided by: auto`) and listed in USER_REVIEW for the user to reverse.
+auto_triage = "off"
+
 # Optional: override the model family ruler when a provider ships a new family (`aidw.py models` warns about it).
 # [models.codex]
 # top = "sol"

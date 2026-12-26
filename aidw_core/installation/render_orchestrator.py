@@ -19,6 +19,17 @@ from aidw_core.installation.render_sections import (
 )
 
 
+AUTO_TRIAGE_MARKER = "{{review_auto_triage}}"
+AUTO_TRIAGE_BLOCK = (
+    "\n   **Automatic triage** (`[review] auto_triage = \"suggestions\"`): CRITICO and IMPORTANTE always go to the\n"
+    "   user. Decide a SUGESTAO without asking only when the reviewer recommends the same as you; if you disagree, it\n"
+    "   goes to the user. A DUVIDA always goes to the user. When this chat is the reviewer (inline route), the\n"
+    "   recommendation is yours: decide only `discard`, or a `keep` that changes no behavior; the rest goes to the\n"
+    "   user. Record the automatic decision in `triage-<id>-r<N>.md` with the reason ending in `Decided by: auto`,\n"
+    "   and list every one of them in `USER_REVIEW`, where the user can reverse it (reversed → `CODER_FIX`)."
+)
+
+
 def orchestrator_references(ctx: dict | None, tpl: Templater) -> dict[str, dict]:
     """{name: {when, source, content}}: the generic ones (orchestrator/reference, `when` in the frontmatter) and
     the context's ([agents.orchestrator] reference). Read only at the step that needs them, outside CLAUDE.md."""
@@ -149,7 +160,8 @@ def render_mode(mode: str, resolved: dict, cfg: dict, ctx: dict | None, tpl: Tem
         f"<!-- {GENERATED_MARK} {cmd} — mode {mode}; do not edit. Sources: orchestrator/{path.name}, "
         f"orchestrator/policies/ and the active context; run `python aidw.py {cmd}` after changing them. -->",
         f"<!-- source: {rel(path)} -->\n\n" + tpl.render(body, path).replace(
-            "{{routing_rules}}", routing_rules_table(routing, ctx)),
+            "{{routing_rules}}", routing_rules_table(routing, ctx)).replace(
+            AUTO_TRIAGE_MARKER, AUTO_TRIAGE_BLOCK if cfg.get("review", {}).get("auto_triage") == "suggestions" else ""),
         *inline,
         team_section(resolved, cfg, ns),
         effort_table(resolved, routing, cfg, ns),
