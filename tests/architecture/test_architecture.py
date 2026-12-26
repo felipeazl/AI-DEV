@@ -75,7 +75,7 @@ class ArchitectureTest(unittest.TestCase):
         module_help = results[1].stdout.replace(f"usage: {Path(sys.executable).name} -m aidw", "usage: aidw", 1)
         self.assertEqual(script_help.split(), module_help.split())
         commands = ("setup configure apply install uninstall open status worktree t3 context demand "
-                    "session kb project doctor host guard models route migrate delegate record").split()
+                    "session kb project doctor host guard models route migrate delegate record workers providers").split()
         for command in commands:
             self.assertIn(f"    {command} ", results[0].stdout)
 

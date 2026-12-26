@@ -11,6 +11,9 @@ import json
 
 from aidw_core.config.paths import GEN_DIR
 from aidw_core.infra.filesystem import is_link
+from aidw_core.installation.provider_state import (
+    active_providers, legacy_path, read_state, set_active, state_path,
+)
 
 
 PROFILE_NAMES = ("claude", "codex", "antigravity", "t3")
@@ -71,11 +74,31 @@ def worker_file(profile):
     return GEN_DIR / f"workers-{profile}.txt"
 
 
+def _claude_state_ok():
+    path, legacy = state_path(), legacy_path()
+    for candidate in (path, legacy):
+        if is_link(GEN_DIR) or is_link(candidate) or (candidate.exists() and not candidate.is_file()):
+            print(f"[error] Unmanaged worker selection: {candidate}")
+            return False
+    if legacy.exists() and legacy.read_bytes() != b"deepseek":
+        print(f"[error] Unmanaged worker selection: {legacy}")
+        return False
+    _active, error = read_state()
+    if error:
+        print(f"[error] {error}")
+        return False
+    return True
+
+
 def configure_workers(targets, workers, dry):
     if workers is None:
         return True
     for profile in targets:
         if profile == "t3":
+            continue
+        if profile == "claude":
+            if not _claude_state_ok():
+                return False
             continue
         path = worker_file(profile)
         if is_link(GEN_DIR) or is_link(path) or (path.exists() and
@@ -85,6 +108,12 @@ def configure_workers(targets, workers, dry):
     if not dry:
         for profile in targets:
             if profile == "t3":
+                continue
+            if profile == "claude":
+                error = set_active("opencode", workers != "native")
+                if error:
+                    print(f"[error] {error}")
+                    return False
                 continue
             path = worker_file(profile)
             if workers == "native":
@@ -112,6 +141,8 @@ def workers_command(mode, profiles, usage=False):
 def worker_mode(host):
     profile = {"claude-code": "claude", "codex": "codex", "antigravity": "antigravity",
                "gemini": "antigravity"}.get(host)
+    if profile == "claude":
+        return "deepseek" if "opencode" in active_providers() else "native"
     if profile:
         path = worker_file(profile)
         if not is_link(GEN_DIR) and not is_link(path) and path.is_file() and path.read_bytes() == b"deepseek":

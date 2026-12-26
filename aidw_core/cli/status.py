@@ -15,6 +15,7 @@ from aidw_core.installation.install_claude import installed_plugins
 from aidw_core.installation.install_manifest import load_manifest
 from aidw_core.installation.t3_state import t3_installed
 from aidw_core.installation.profiles import worker_mode
+from aidw_core.installation.provider_state import WORKER_PROVIDERS, active_providers
 from aidw_core.knowledge.notes import KB_TYPES, kb_dir
 from aidw_core.config.paths import ROOT
 from aidw_core.config.defaults import CLOSED_STATUS, DEMAND_RE
@@ -168,6 +169,7 @@ def status_data(cfg: dict, catalog: dict) -> dict:
             "state_dir": state_dir(ctx).as_posix(), "claude": claude, "codex": codex, "demands": demands,
             "antigravity": {"installed": bool(manifest.get("gemini"))},
             "t3": {"installed": t3_installed()},
+            "providers": list(active_providers(ctx)),
             "workers": {host: worker_mode(host) for host in ("claude-code", "codex", "antigravity")},
             "attention": attention}
 
@@ -208,8 +210,11 @@ def status_command(cfg: dict, catalog: dict, as_json: bool) -> int:
             rep.ok(f"{label}: installed")
         else:
             rep.info(f"{label}: not installed (`aidw.py install --profile {profile}`)")
+    if data["providers"]:
+        labels = ", ".join(WORKER_PROVIDERS[name]["label"] for name in data["providers"])
+        rep.info(f"claude-code: providers {labels}")
     for host, mode in data["workers"].items():
-        if mode == "deepseek":
+        if host != "claude-code" and mode == "deepseek":
             rep.info(f"{host}: DeepSeek workers via OpenCode CLI (Flash High, Flash Max after consecutive failures)")
     heading(f"Active demands ({len(data['demands'])})")
     if not data["demands"]:

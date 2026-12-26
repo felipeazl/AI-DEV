@@ -69,7 +69,32 @@ def load_context(cfg: dict, rep: Report) -> dict | None:
                 rep.warn(f"context {name}: repository of system {key!r} does not exist: {repo}")
     check_environments(ctx, rep)
     check_privacy_config(ctx, rep)
+    check_provider_config(ctx, rep)
     return ctx
+
+
+CONTEXT_PROVIDERS = ("claude", "opencode", "codex", "antigravity")
+
+
+def check_provider_config(ctx: dict, rep: Report) -> None:
+    """Validates optional [execution] providers in context.toml (public names; claude is ignored)."""
+    if "execution" not in ctx:
+        return
+    execution = ctx["execution"]
+    if not isinstance(execution, dict):
+        rep.error(f"context {ctx['name']}: [execution] must be a table (providers = [...])")
+        return
+    if "providers" not in execution:
+        return
+    value = execution["providers"]
+    if not isinstance(value, list):
+        rep.error(f"context {ctx['name']}: [execution] providers must be a list of provider names "
+                  f"({', '.join(CONTEXT_PROVIDERS)})")
+        return
+    for name in value:
+        if not isinstance(name, str) or name not in CONTEXT_PROVIDERS:
+            rep.error(f"context {ctx['name']}: [execution] providers has the unknown provider {name!r} "
+                      f"(use: {', '.join(CONTEXT_PROVIDERS)})")
 
 
 def check_privacy_config(ctx: dict, rep: Report) -> None:

@@ -24,6 +24,13 @@ else:
     print(json.dumps({"type": "text", "part": {"text": json.dumps({"state": state})}}))
 '''
 
+CODEX_STUB = '''import os, sys
+if os.environ.get("CODEX_STUB_FAIL") == "1":
+    print("raw login failure")
+    sys.exit(1)
+sys.exit(0)
+'''
+
 
 class WorkersTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -53,6 +60,18 @@ class WorkersTest(unittest.TestCase):
         self.demand = self.tmp / "us-1"
         self.demand.mkdir()
         (self.demand / "task.md").write_text("do it\n", encoding="utf-8")
+
+    def stub_cli(self, name: str, body: str) -> None:
+        bin_dir = self.tmp / "bin"
+        script = bin_dir / f"{name}_stub.py"
+        script.write_text(body, encoding="utf-8")
+        if os.name == "nt":
+            (bin_dir / f"{name}.cmd").write_text(f'@"{sys.executable}" "%~dp0{name}_stub.py" %*\n',
+                                                 encoding="utf-8")
+        else:
+            exe = bin_dir / name
+            exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
+            exe.chmod(0o755)
 
     def route(self, role: str = "coder", *extra: str) -> dict:
         proc = run_aidw(self.root, "route", "--host", "claude-code", "--role", role, "--demand", str(self.demand),
@@ -104,6 +123,55 @@ class WorkersTest(unittest.TestCase):
         self.assertEqual([(r["failures"], r["limit"]) for r in saved], [(1, 2), (2, 2), (2, 2)],
                          "a fix that ends well keeps the count until it is accepted")
         self.assertEqual(list(self.demand.glob("worker-live-*")), [], "the live file ends with the run")
+
+    def test_providers_switch_and_keep_codex_across_workers_native(self) -> None:
+        self.stub_cli("codex", CODEX_STUB)
+        proc = run_aidw(self.root, "providers", "on", "codex", "--json", env_extra=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout.strip())
+        self.assertEqual(data["error"], "")
+        self.assertEqual([row["name"] for row in data["providers"]],
+                         ["claude", "opencode", "codex", "antigravity"])
+        rows = {row["name"]: row for row in data["providers"]}
+        self.assertEqual((rows["claude"]["state"], rows["claude"]["active"]), ("on", True))
+        self.assertEqual((rows["codex"]["state"], rows["codex"]["active"], rows["codex"]["reason"]),
+                         ("on", True, ""))
+        state = self.root / ".aidw" / "providers-claude.json"
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8")), {"active": ["codex"]})
+
+        proc = run_aidw(self.root, "providers", "on", "opencode", "--json", env_extra=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.route("coder")["method"], "cli")
+        proc = run_aidw(self.root, "providers", "off", "opencode", "--json", env_extra=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout.strip())
+        rows = {row["name"]: row for row in data["providers"]}
+        self.assertEqual((rows["opencode"]["state"], rows["opencode"]["active"]), ("off", False))
+        self.assertTrue(rows["codex"]["active"])
+        self.assertEqual(self.route("coder")["method"], "native")
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8")), {"active": ["codex"]})
+
+        self.assertEqual(run_aidw(self.root, "providers", "on", "opencode", "--json",
+                                  env_extra=self.env).returncode, 0)
+        self.assertEqual(run_aidw(self.root, "workers", "native", env_extra=self.env).returncode, 0)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8")), {"active": ["codex"]})
+        self.assertEqual(self.route("coder")["method"], "native")
+        status = run_aidw(self.root, "status", env_extra=self.env)
+        self.assertIn("Codex", status.stdout)
+        self.assertNotIn("DeepSeek workers", status.stdout)
+
+    def test_providers_on_without_login_fails_without_writing(self) -> None:
+        self.stub_cli("codex", CODEX_STUB)
+        proc = run_aidw(self.root, "providers", "on", "codex", "--json",
+                        env_extra={**self.env, "CODEX_STUB_FAIL": "1"})
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout.strip())
+        self.assertIn("login", data["error"])
+        self.assertNotIn("raw login failure", data["error"])
+        rows = {row["name"]: row for row in data["providers"]}
+        self.assertEqual((rows["codex"]["state"], rows["codex"]["active"]), ("off", False))
+        self.assertFalse((self.root / ".aidw" / "providers-claude.json").exists())
+        self.assertFalse((self.root / ".aidw" / "workers-claude.txt").exists())
 
 
 if __name__ == "__main__":

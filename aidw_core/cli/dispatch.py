@@ -254,6 +254,10 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     p_wk.add_argument("--usage", action="store_true",
                       help="JSON with the OpenCode Go plan quota (asked with the login saved in OpenCode) and this machine's use "
                       "({} while Claude uses its native agents)")
+    p_prov = sub.add_parser("providers", help="turns CLI providers on or off in Claude Code; without an action, lists them")
+    p_prov.add_argument("action", nargs="?", choices=("on", "off"), help="on or off")
+    p_prov.add_argument("name", nargs="?", choices=tuple(WORKER_PROVIDERS), help="provider to turn on or off")
+    p_prov.add_argument("--json", action="store_true", help="JSON output")
     p_oc = sub.add_parser("opencode", help="keeps the OpenCode CLI up to date. Without an action, shows the schedule and the "
                           "last check")
     p_oc.add_argument("action", nargs="?", choices=("check", "update", "schedule", "unschedule"),
@@ -306,6 +310,9 @@ from aidw_core.installation.install_manifest import load_manifest
 from aidw_core.installation.install_t3 import install_t3, uninstall_t3
 from aidw_core.installation.t3_state import t3_present
 from aidw_core.installation.profiles import PROFILE_NAMES, configure_workers, selected_profiles, workers_command
+from aidw_core.installation.provider_state import (
+    WORKER_PROVIDERS, allowed, check_ready, clear_state, read_state, set_active,
+)
 from aidw_core.knowledge.commands import kb_command
 from aidw_core.execution.metrics import record, record_orchestrator
 from aidw_core.installation.migration import migrate_command
@@ -320,6 +327,73 @@ from aidw_core.workspace.t3 import t3_command
 from aidw_core.workspace.worktrees import project_detect, worktree_command
 
 
+def _provider_rows(ctx):
+    active, state_error = read_state()
+    allowed_names = allowed(ctx)
+    rows = [{"name": "claude", "label": "Claude", "active": True, "state": "on", "reason": ""}]
+    for name, meta in WORKER_PROVIDERS.items():
+        is_active = name in active and name in allowed_names
+        if name not in allowed_names:
+            state = "blocked"
+            reason = (f"blocked by context {ctx['name']}" if isinstance(ctx, dict) and ctx.get("name")
+                      else "blocked by the active context")
+        elif not shutil.which(meta["cli"]):
+            state = "not_installed"
+            reason = f"not installed: {meta['cli']} not found in PATH"
+        elif is_active:
+            state = "on"
+            reason = ""
+        else:
+            state = "off"
+            reason = ""
+        rows.append({"name": name, "label": meta["label"], "active": is_active, "state": state, "reason": reason})
+    return rows, state_error
+
+
+def providers_command(args) -> int:
+    action, name, as_json = args.action, args.name, args.json
+    if action and not name:
+        message = "providers on/off needs a provider name (opencode, codex, antigravity)"
+        if as_json:
+            print(json.dumps({"providers": [], "error": message}, ensure_ascii=False))
+        else:
+            print(f"[error] {message}")
+        return 2
+    cfg = load_config()
+    rep = Report(quiet=True)
+    ctx = None
+    context_error = ""
+    if cfg:
+        from aidw_core.config.context_data import load_context
+
+        ctx = load_context(cfg, rep)
+        if rep.errors:
+            context_error = "\n".join(rep.errors)
+    error = context_error
+    if not error and action == "on":
+        if name not in allowed(ctx):
+            suffix = f" {ctx['name']}" if isinstance(ctx, dict) and ctx.get("name") else ""
+            error = f"provider {name!r} is blocked by the active context{suffix}"
+        else:
+            error = check_ready(name)
+            if not error:
+                error = set_active(name, True)
+    elif not error and action == "off":
+        error = set_active(name, False)
+    rows, state_error = _provider_rows(ctx)
+    if not error and state_error:
+        error = state_error
+    if as_json:
+        print(json.dumps({"providers": rows, "error": error}, ensure_ascii=False))
+    else:
+        if error:
+            print(f"[error] {error}")
+        for row in rows:
+            suffix = f" ({row['reason']})" if row["reason"] else ""
+            print(f"  {row['name']:<12} {row['label']:<12} {row['state']:<14}{suffix}")
+    return 1 if error else 0
+
+
 def dispatch(args):
     command = args.command or "setup"
     if command == "record" and args.orchestrator:
@@ -331,6 +405,8 @@ def dispatch(args):
         return migrate_command(args.apply, args.json)
     if command == "workers":
         return workers_command(args.mode, args.profile, args.usage)
+    if command == "providers":
+        return providers_command(args)
     if command == "opencode":
         from aidw_core.execution.opencode_update import opencode_command
         return opencode_command(args.action)
@@ -452,6 +528,11 @@ def dispatch(args):
 
         if not configure_workers(targets, "native", True):
             return 1
+        if "claude" in targets:
+            error = clear_state(True)
+            if error:
+                print(f"[error] {error}")
+                return 1
 
         def run_uninstallers(dry):
             ok = True
@@ -473,7 +554,16 @@ def dispatch(args):
             if not ready:
                 print(preview.getvalue(), end="")
                 return 1
-        return 0 if run_uninstallers(args.dry_run) and configure_workers(targets, "native", args.dry_run) else 1
+        if args.dry_run:
+            return 0 if run_uninstallers(True) and configure_workers(targets, "native", True) else 1
+        if not (run_uninstallers(False) and configure_workers(targets, "native", False)):
+            return 1
+        if "claude" in targets:
+            error = clear_state(False)
+            if error:
+                print(f"[error] {error}")
+                return 1
+        return 0
     if command == "open":
         if args.app and args.provider != "codex":
             print("[error] --app is Codex's (`--provider codex --app`); in Claude, the desktop app opens the folder "
