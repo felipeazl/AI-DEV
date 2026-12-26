@@ -3,7 +3,7 @@
 
 import type { Elements, ThemeKey } from 'claude-code'
 
-import type { Delegation, DemandKind, Doubt, Finding, GoUsage, PrComment, OrchestratorStep, ReviewFilter, RunningAgent, Snapshot, Usage, WorkerFailure } from '../types'
+import type { Delegation, DemandKind, Doubt, Finding, GoUsage, PrComment, OrchestratorStep, ProviderInfo, ProviderUsage, ReviewFilter, RunningAgent, Snapshot, Usage, WorkerFailure } from '../types'
 import { agentModel, agentsShown, agentTokens, compact } from './aidw'
 import { isFixedStatus, kindLabel } from './artifacts'
 import { t, tk } from './i18n'
@@ -23,6 +23,7 @@ export type Actions = {
   toggleFilter: (kind: keyof Omit<ReviewFilter, 'open'>, value: string) => void
   toggleFilters: () => void
   expand: (key: string) => void
+  toggleProvider: (name: string, enable: boolean) => void
 }
 
 export type ViewState = {
@@ -42,7 +43,17 @@ export type ViewState = {
   expanded: Record<string, boolean>
 }
 
-export type View = 'general' | 'metrics' | 'decide'
+export type View = 'general' | 'metrics' | 'decide' | 'providers'
+
+export type ProviderViewState = {
+  providers: ProviderInfo[] | null
+  usage: Record<string, ProviderUsage> | null
+  claude: Usage | null
+  busy: Record<string, boolean>
+  errors: Record<string, string>
+  now: number
+  surface: string
+}
 
 /**
  * The panels (panel v4): each one is its own pane, opened by the strip button or the command, never by itself. Inside
@@ -85,6 +96,16 @@ export const VIEWS: Record<View, { title: Key; command: string; tabs: Record<Dem
       explain: [['questions', 'tab.questions']],
     },
   },
+  providers: {
+    title: 'view.providers',
+    command: 'providers',
+    tabs: {
+      development: [['providers', 'view.providers']],
+      'pr-review': [['providers', 'view.providers']],
+      survey: [['providers', 'view.providers']],
+      ...lean([['providers', 'view.providers']]),
+    },
+  },
 }
 
 /** The panel name for the demand kind: in a survey, a refinement or an explanation, the tests and review panel is the questions one. */
@@ -100,6 +121,7 @@ const TAB_ALIAS: Record<string, string> = {
   // old Portuguese ids
   geral: 'general',
   metricas: 'metrics',
+  provedores: 'providers',
   decidir: 'decide',
   revisao: 'review',
   comentarios: 'comments',
@@ -157,7 +179,7 @@ const answered = (d: Doubt) => /respondid|answered/i.test(d.group)
 /** The panel and tab of an argument (`/panel review`): a panel by name, or the panel that has the tab; otherwise General. */
 export function viewFor(kind: DemandKind, arg: string): { view: View; tab: string } {
   const id = TAB_ALIAS[arg] ?? arg
-  if (id === 'decide' || id === 'metrics') return { view: id, tab: '' }
+  if (id === 'decide' || id === 'metrics' || id === 'providers') return { view: id, tab: '' }
   const view = (Object.keys(VIEWS) as View[]).find(v => VIEWS[v].tabs[kind].some(([t]) => t === id))
   if (view) return { view, tab: id }
   // the whole tests and review panel by its old names (`review` is also a tab, matched above when the kind has it)
@@ -294,7 +316,7 @@ function rule(ui: UI, key: string) {
 }
 
 /** A list of rows, each under a hairline. */
-function rows(ui: UI, key: string, items: unknown[], gap: 'xs' | 'sm' = 'xs') {
+function rows(ui: UI, key: string, items: unknown[], gap: 'xs' | 'sm' | 'md' = 'xs') {
   return (
     <ui.Box key={key} flexDirection="column" rowGap={gap}>
       {items.flatMap((x, n) => [rule(ui, `${key}-rule-${n}`), x]) as never}
@@ -592,6 +614,7 @@ export function Band(ui: UI, s: Snapshot, running: RunningAgent[], usage: Usage 
           {nav.diff && <Button key="run-diff" label={t('band.diff')} plain dimColor onPress={nav.diff} />}
           <Button key="open-general" label={t('view.general')} plain dimColor onPress={() => nav.open('general')} />
           {nav.hasMetrics && <Button key="open-metrics" label={t('view.metrics')} plain dimColor onPress={() => nav.open('metrics')} />}
+          <Button key="open-providers" label={t('view.providers')} plain dimColor onPress={() => nav.open('providers')} />
           {nav.canDecide && (
             <Button key="open-decide" plain dimColor={!nav.pending} onPress={() => nav.open('decide')}>
               <Text>
@@ -1299,7 +1322,11 @@ function stepsCard(ui: UI, steps: OrchestratorStep[]) {
   )
 }
 
-/** The CLI workers that failed: how close each delivery is to moving from High to Max, and the last error. */
+/** Friendly names of the public providers (same as the panel labels). */
+const PROVIDER_LABEL: Record<string, string> = { claude: 'Claude', opencode: 'OpenCode', codex: 'Codex', antigravity: 'Antigravity' }
+const providerLabel = (name: string) => PROVIDER_LABEL[name] ?? (name ? name.charAt(0).toUpperCase() + name.slice(1) : 'OpenCode')
+
+/** The CLI workers that failed: how close each delivery is to moving from High to Max (OpenCode), and the last error. */
 function workersCard(ui: UI, list: WorkerFailure[]) {
   const { Box, Text } = ui
   return card(
@@ -1308,12 +1335,16 @@ function workersCard(ui: UI, list: WorkerFailure[]) {
     t('metrics.workers'),
     <Box flexDirection="column" gap={1}>
       {list.map(w => {
-        const key = !w.failures ? 'metrics.workerRecovered' : w.failures >= 2 * w.limit ? 'metrics.workerStop'
-          : w.failures >= w.limit ? 'metrics.workerEscalated' : 'metrics.workerFailing'
+        const opencode = (w.provider || 'opencode') === 'opencode'
+        const key = !w.failures ? 'metrics.workerRecovered'
+          : !opencode ? 'metrics.providerFailures'
+            : w.failures >= 2 * w.limit ? 'metrics.workerStop'
+              : w.failures >= w.limit ? 'metrics.workerEscalated' : 'metrics.workerFailing'
         const runs = w.runs === 1 ? t('metrics.workerRun') : t('metrics.workerRuns', { n: w.runs })
+        const line = [providerLabel(w.provider), w.agent, w.delivery, w.model, runs].filter(Boolean).join(' · ')
         return (
-          <Box key={`w-${w.agent}-${w.delivery}`} flexDirection="column">
-            {stat(ui, 'n', [w.agent, w.delivery, w.model, runs].filter(Boolean).join(' · '),
+          <Box key={`w-${w.provider}-${w.agent}-${w.delivery}`} flexDirection="column">
+            {stat(ui, 'n', line,
               t(key, { n: w.failures, limit: w.limit }), { color: !w.failures ? C.green : w.failures >= w.limit ? C.red : C.text })}
             {w.error && <Text color={C.dim}>{w.error}</Text>}
           </Box>
@@ -1321,6 +1352,136 @@ function workersCard(ui: UI, list: WorkerFailure[]) {
       })}
     </Box>,
     t('metrics.workersRight'),
+  )
+}
+
+/** A provider's quota windows: fixed columns, and the bar takes what is left of the pane. */
+function providerQuotaLines(ui: UI, key: string, windows: Record<string, { percent: number; resetsAt: string }>, now: number) {
+  const { Box, Text } = ui
+  const cell = (width: number, text: string, color: ThemeKey | typeof GHOST, end = false) => (
+    <Box width={width} flexShrink={0} justifyContent={end ? 'flex-end' : 'flex-start'}>
+      <Text size="footnote" color={color} wrap="truncate" tabular>{text}</Text>
+    </Box>
+  )
+  return (['5h', '7d', '30d'] as const)
+    .filter(k => windows[k])
+    .map(k => {
+      const { percent, resetsAt } = windows[k]!
+      const p = Math.round(percent)
+      return (
+        <Box key={`${key}-${k}`} alignItems="center">
+          {cell(7, k === '30d' ? t('band.goMonth') : k, C.dim)}
+          <Box flexGrow={1} flexShrink={1}>{bar(ui, `${key}-${k}-m`, p, p >= WARN ? level(p) : C.bar)}</Box>
+          {cell(6, `${p}%`, p >= WARN ? level(p) : C.text, true)}
+          {cell(9, timeLeft(resetsAt, now), GHOST, true)}
+        </Box>
+      )
+    })
+}
+
+const shortReason = (text: string) => {
+  const line = text.split(/\r?\n/)[0]?.trim() ?? ''
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line
+}
+
+/** The quotas and tokens of a provider section; only called for an enabled provider. */
+function providerQuotas(ui: UI, p: ProviderInfo, v: ProviderViewState) {
+  const { Box, Text } = ui
+  if (p.name === 'claude') {
+    const limits = v.claude?.limits ?? []
+    const windows: Record<string, { percent: number; resetsAt: string }> = {}
+    for (const l of limits) if (l.kind === '5h' || l.kind === '7d') windows[l.kind] = { percent: l.percent, resetsAt: l.resetsAt }
+    if (Object.keys(windows).length) {
+      return <Box flexDirection="column" rowGap="xs">{providerQuotaLines(ui, 'providers-claude', windows, v.now)}</Box>
+    }
+    const reason = t(v.claude ? 'providers.noData' : 'providers.noMeasurement')
+    return <Text size="footnote" color={C.dim}>{`${t('providers.quotaUnavailable')} · ${reason}`}</Text>
+  }
+  const u = v.usage?.[p.name]
+  // just turned on, or the first read: the answer is on its way
+  if (!u) return <Text size="footnote" color={C.dim}>{t('providers.consulting')}</Text>
+  const windows = u.windows ?? {}
+  const hasWindows = (['5h', '7d', '30d'] as const).some(k => windows[k])
+  const tokens = p.name === 'opencode' ? u.tokens : undefined
+  return (
+    <Box flexDirection="column" rowGap="xs">
+      {hasWindows
+        ? <Box flexDirection="column" rowGap="xs">{providerQuotaLines(ui, `providers-${p.name}`, windows, v.now)}</Box>
+        : (
+          <Text size="footnote" color={C.dim}>
+            {`${t('providers.quotaUnavailable')} · ${u.error ? tk(`providers.error.${u.error}`, shortReason(u.error)) : t('providers.noData')}`}
+          </Text>
+        )}
+      {hasWindows && tokens && rule(ui, `providers-${p.name}-rule`)}
+      {tokens && (
+        <Box flexDirection="column" rowGap="xs">
+          {([['band.goToday', tokens.today], ['band.goWeek', tokens.week]] as const).map(([label, use]) => (
+            <Box key={label} justifyContent="space-between">
+              <Text size="footnote" color={C.dim}>{t(label)}</Text>
+              <Text size="footnote" tabular>{t('band.goTokens', { tokens: compact(use.tokens) })}</Text>
+            </Box>
+          ))}
+        </Box>
+      )}
+    </Box>
+  )
+}
+
+function providerSection(ui: UI, p: ProviderInfo, v: ProviderViewState, act: Actions) {
+  const { Box, Text, Button } = ui
+  const busy = !!v.busy[p.name]
+  const claude = p.name === 'claude'
+  const error = v.errors[p.name]
+  let control: unknown
+  if (claude) control = <Text size="footnote" color={C.dim}>{t('providers.alwaysOn')}</Text>
+  else if (p.state === 'blocked') control = <Text size="footnote" color={C.dim}>{t('providers.blocked')}</Text>
+  else if (p.state === 'not_installed' && !p.active) control = <Text size="footnote" color={C.dim}>{t('providers.notInstalled')}</Text>
+  else {
+    const on = p.active
+    control = (
+      <Button key={`provider-${p.name}`} label={busy ? '…' : t(on ? 'providers.off' : 'providers.on')} plain dimColor
+        onPress={() => { if (!busy) act.toggleProvider(p.name, !on) }} />
+    )
+  }
+  const role = tk(`providers.role.${p.name}`, '')
+  const reason = (p.state === 'not_installed' || p.state === 'blocked') ? p.reason : ''
+  return (
+    <Box key={`provider-section-${p.name}`} flexDirection="column" rowGap="xs">
+      <Box justifyContent="space-between" alignItems="center" gap={2}>
+        <Box columnGap="xs" alignItems="center">
+          <Text weight="medium">{p.label || providerLabel(p.name)}</Text>
+          {p.state === 'not_installed' && p.active && <Text size="footnote" color={C.dim}>{t('providers.notInstalled')}</Text>}
+        </Box>
+        {control as never}
+      </Box>
+      {role && <Text size="footnote" color={C.dim}>{role}</Text>}
+      {reason && <Text size="footnote" color={C.dim}>{reason}</Text>}
+      {error && <Text size="footnote" color={C.red}>{error}</Text>}
+      {p.active && providerQuotas(ui, p, v)}
+    </Box>
+  )
+}
+
+/** The Providers panel: this machine's CLI providers, quotas and on/off switches (no demand needed). */
+export function Providers(ui: UI, v: ProviderViewState, act: Actions) {
+  const { Box, Text } = ui
+  const header = (
+    <Box key="hdr" justifyContent="space-between" alignItems="center" columnGap="md">
+      <Text size="title" weight="medium">{t('view.providers')}</Text>
+      <ui.Button key="refresh" label="↻" hotkey={v.surface === 'terminal' ? 'r' : undefined} plain dimColor onPress={() => act.refresh()} />
+    </Box>
+  )
+  if (!v.providers) {
+    return <Box flexDirection="column" rowGap="md">{header}<Text color={C.dim}>{t('providers.consulting')}</Text></Box>
+  }
+  if (!v.providers.length) {
+    return <Box flexDirection="column" rowGap="md">{header}<Text color={C.dim}>{t('providers.empty')}</Text></Box>
+  }
+  return (
+    <Box flexDirection="column" rowGap="md">
+      {header}
+      {rows(ui, 'providers', v.providers.map(p => providerSection(ui, p, v, act)), 'md')}
+    </Box>
   )
 }
 

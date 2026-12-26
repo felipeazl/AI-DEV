@@ -5,20 +5,28 @@ import {
   agentsShown,
   compact,
   demandSetId,
+  goUsageFrom,
   labelFor,
   parseDelegation,
   parseDelegations,
   parseLive,
   parseMetrics,
   parseOrchestrator,
+  parseProviders,
   parseState,
   parseWorkerFailures,
+  providerName,
   roundFor,
+  workerModel,
 } from '../hooks/aidw'
 import { setLang } from '../hooks/i18n'
 
 // These tests keep the old Portuguese UI strings and artifacts (compatibility); the English ones are in i18n.test.ts.
 setLang('pt-BR')
+
+const providerRow = (name: string, label: string, over: Record<string, unknown> = {}) =>
+  ({ name, label, active: false, state: 'off', reason: '', ...over })
+const providersJson = (providers: unknown[], error = '') => JSON.stringify({ providers, error })
 
 describe('métricas do orquestrador', () => {
   test('soma as sessões do orchestrator-metrics.md', async () => {
@@ -185,9 +193,14 @@ test('parseLive: esconde segredo antes de cortar; arquivo inválido ou parado n�
   const a = parseLive('worker-live-1.json', file({ action: { kind: 'shell', target: `curl ${'x'.repeat(38)} SEGREDO123456 fim` } }), 2_000, clean)
   expect(a?.action).not.toContain('SEGREDO')
   expect(a?.tokens).toBeUndefined()
+  expect(a?.provider).toBe('opencode')
   expect(parseLive('w', '{', 2_000, clean)).toBeNull()
   expect(parseLive('w', 'null', 2_000, clean)).toBeNull()
   expect(parseLive('w', file({}), 40_000, clean)).toBeNull()
+  const codex = parseLive('w', file({ provider: 'codex', model_id: 'gpt-6.2-sol', effort: 'high' }), 2_000, clean)
+  expect([codex?.provider, codex?.model]).toEqual(['codex', 'GPT-6.2 Sol'])
+  const google = parseLive('w', file({ provider: 'gemini', model_id: 'gemini-4-neon-medium', effort: 'medium' }), 2_000, clean)
+  expect([google?.provider, google?.model, google?.effort]).toEqual(['antigravity', 'Gemini 4 Neon', 'medium'])
 })
 
 test('parseWorkerFailures: só quem falhou, por entrega; quem recuperou fica com 0', () => {
@@ -195,6 +208,67 @@ test('parseWorkerFailures: só quem falhou, por entrega; quem recuperou fica com
   const list = parseWorkerFailures([
     run({ delivery: 'E1', ok: false, error: 'x', failures: 1 }), 'lixo', run({ delivery: 'E2', ok: true, failures: 0 }),
     run({ delivery: 'E1', ok: true, failures: 0 }), run({ delivery: 'E3', ok: false, state: 'implementation_failed', failures: 1 }),
+    run({ delivery: 'E4', provider: 'gemini', model_id: 'gemini-4-neon-medium', ok: false, failures: 2 }),
+    run({ delivery: 'E5', provider: 'codex', model_id: 'gpt-6.2-sol', ok: false, failures: 1 }),
   ].join('\n'))
-  expect(list.map(w => [w.delivery, w.failures, w.runs, w.error])).toEqual([['E3', 1, 1, 'implementation_failed'], ['E1', 0, 2, 'x']])
+  expect(list.map(w => [w.delivery, w.failures, w.runs, w.error, w.provider])).toEqual([
+    ['E5', 1, 1, '', 'codex'],
+    ['E4', 2, 1, '', 'antigravity'],
+    ['E3', 1, 1, 'implementation_failed', 'opencode'],
+    ['E1', 0, 2, 'x', 'opencode'],
+  ])
+  expect(list.map(w => w.model)).toEqual(['GPT-6.2 Sol', 'Gemini 4 Neon', 'm', 'm'])
+  const split = parseWorkerFailures([
+    run({ agent: 'Dev', delivery: 'E1', provider: 'opencode', model_id: 'opencode-go/deepseek-v4.1-flash', ok: false, failures: 1 }),
+    run({ agent: 'Dev', delivery: 'E1', provider: 'codex', model_id: 'gpt-6.2-sol', ok: false, failures: 1 }),
+  ].join('\n'))
+  expect(split.map(w => [w.provider, w.delivery])).toEqual([['codex', 'E1'], ['opencode', 'E1']])
+})
+
+test('workerModel: nomes legíveis de Codex e Google, sem repetir o effort', () => {
+  expect(workerModel('opencode-go/deepseek-v4.1-flash')).toBe('DeepSeek v4.1 Flash')
+  expect(workerModel('gpt-6.2-sol')).toBe('GPT-6.2 Sol')
+  expect(workerModel('gpt-6-luna')).toBe('GPT-6 Luna')
+  expect(workerModel('gemini-4-neon-medium')).toBe('Gemini 4 Neon')
+  expect(workerModel('gemini-4-carbon-high')).toBe('Gemini 4 Carbon')
+  expect(workerModel('gemini-4-neon')).toBe('Gemini 4 Neon')
+  expect(workerModel('outro-id')).toBe('outro-id')
+  expect(providerName('gemini')).toBe('antigravity')
+  expect(providerName(undefined)).toBe('opencode')
+})
+
+test('parseProviders e goUsageFrom: formato comum de provedores e cotas', () => {
+  const answer = parseProviders(JSON.stringify({
+    providers: [
+      providerRow('claude', 'Claude', { active: true, state: 'on' }),
+      providerRow('opencode', 'OpenCode', {
+        active: true, state: 'on',
+        usage: {
+          plan: 'plus',
+          windows: { '5h': { percent: 12, resetsAt: '2026-12-26T17:30:40Z' }, '7d': { percent: 40 } },
+          error: '',
+          tokens: { today: { tokens: 100, calls: 2 }, week: { tokens: 900, calls: 9 } },
+        },
+      }),
+    ],
+    error: '',
+  }))
+  expect(answer?.providers.map(p => p.name)).toEqual(['claude', 'opencode'])
+  expect(answer?.providers[1]?.usage?.windows?.['5h']).toEqual({ percent: 12, resetsAt: '2026-12-26T17:30:40Z' })
+  expect(answer?.providers[1]?.usage?.windows?.['7d']).toEqual({ percent: 40, resetsAt: '' })
+  const map = { opencode: answer!.providers[1]!.usage! }
+  // without all three windows the hover keeps the tokens only
+  expect(goUsageFrom(null, map)).toEqual({ today: { tokens: 100, calls: 2 }, week: { tokens: 900, calls: 9 } })
+  // with OpenCode off in the list, no hover
+  const off = parseProviders(providersJson([providerRow('opencode', 'OpenCode', { active: false, state: 'off' })]))?.providers ?? []
+  expect(goUsageFrom(off, map)).toBeNull()
+  const full = parseProviders(JSON.stringify({ providers: [providerRow('opencode', 'OpenCode', {
+    active: true, state: 'on',
+    usage: {
+      windows: { '5h': { percent: 1 }, '7d': { percent: 2 }, '30d': { percent: 3 } },
+      tokens: { today: { tokens: 1, calls: 1 }, week: { tokens: 2, calls: 2 } },
+    },
+  })] }))?.providers ?? []
+  expect(goUsageFrom(full, { opencode: full[0]!.usage! })?.quota?.['30d'].percent).toBe(3)
+  expect(parseProviders('não é json')).toBeNull()
 })

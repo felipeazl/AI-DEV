@@ -1,7 +1,7 @@
 // Pure reading of the AiDW artifacts: the prompt of a delegation, the agent's final JSON, the metrics file,
 // the review rounds and routing.toml. No `$`, so the tests run without the engine.
 
-import type { Delegation as MetricsRow, GoUsage, OrchestratorRow, OrchestratorStep, OrchestratorUsage, RunningAgent, WorkerFailure } from '../types'
+import type { Delegation as MetricsRow, GoQuota, GoUsage, OrchestratorRow, OrchestratorStep, OrchestratorUsage, ProviderInfo, ProviderState, ProviderUsage, ProviderWindows, RunningAgent, WorkerFailure } from '../types'
 import { t } from './i18n'
 import { TERM, fam } from './names'
 
@@ -209,10 +209,22 @@ export const LIVE_ANY = /^worker-live-/
 const LIVE_STALE_MS = 30_000
 const ACTION_MAX = 48
 
-/** `opencode-go/deepseek-v4.1-flash` → `DeepSeek v4.1 Flash`; any other id, as it is. */
+/** `opencode`, `codex` or `antigravity` (accepting `gemini`); absent or empty is `opencode`. */
+export function providerName(raw: unknown): string {
+  const p = String(raw ?? '').trim().toLowerCase()
+  if (!p) return 'opencode'
+  return p === 'gemini' ? 'antigravity' : p
+}
+
+/** `opencode-go/deepseek-v4.1-flash` → `DeepSeek v4.1 Flash`; `gpt-6.2-sol` → `GPT-6.2 Sol`; `gemini-4-neon-medium` → `Gemini 4 Neon`; any other id, as it is. */
 export function workerModel(id: string): string {
   const m = /deepseek-(v[\d.]+)-(\w+)/i.exec(id)
-  return m ? `DeepSeek ${m[1]} ${cap(m[2]!)}` : id
+  if (m) return `DeepSeek ${m[1]} ${cap(m[2]!)}`
+  const g = /(?:^|\/)gpt-([\d.]+)-([a-z]+)/i.exec(id)
+  if (g) return `GPT-${g[1]} ${cap(g[2]!)}`
+  const gem = /(?:^|\/)gemini-([\d.]+)-([a-z]+)(?:-(?:low|medium|high|xhigh|max))?/i.exec(id)
+  if (gem) return `Gemini ${gem[1]} ${cap(gem[2]!)}`
+  return id
 }
 
 const VERBS = { edit: 'worker.edit', read: 'worker.read', search: 'worker.search', shell: 'worker.shell', web: 'worker.web' } as const
@@ -240,6 +252,7 @@ export function parseLive(name: string, text: string, now: number, clean: (s: st
     display: String(d.display ?? d.agent ?? ''),
     label: String(d.label ?? ''),
     since: d.started_ms,
+    provider: providerName(d.provider),
     model: workerModel(String(d.model_id ?? '')),
     effort: String(d.effort ?? ''),
     ...(Number(d.tokens) > 0 ? { tokens: Number(d.tokens) } : {}),
@@ -247,19 +260,83 @@ export function parseLive(name: string, text: string, now: number, clean: (s: st
   }
 }
 
-/** The last JSON line of `aidw.py workers --usage`; null when there is nothing to show. */
-export function parseGoUsage(stdout: string): GoUsage | null {
+/** The last JSON line of an `aidw.py providers` answer (list, action or usage); null when it is not valid. */
+export function parseProviders(stdout: string): { providers: ProviderInfo[]; error: string } | null {
   const line = stdout.split(/\r?\n/).reverse().find(l => l.trimStart().startsWith('{'))
   try {
-    const d = JSON.parse(line ?? '{}') as Partial<GoUsage>
-    const ok = [d.today, d.week].every(u => typeof u?.tokens === 'number' && typeof u.calls === 'number')
-    if (!ok) return null
-    const { quota, ...use } = d as GoUsage
-    const whole = (['5h', '7d', '30d'] as const).every(k => typeof quota?.[k]?.percent === 'number')
-    return quota && whole ? { ...use, quota } : use
+    const d = JSON.parse(line ?? '') as { providers?: unknown; error?: unknown }
+    if (!d || typeof d !== 'object' || !Array.isArray(d.providers)) return null
+    const providers: ProviderInfo[] = []
+    for (const raw of d.providers) {
+      if (!raw || typeof raw !== 'object') continue
+      const r = raw as Record<string, unknown>
+      const name = String(r.name ?? '')
+      if (!name) continue
+      const usage = r.usage && typeof r.usage === 'object' ? parseProviderUsage(r.usage as Record<string, unknown>) : null
+      const state = String(r.state ?? 'off')
+      providers.push({
+        name,
+        label: String(r.label ?? name),
+        active: r.active === true,
+        state: (state === 'on' || state === 'off' || state === 'not_installed' || state === 'blocked' ? state : 'off') as ProviderState,
+        reason: String(r.reason ?? ''),
+        ...(usage ? { usage } : {}),
+      })
+    }
+    return { providers, error: String(d.error ?? '') }
   } catch {
     return null
   }
+}
+
+function parseProviderUsage(raw: Record<string, unknown>): ProviderUsage {
+  const out: ProviderUsage = {}
+  if (typeof raw.plan === 'string' && raw.plan) out.plan = raw.plan
+  if (typeof raw.error === 'string' && raw.error) out.error = raw.error
+  const windows: ProviderWindows = {}
+  const list = raw.windows && typeof raw.windows === 'object' ? (raw.windows as Record<string, unknown>) : {}
+  for (const key of ['5h', '7d', '30d'] as const) {
+    const item = list[key]
+    if (!item || typeof item !== 'object') continue
+    const w = item as Record<string, unknown>
+    const percent = Number(w.percent)
+    if (!Number.isFinite(percent)) continue
+    windows[key] = { percent, resetsAt: String(w.resetsAt ?? w.resets_at ?? '') }
+  }
+  if (Object.keys(windows).length) out.windows = windows
+  const tokens = raw.tokens && typeof raw.tokens === 'object' ? (raw.tokens as Record<string, unknown>) : null
+  const use = (value: unknown) => {
+    if (!value || typeof value !== 'object') return null
+    const v = value as Record<string, unknown>
+    const t = Number(v.tokens)
+    const c = Number(v.calls)
+    return Number.isFinite(t) && Number.isFinite(c) ? { tokens: t, calls: c } : null
+  }
+  const today = use(tokens?.today)
+  const week = use(tokens?.week)
+  if (today && week) out.tokens = { today, week }
+  return out
+}
+
+/** The hover card's OpenCode data, from the same `providers --usage` answer; null unless OpenCode is on. */
+export function goUsageFrom(providers: ProviderInfo[] | null, usage: Record<string, ProviderUsage> | null): GoUsage | null {
+  if (providers) {
+    const open = providers.find(p => p.name === 'opencode')
+    if (!open || !open.active || open.state !== 'on') return null
+  }
+  const u = usage?.opencode
+  const tokens = u?.tokens
+  if (!tokens) return null
+  const windows = u?.windows ?? {}
+  const whole = (['5h', '7d', '30d'] as const).every(k => windows[k] && Number.isFinite(windows[k]!.percent))
+  const quota: GoQuota | undefined = whole
+    ? {
+        '5h': { percent: windows['5h']!.percent, resetsAt: windows['5h']!.resetsAt },
+        '7d': { percent: windows['7d']!.percent, resetsAt: windows['7d']!.resetsAt },
+        '30d': { percent: windows['30d']!.percent, resetsAt: windows['30d']!.resetsAt },
+      }
+    : undefined
+  return { today: tokens.today, week: tokens.week, ...(quota ? { quota } : {}) }
 }
 
 /** The CLI workers that failed, by agent and delivery, latest first (`worker-runs.jsonl`). */
@@ -275,13 +352,15 @@ export function parseWorkerFailures(text: string): WorkerFailure[] {
     if (!r || typeof r !== 'object') continue
     const agent = String(r.agent ?? r.role ?? '')
     const delivery = String(r.delivery ?? '')
-    const key = `${agent}|${delivery}`
+    const provider = providerName(r.provider)
+    const key = `${provider}|${agent}|${delivery}`
     const old = groups.get(key)
     groups.delete(key)
     groups.set(key, {
       agent,
       delivery,
       model: workerModel(String(r.model_id ?? '')),
+      provider,
       failures: Number(r.failures ?? (r.ok ? 0 : 1)),
       limit: Number(r.limit ?? 2),
       runs: (old?.runs ?? 0) + 1,

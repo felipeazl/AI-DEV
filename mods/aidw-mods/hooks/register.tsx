@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { BuiltinToolResults, EngineInterface, Register, SessionContextUsage, SessionRateLimit, Timer, TurnUsage } from 'claude-code'
 
-import type { Pending, ReviewFilter, RunningAgent, Snapshot, TokenUsage } from '../types'
+import type { Pending, ProviderInfo, ProviderUsage, ReviewFilter, RunningAgent, Snapshot, TokenUsage } from '../types'
 import {
   IDLE_MIN,
   IDLE_MS,
@@ -9,10 +9,11 @@ import {
   LIVE_FILE,
   agentSpec,
   demandSetId,
+  goUsageFrom,
   labelFor,
   parseDelegation,
-  parseGoUsage,
   parseLive,
+  parseProviders,
   parseState,
 } from './aidw'
 import type { AgentDef } from './aidw'
@@ -23,7 +24,7 @@ import { DIR_NAME } from './names'
 import type { RouteDecision, Runtime } from './guards'
 import { redact, redactValue } from './secrets'
 import { buildSnapshot, stateNote, wanted } from './snapshot'
-import { Band, Panel, pendingCount, tabHasData, viewFor, viewTitle, visibleTabs } from './views'
+import { Band, Panel, Providers, pendingCount, tabHasData, viewFor, viewTitle, visibleTabs } from './views'
 import type { Actions, BandNav, UI, View } from './views'
 
 // Session state (what the screen reads lives in $.state; a module reload does not lose it).
@@ -42,7 +43,10 @@ const tabs = atom({ plugin: 'aidw-mods', key: 'tabs' } as const, {})
 const tick = atom({ plugin: 'aidw-mods', key: 'tick' } as const, 0)
 const reviewRound = atom({ plugin: 'aidw-mods', key: 'reviewRound' } as const, 0)
 const usage = atom({ plugin: 'aidw-mods', key: 'usage' } as const, null)
-const goUsage = atom({ plugin: 'aidw-mods', key: 'goUsage' } as const, null)
+const providers = atom({ plugin: 'aidw-mods', key: 'providers' } as const, null)
+const providersUsage = atom({ plugin: 'aidw-mods', key: 'providersUsage' } as const, null)
+const providersBusy = atom({ plugin: 'aidw-mods', key: 'providersBusy' } as const, {})
+const providersErrors = atom({ plugin: 'aidw-mods', key: 'providersErrors' } as const, {})
 // The largest context seen since your last message: with the live strip, `usage` already shows the context after
 // compaction when the message arrives; the drop is measured against this peak (2026-11-04).
 const contextPeak = atom({ plugin: 'aidw-mods', key: 'contextPeak' } as const, 0)
@@ -55,7 +59,7 @@ const expanded = atom({ plugin: 'aidw-mods', key: 'expanded' } as const, {})
 
 // One pane per panel (panel v4), opened by the strip button or the command, never by itself.
 const COMPACTED_FROM = 40_000
-const PANE: Record<View, string> = { general: 'aidw-general', metrics: 'aidw-metrics', decide: 'aidw-decide' }
+const PANE: Record<View, string> = { general: 'aidw-general', metrics: 'aidw-metrics', decide: 'aidw-decide', providers: 'aidw-providers' }
 // Steps at which a test adjustment may be applied (or should already be gone).
 const MARK_STEPS = new Set(['TEST', 'TEST_ADJUST', 'MANUAL_TEST', 'PR', 'REVIEW', 'FINAL_REVIEW'])
 const CODE_FILE = /\.(cs|ts|tsx|js|jsx|mjs|vue|py|java|kt|go|rs|cpp|c|h|vb|sql|xaml|cshtml|razor|html|scss|css)$/i
@@ -229,18 +233,162 @@ async function watchWorkers($: EngineInterface, dir: string, entries: readonly {
   if (JSON.stringify(live) !== JSON.stringify(await read($, workers))) await update($, workers, () => live)
 }
 
-const GO_USAGE_MS = 5 * 60_000
-let goUsageAt = -Infinity
+const PROVIDERS_LIST_MS = 5_000
+const PROVIDERS_USAGE_MS = 5 * 60_000
+// More than two beats of the 5 s clock: one late beat must not stop the refresh of an open panel.
+const PROVIDERS_OPEN_MS = 12_000
+let providersPaneAt = -Infinity
+let providersAt = -Infinity
+let providersUsageAt = -Infinity
+let providersVersion = 0
+let providersFetch: Promise<void> | null = null
+let providersKick: Timer | null = null
+let quotaRunning = false
+let quotaAgain = false
+const providerLock = new Set<string>()
 
-/** OpenCode Go's use for the strip's hover, every 5 min: the command takes some seconds, so nothing waits for it. */
-async function watchGoUsage($: EngineInterface): Promise<void> {
+const stripUsage = (list: ProviderInfo[]) => list.map(({ usage: _, ...rest }) => rest)
+
+/** Re-reads the provider list (`providers --json`); concurrent callers share the same call. */
+async function readProviders($: EngineInterface): Promise<void> {
+  if (!providersFetch) {
+    providersFetch = (async () => {
+      providersAt = await $.clock.now()
+      const ran = await $.process.run([python, `${root}/aidw.py`, 'providers', '--json'], { cwd: root, timeoutMs: 60_000 }).catch(() => null)
+      if (!ran) return
+      const parsed = parseProviders(ran.stdout)
+      if (!parsed) return
+      const next = stripUsage(parsed.providers)
+      providersVersion += 1
+      if (JSON.stringify(next) !== JSON.stringify(await read($, providers))) await update($, providers, () => next)
+    })().finally(() => { providersFetch = null })
+  }
+  return providersFetch
+}
+
+/** Asks for the quotas (`providers --usage --json`) without awaiting; never two at the same time. */
+function requestProviderUsage($: EngineInterface, now: number, force = false): void {
+  if (!force && now - providersUsageAt < PROVIDERS_USAGE_MS) return
+  providersUsageAt = now
+  void runProviderUsage($)
+}
+
+async function runProviderUsage($: EngineInterface): Promise<void> {
+  if (quotaRunning) {
+    quotaAgain = true
+    return
+  }
+  quotaRunning = true
+  const version = providersVersion
+  try {
+    const ran = await $.process.run([python, `${root}/aidw.py`, 'providers', '--usage', '--json'], { cwd: root, timeoutMs: 60_000 }).catch(() => null)
+    if (!ran) return
+    const parsed = parseProviders(ran.stdout)
+    if (!parsed) return
+    const next: Record<string, ProviderUsage> = {}
+    for (const p of parsed.providers) if (p.usage) next[p.name] = p.usage
+    if (JSON.stringify(next) !== JSON.stringify(await read($, providersUsage))) await update($, providersUsage, () => next)
+    // the answer carries the same list: merge it so a provider changed by another chat shows up (unless the list changed meanwhile)
+    const current = await read($, providers)
+    if (current && version === providersVersion) {
+      const fresh = new Map(parsed.providers.map(p => [p.name, p]))
+      const merged = current.map(p => (fresh.has(p.name) ? stripUsage([fresh.get(p.name)!])[0]! : p))
+      for (const p of parsed.providers) if (!current.some(c => c.name === p.name)) merged.push(stripUsage([p])[0]!)
+      if (JSON.stringify(merged) !== JSON.stringify(current)) {
+        providersVersion += 1
+        await update($, providers, () => merged)
+      }
+    }
+  } finally {
+    quotaRunning = false
+    if (quotaAgain) {
+      quotaAgain = false
+      void runProviderUsage($)
+    }
+  }
+}
+
+/** The provider list and quotas: list every 5 s while the panel draws; quotas every 5 min (and for the hover while on). */
+async function watchProviders($: EngineInterface): Promise<void> {
   const now = await $.clock.now()
-  if (now - goUsageAt < GO_USAGE_MS || !(await read($, active))) return
-  goUsageAt = now
-  const ran = await $.process.run([python, `${root}/aidw.py`, 'workers', '--usage'], { cwd: root, timeoutMs: 60_000 }).catch(() => null)
-  if (!ran) return
-  const next = parseGoUsage(ran.stdout)
-  if (JSON.stringify(next) !== JSON.stringify(await read($, goUsage))) await update($, goUsage, () => next)
+  const open = now - providersPaneAt <= PROVIDERS_OPEN_MS
+  if (open) {
+    await update($, tick, n => n + 1)
+    if (now - providersAt >= PROVIDERS_LIST_MS) void readProviders($)
+  }
+  if (now - providersUsageAt >= PROVIDERS_USAGE_MS && (open || (await read($, active)))) requestProviderUsage($, now)
+}
+
+/** Turns a provider on or off without going through the chat; one command per provider at a time. */
+async function toggleProvider($: EngineInterface, name: string, enable: boolean): Promise<void> {
+  if (providerLock.has(name)) return
+  providerLock.add(name)
+  await update($, providersBusy, m => ({ ...m, [name]: true }))
+  await update($, providersErrors, m => {
+    if (!(name in m)) return m
+    const rest = { ...m }
+    delete rest[name]
+    return rest
+  })
+  try {
+    const ran = await $.process.run(
+      [python, `${root}/aidw.py`, 'providers', enable ? 'on' : 'off', name, '--json'],
+      { cwd: root, timeoutMs: 60_000 },
+    ).catch(() => null)
+    const parsed = ran ? parseProviders(ran.stdout) : null
+    if (parsed && parsed.providers.length) {
+      const next = stripUsage(parsed.providers)
+      providersVersion += 1
+      if (JSON.stringify(next) !== JSON.stringify(await read($, providers))) await update($, providers, () => next)
+      providersAt = await $.clock.now()
+    }
+    const failure = !ran || !parsed
+      ? t('providers.actionFailed')
+      : (ran.exitCode !== 0 || parsed.error ? (parsed.error || t('providers.actionFailed')) : '')
+    if (failure) {
+      const message = redact(failure).text
+      await update($, providersErrors, m => ({ ...m, [name]: message }))
+    } else if (enable) {
+      requestProviderUsage($, await $.clock.now(), true)
+    } else {
+      await update($, providersUsage, map => {
+        if (!map || !(name in map)) return map
+        const rest = { ...map }
+        delete rest[name]
+        return rest
+      })
+    }
+  } finally {
+    providerLock.delete(name)
+    await update($, providersBusy, m => {
+      if (!(name in m)) return m
+      const rest = { ...m }
+      delete rest[name]
+      return rest
+    })
+  }
+}
+
+/** The refresh button of the Providers panel: clears the errors, re-reads the list and asks for the quotas. */
+async function refreshProvidersPanel($: EngineInterface): Promise<void> {
+  await update($, providersErrors, () => ({}))
+  const now = await $.clock.now()
+  providersAt = -Infinity
+  await readProviders($)
+  requestProviderUsage($, now, true)
+}
+
+/** The draw itself cannot write state: the reads it sees due run in the next clock event (minimum interval). */
+function kickProviders($: EngineInterface): void {
+  if (providersKick) return
+  providersKick = $.clock.after(0, () => {
+    providersKick = null
+    void (async () => {
+      const now = await $.clock.now()
+      if (providersAt < 0 || now - providersAt >= PROVIDERS_LIST_MS) await readProviders($)
+      if (now - providersUsageAt >= PROVIDERS_USAGE_MS) requestProviderUsage($, now)
+    })()
+  })
 }
 
 /** Every agent at work: Claude's subagents and the CLI workers. */
@@ -384,21 +532,34 @@ async function panelOn($: EngineInterface): Promise<boolean> {
 
 /** Opens a panel; returns the reason when it did not fit in the window. */
 async function openPanel($: EngineInterface, view: View): Promise<string | null> {
+  if (view === 'providers') {
+    // the panel is of the machine: every opening reads the list and refreshes the quotas
+    providersAt = -Infinity
+    await update($, tick, n => n + 1)
+  }
   const s = await read($, snap)
   const opened = await $.ui.open({ id: PANE[view], title: `AiDW · ${viewTitle(view, s?.kind ?? 'development')}` })
+  if (view === 'providers' && opened.isPlaced) {
+    const now = await $.clock.now()
+    void readProviders($)
+    if (!quotaRunning) requestProviderUsage($, now, true) // the first draw may have asked already
+  }
   return opened.isPlaced ? null : (opened.reason ?? t('msg.noRoom'))
 }
 
-/** `/panel [tab]`, `/metrics`, `/review-tests`: opens the panel (and the requested tab) and says what happened. */
+/** `/panel [tab]`, `/metrics`, `/providers`, `/review-tests`: opens the panel (and the requested tab) and says what happened. */
 async function openFromCommand($: EngineInterface, arg: string): Promise<{ text: string }> {
   await loadLanguage($)
   if (!(await panelOn($))) return { text: t('msg.panelOff') }
   const s = await read($, snap)
-  if (!s) return { text: t('msg.noDemand') }
-  const { view, tab } = viewFor(s.kind, arg.trim().toLowerCase())
+  const { view, tab } = viewFor(s?.kind ?? 'development', arg.trim().toLowerCase())
+  if (view !== 'providers' && !s) return { text: t('msg.noDemand') }
   if (tab) await update($, tabs, x => ({ ...x, [view]: tab }))
   const missing = await openPanel($, view)
-  return { text: missing ? t('msg.panelNoRoom', { why: missing }) : t('msg.panelOpened', { view: viewTitle(view, s.kind), id: s.id }) }
+  if (view === 'providers' && !missing) await readProviders($)
+  const title = viewTitle(view, s?.kind ?? 'development')
+  if (missing) return { text: t('msg.panelNoRoom', { why: missing }) }
+  return { text: view === 'providers' ? t('msg.panelOpenedMachine', { view: title }) : t('msg.panelOpened', { view: title, id: s?.id ?? '' }) }
 }
 
 /** `aidw.py demand set <id> --step X`: the step changed (or the demand is another one). */
@@ -592,7 +753,16 @@ async function tickRunning($: EngineInterface): Promise<void> {
 export const register: Register = (on, options) => {
   root = norm(String(options.aidwRoot ?? 'C:/AiDW'))
   python = String(options.python ?? 'python')
-  goUsageAt = -Infinity
+  providersPaneAt = -Infinity
+  providersAt = -Infinity
+  providersUsageAt = -Infinity
+  providersVersion = 0
+  providersFetch = null
+  providersKick?.cancel()
+  providersKick = null
+  quotaRunning = false
+  quotaAgain = false
+  providerLock.clear()
 
   on('session.start', async ($, e, next) => {
     await loadLanguage($, true)
@@ -604,6 +774,7 @@ export const register: Register = (on, options) => {
         ? [
             { name: 'panel', description: t('cmd.panel'), argumentHint: t('cmd.panelArg') },
             { name: 'metrics', description: t('cmd.metrics') },
+            { name: 'providers', description: t('cmd.providers') },
             { name: 'review-tests', description: t('cmd.reviewTests') },
           ]
         : []),
@@ -616,7 +787,7 @@ export const register: Register = (on, options) => {
     $.clock.every(5_000, () => {
       void tickRunning($)
       void watchSession($)
-      void watchGoUsage($)
+      void watchProviders($)
     })
     return next(e)
   })
@@ -645,6 +816,7 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: 'panel' }, ($, e) => openFromCommand($, e.args))
   on('command.run', { command: 'metrics' }, $ => openFromCommand($, 'metrics'))
+  on('command.run', { command: 'providers' }, $ => openFromCommand($, 'providers'))
   on('command.run', { command: 'review-tests' }, $ => openFromCommand($, 'decide'))
 
   // Delegation locks and metric recording.
@@ -836,17 +1008,44 @@ export const register: Register = (on, options) => {
         }
       : undefined
     return Band(ui, s, await atWork($), await read($, usage), await $.clock.now(), nav,
-      { columns: e.props.bodyColumns ?? 0, rows: e.props.maxRows ?? 0 }, await read($, goUsage))
+      { columns: e.props.bodyColumns ?? 0, rows: e.props.maxRows ?? 0 },
+      goUsageFrom(await read($, providers), await read($, providersUsage)))
   })
 
   for (const view of Object.keys(PANE) as View[]) on('ui.render', { component: 'Pane', requestId: PANE[view] }, async ($, e) => {
     const ui = $.ui.resolve(e) as unknown as UI
-    const s = await read($, snap)
     await loadLanguage($)
     if (!(await panelOn($))) {
       const { Text } = ui
       return <Text dimColor>{t('msg.paneOff')}</Text>
     }
+    if (view === 'providers') {
+      await read($, tick)
+      const now = await $.clock.now()
+      // the panel has no close event: the last draw marks it open; the clock re-reads while it is fresh
+      providersPaneAt = now
+      if (providersAt < 0 || now - providersAt >= PROVIDERS_LIST_MS || now - providersUsageAt >= PROVIDERS_USAGE_MS) kickProviders($)
+      const act: Actions = {
+        tab: () => undefined,
+        refresh: () => void refreshProvidersPanel($),
+        reviewFile: () => undefined,
+        decisionTab: () => undefined,
+        toggleFilter: () => undefined,
+        toggleFilters: () => undefined,
+        expand: () => undefined,
+        toggleProvider: (name, enable) => void toggleProvider($, name, enable),
+      }
+      return Providers(ui, {
+        providers: await read($, providers),
+        usage: await read($, providersUsage),
+        claude: await read($, usage),
+        busy: await read($, providersBusy),
+        errors: await read($, providersErrors),
+        now,
+        surface: e.surface,
+      }, act)
+    }
+    const s = await read($, snap)
     if (!s) {
       const { Text } = ui
       return <Text dimColor>{t('msg.paneNoDemand')}</Text>
@@ -862,6 +1061,7 @@ export const register: Register = (on, options) => {
       toggleFilter: (kind, value) => void update($, reviewFilter, f => ({ ...f, [kind]: toggle(f[kind], value) })),
       toggleFilters: () => void update($, reviewFilter, f => ({ ...f, open: !f.open })),
       expand: key => void update($, expanded, x => ({ ...x, [key]: !x[key] })),
+      toggleProvider: (name, enable) => void toggleProvider($, name, enable),
     }
     return Panel(
       ui,
