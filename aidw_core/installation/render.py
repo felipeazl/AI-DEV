@@ -173,6 +173,9 @@ def build_plugin(cfg: dict, catalog: dict, rep: Report) -> dict | None:
         "UserPromptSubmit": [{"hooks": [{"type": "command", "command": f'python "{GUARD_SCRIPT.as_posix()}"'}]}],
         "SessionStart": [{"matcher": "startup|compact|resume",
                           "hooks": [{"type": "command", "command": f'python "{GUARD_SCRIPT.as_posix()}"'}]}],
+        "StopFailure": [{"matcher": "rate_limit|billing_error|server_error",
+                         "hooks": [{"type": "command", "command": f'python "{GUARD_SCRIPT.as_posix()}"'}]}],
+        "PreCompact": [{"hooks": [{"type": "command", "command": f'python "{GUARD_SCRIPT.as_posix()}"'}]}],
         "WorktreeCreate": [{"hooks": [{"type": "command", "command": f"{py} worktree hook-create"}]}],
         "WorktreeRemove": [{"hooks": [{"type": "command", "command": f"{py} worktree hook-remove"}]}],
     }}, indent=2, ensure_ascii=False) + "\n")
