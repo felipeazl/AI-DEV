@@ -96,17 +96,25 @@ def t3_demand_steps(aidw: str) -> str:
 
 DEEPSEEK_WORK = """### Working with DeepSeek CLI workers
 
-Only when `route` answers `cli`. A worker costs very little and this chat costs a lot: spend the chat on thinking,
-architecture and review, and the workers on everything else. These rules replace "each agent runs once".
+Only when `route` answers `cli`. The chat owns architecture and review. Workers handle delegated execution.
+These rules replace "each agent runs once".
 
-- **Use as many workers as the work asks for**, with no fixed number: every one needs its own question or delivery and
-  a clear end. Do not sweep code, write code, gather data or write documents here when a worker can.
-- **Explore wide first:** split the unknowns (one system, flow, contract or hypothesis each) and run the explorers in
-  parallel. Send a second one, blind to the first, on what the plan depends on most; when they disagree, open the code
-  yourself. More rounds are free to ask for: a gap in a report is a reason.
-- **Brief them fully.** Flash does what is written: the goal, `file:line`, the exact change, the criteria it covers, an
-  example in the code to follow, what not to touch, the ready build/test command and what the answer must contain
-  (short, with `file:line`). A result that came out wrong is first a brief to fix, then a retry.
+- **Delegate:** use as many workers as the work needs, each with a question or delivery and a clear end. Delegate code,
+  data and documentation. Split unknowns by system, flow, contract or hypothesis and explore in parallel. Send a blind
+  second explorer on the plan's most important dependency; verify disagreements in code and ask another round for gaps.
+- **Brief them fully:** give the goal, `file:line`, exact change, criteria, example to follow, exclusions, build/test
+  command and concise evidence required. Avoid copying whole files or logs. Fix a bad brief before retrying.
+  For the OpenCode CLI, when all relevant system IDs are known, put `AiDW-Systems: id1, id2` as the first line of
+  the task file, using actual context IDs. Omit it when unsure. Detailed system context then includes those systems and
+  their transitive dependencies. The short index and permissions are unchanged.
+  In the same initial metadata block, use `AiDW-MCP: none` for self-contained work with no MCP, or list actual
+  role-authorized server IDs as `AiDW-MCP: context7, playwright`. Include all tools required by the task or policy.
+  Omit the line when unsure. Invalid, duplicate or unauthorized selections expose no MCP servers. References remain
+  on demand. A contract validation error requires correction before acceptance.
+  For headless Claude CLI, only explicit `AiDW-MCP: none` disables MCP loading via `--strict-mcp-config`.
+  Named lists do not change Claude CLI loading; native Claude chat is unaffected.
+  When a patch is needed, give its path. In the coder's JSON, `tests` lists changed test files, `commands` lists
+  executed commands, `validation.tests` records the result, and `diff_file` is empty if no requested patch was produced.
 - **Parallel:** a different `--delivery` for each coder and a different `--label` for each run. One coder at a time per
   worktree; coders in different repositories run together. A read-only worker (explorer, documenter, qa)
   next to a running coder gets `--worktree <the repository's main checkout>`, never the coder's worktree: its guard
@@ -126,17 +134,25 @@ def cross_provider_delegation_section(global_mode: bool = False) -> str:
         "### Host routing", "",
         "Always run route before delegation. Its method overrides native instructions. For inline, execute the role "
         "in this chat. For cli, use the native host folder workflow and run "
-        f"`{cmd} delegate --provider opencode --agent <role> --task <task.md> --demand <dir> --worktree <path> "
+        f"`{cmd} delegate --provider <route.provider> --agent <role> --task <task.md> --demand <dir> --worktree <path> "
         "[--delivery E1]` in the background (it takes minutes); it records the metrics itself, so do not run `record`. "
         "Pass `--delivery` whenever the route had one. "
         "The chat plans, reviews, defines QA criteria and guides manual QA. Workers only receive approved tasks. "
         "CLI workers have the documentation and browser servers of their role (Context7; Playwright and Chrome DevTools "
         "for the coder and the qa, headless and with nobody signed in): the coder checks its own screen and the qa runs "
         "the automated UI steps. The board, Figma and screens that need the user's login stay in this chat: put in the "
-        "task what the worker needs from them. They have no web search: `route --role researcher` answers `native`, a "
-        "Claude agent on a cheaper model, so call it as a subagent. Commit, "
+        "task what the worker needs from them. They have no web search: when Antigravity is on, `route --role "
+        "researcher` uses it (`cli`, `--provider <route.provider>`) and you check that each source is the original "
+        "page; off, it answers `native`, a Claude agent on a cheaper model, so call it as a subagent. Commit, "
         "push and whatever the policies ask or deny are blocked for them (`denials` in the result): take the "
         "proposal to the user. "
+        "Second opinion: only when `aidw.py providers --json` shows codex on and the delivery's level is standard or "
+        "complex; once per delivery, on the first round, in parallel with your own review, never on fixes. Route it "
+        "with `route --role reviewer --second-opinion`, run it read-only with `delegate --second-opinion --provider "
+        "<route.provider> --agent reviewer --task <task.md> --demand <dir> --worktree <the delivery's worktree>` (no "
+        "coder running there); the task gives the plan, the delivery and the diff file. Its findings are leads: open "
+        "the code, confirm or discard each one, and only confirmed ones enter the review file, marked as coming from "
+        "Codex. "
         "Workers start on DeepSeek Flash High; after consecutive failures on the same delivery (a run in error or "
         "without a valid result, or work you sent back) `route` moves to DeepSeek Flash Max by itself. So route again "
         "before every run, with the same `--delivery`, and use `--kind fix` whenever you send work back. When `route` "
@@ -151,8 +167,10 @@ def cross_provider_delegation_section(global_mode: bool = False) -> str:
         "target.providerInstanceId=route.t3_provider and target.model=route.model_id. When effort is supplied set "
         "target.options[route.effort_option]=route.effort; otherwise omit options.",
         "", DEEPSEEK_WORK, "",
-        "When capabilities or DeepSeek Flash High are unavailable, stop and report the error; never "
-        "silently switch providers.",
+        "When capabilities or DeepSeek Flash High are unavailable, stop and report the error. On a quota or login "
+        "failure: for the researcher run `route --role researcher --without antigravity` and continue, telling the "
+        "user; for the second opinion skip it and say so; for OpenCode stop and tell the user. Never swap providers "
+        "silently.",
         f"For read-only roles run `{cmd} guard snapshot --worktree <wt> --demand <demand dir>` before and "
         f"`{cmd} guard check --worktree <wt> --demand <demand dir>` after delegation. If changed, stop for "
         "HUMAN_APPROVAL and show the diff.",

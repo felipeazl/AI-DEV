@@ -83,7 +83,8 @@ outside the demand) before the plan. Until then, tell each agent that reads thos
    confidence that code and KB alone cannot settle (external APIs, library/framework versions, runtime/OS behavior,
    standards or docs outside the repo), delegate only those open questions to {{agent:researcher}}
    (`research-<topic>.md`, routed with `route --role researcher`; never include secrets or private context names in
-   external search questions). Do not call it when the explorer already has high confidence.
+   external search questions). When routed to Antigravity (`cli`), delegate with `--provider <route.provider>` and
+   check that each source is the original page. Do not call it when the explorer already has high confidence.
 3. **Plan** (`PLAN`) — the current chat when routed inline, otherwise a fresh {{agent:planner}}, uses the summary and exploration reports to write `plan-<id>.md`:
    spec-driven, short, self-contained, with the card's `CA`/`RN` and the deliveries `E1…`. `plan_needs_exploration` →
    the explorer answers its `explore` questions, then resume planning under the same host rule. Only `open_questions` reach the user.
@@ -113,6 +114,14 @@ outside the demand) before the plan. Until then, tell each agent that reads thos
    verify it (skill `verify-premise`); your recommendation has high confidence too (policy *Confidence*). The review's
    *Not confirmed* items are listed apart, after the findings, and are not triaged: one more round only when the user
    asks for it, naming the evidence sought. Record the decisions in `triage-<id>-r<N>.md` (`| ID | Decision | Reason |`).
+   **Second opinion:** only when `aidw.py providers --json` shows codex on and the delivery's level is standard or
+   complex; once per delivery, on the first round, in parallel with your own review, never on fixes. Route it with
+   `route --role reviewer --second-opinion`, run it read-only with `delegate --second-opinion --provider
+   <route.provider> --agent reviewer` and `--worktree` the delivery's worktree (no coder running there); the task gives
+   the plan, the delivery and the diff file. Its findings are leads: open the code, confirm or discard each one, and
+   only confirmed ones enter the review file, marked as coming from Codex. On a quota or login failure: for the
+   researcher run `route --role researcher --without antigravity` and continue, telling the user; for the second
+   opinion skip it and say so; for OpenCode stop and tell the user. Never swap providers silently.
    Kept findings → a coder fixes them (`route --role coder --kind fix`), then the chat when routed inline or a fresh delegated reviewer rechecks the
    fixes (`route --role reviewer --round <N>`). No finding left to decide → `USER_REVIEW`. There is no round limit.
 7. **User review** (`USER_REVIEW`) — the user reviews the code (the diff in the app's Changes). A change they ask for

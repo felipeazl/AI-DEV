@@ -11,6 +11,8 @@ import json
 from datetime import datetime
 import argparse
 from aidw_core.execution.opencode import run_opencode
+from aidw_core.execution.contracts import contract_error
+from aidw_core.execution.task_headers import task_headers
 from aidw_core.execution.live import (
     LiveRun, agy_tokens, antigravity_live_event, codex_live_event, run_streaming,
 )
@@ -207,6 +209,14 @@ def build_claude_cmd(a: dict, role: str, model: dict, effort: str, prompt: str, 
         cmd += ["--effort", effort]
     if role in READ_ONLY_ROLES:
         cmd += ["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"]
+    task_path = getattr(args, "task", None)
+    if task_path:
+        try:
+            headers = task_headers(Path(task_path).read_text(encoding="utf-8"))
+        except (OSError, UnicodeError):
+            headers = {}
+        if headers.get("AiDW-MCP") == ["AiDW-MCP: none"]:
+            cmd.append("--strict-mcp-config")
     return cmd, prompt, None
 
 
@@ -498,7 +508,13 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         rep.error(f"agent {args.agent!r} does not exist, is disabled or is the orchestrator (valid: {valid})")
     task, demand = Path(args.task).resolve(), Path(args.demand).resolve()
     delivery = getattr(args, "delivery", None) or ""
-    active_route = route_for(demand, role, delivery) if role else {}
+    second_opinion = bool(getattr(args, "second_opinion", False))
+    if second_opinion and role != "reviewer":
+        rep.error("--second-opinion is only for the reviewer role")
+    route_role = "reviewer:second-opinion" if second_opinion else role
+    active_route = route_for(demand, route_role, delivery) if role else {}
+    if second_opinion and role == "reviewer" and not active_route:
+        rep.error("Run route --role reviewer --second-opinion for this delivery first")
     requested_provider = (getattr(args, "provider", None) or active_route.get("provider")
                           or cfg["provider"]["name"]).strip().lower()
     provider = provider_key(requested_provider)
@@ -566,7 +582,8 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
 
     shown = {**a, "model": model}
     head = header(shown, effort)
-    label = args.label or task.stem
+    label = args.label or (task.stem + ("-codex" if second_opinion else ""))
+    args.label = label
     effort_txt = f"effort **{effort}**" if effort else "no effort setting"
     wt_path = Path(args.worktree).resolve() if getattr(args, "worktree", None) else None
     wt_line = f" Worktree: `{wt_path.as_posix()}`." if wt_path else ""
@@ -595,14 +612,18 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         if use_guard:
             snapshot_file(demand, guard_label, wt_path).unlink(missing_ok=True)
         output = final_json(res["text"]) if "text" in res else None
+        expected_delivery = (delivery or active_route.get("delivery") or "").strip().upper()
+        invalid = (contract_error(role, output, expected_delivery) if "text" in res and res["ok"]
+                   and not (guard_res and guard_res.get("changed")) else "")
         if provider in ("opencode", "codex", "gemini"):  # OpenCode escalation and the providers' failures panel
-            state = (output or {}).get("state")
+            state = ("implementation_failed" if role == "coder" else "environment_blocked") if invalid else (output or {}).get("state")
             record_worker_run(demand, {
                 "role": role, "agent": a["display"], "delivery": active_route.get("delivery") or "",
                 "kind": active_route.get("kind") or "default", "provider": pub_provider,
                 "model_id": model["model_id"], "label": label, "state": state or "",
-                "ok": bool(res["ok"] and state and state != "implementation_failed"),
-                **({"error": res["error"]} if res.get("error") else {})},
+                "ok": bool(res["ok"] and not invalid and not (guard_res and guard_res.get("changed")) and state and state != "implementation_failed"),
+                **({"error": f"Invalid agent output: {invalid}"} if invalid else
+                   {"error": res["error"]} if res.get("error") else {})},
                 escalate_after(routing))
         if "text" not in res:
             if guard_res and guard_res.get("changed"):
@@ -620,6 +641,8 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         (demand / f"{base}.md").write_text(f"{head}\n\n{res['text']}", encoding="utf-8", newline="\n")
         if guard_res and guard_res.get("changed"):
             state = "agent_wrote"
+        elif invalid:
+            state = "implementation_failed" if role == "coder" else "environment_blocked"
         else:
             state = (output or {}).get("state") or ("implementation_failed" if not res["ok"] else "missing_state")
         row = {"date": date.today().isoformat(), "agent": a["name"], "model": model["model_id"],
@@ -632,9 +655,10 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         resumo = " | ".join([f"{a['display']} ({label})", model["name"], f"effort {effort or '—'}",
                              f"{res['tokens_in']:,} input tokens + {res['tokens_out']:,} output",
                              f"{res['duration_s']} s", cost, res["limits"]])
-        summary = {"header": head, "resumo": resumo, **row, "provider": pub_provider, "output": output,
+        summary = {"header": head, "resumo": resumo, **row, "provider": pub_provider, "output": None if invalid else output,
                    "result_file": (demand / f"{base}.md").as_posix(), "denials": res["denials"],
-                   "session": res["session"], "is_error": (not res["ok"]) or bool(guard_res and guard_res.get("changed")),
+                   "session": res["session"], "is_error": (not res["ok"]) or bool(invalid) or bool(guard_res and guard_res.get("changed")),
+                   **({"error": f"Invalid agent output: {invalid}"} if invalid else {}),
                    **({"guard": guard_res} if guard_res else {})}
         # The same printed JSON stays on disk: if the chat loses the command output, it reads it from here.
         (demand / f"{base}.json").write_text(json.dumps({**summary, "raw": res["raw"]}, indent=2, ensure_ascii=False),

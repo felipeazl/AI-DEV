@@ -21,6 +21,10 @@ DEFAULT_T3_EFFORT = {
     role: dict.fromkeys(("light", "standard", "complex"), "high")
     for role in ("coder", "explorer", "researcher", "documenter", "qa_data", "qa_automated")
 }
+DEFAULT_PROVIDER_ROUTING = {
+    "codex": {"tier": "top", "effort": "high"},
+    "antigravity": {"tier": "mid", "effort": "medium"},
+}
 
 
 def deep_merge(base: dict, over: dict) -> dict:
@@ -76,6 +80,12 @@ def t3_effort_matrix(routing: dict) -> dict[str, dict[str, str]]:
     return deep_merge(DEFAULT_T3_EFFORT, (routing or {}).get("routing", {}).get("t3_effort", {}))
 
 
+def provider_routing(routing: dict, provider: str) -> dict:
+    """Tier and effort of a provider used by a Claude Code role (second opinion, research)."""
+    row = (routing or {}).get("routing", {}).get("providers", {}).get(provider, {})
+    return deep_merge(DEFAULT_PROVIDER_ROUTING.get(provider, {}), row if isinstance(row, dict) else {})
+
+
 def escalate_after(routing: dict) -> int:
     """Consecutive failures of a CLI worker on a delivery before Flash goes from High to Max ([routing.workers])."""
     return (routing or {}).get("routing", {}).get("workers", {}).get("escalate_after", DEFAULT_ESCALATE_AFTER)
@@ -125,6 +135,24 @@ def load_routing(rep: Report, ctx: dict | None = None) -> dict:
                     rep.error(f"routing.toml: [routing.t3_effort.{key}] unknown key {lvl!r}")
                 elif effort not in EFFORTS:
                     rep.error(f"routing.toml: [routing.t3_effort.{key}.{lvl}] invalid effort {effort!r}")
+    providers = routing.get("routing", {}).get("providers", {})
+    if not isinstance(providers, dict):
+        rep.error("routing.toml: [routing.providers] must be a table")
+    else:
+        for name, row in providers.items():
+            if name not in DEFAULT_PROVIDER_ROUTING:
+                rep.error(f"routing.toml: [routing.providers] names an unknown provider {name!r}")
+                continue
+            if not isinstance(row, dict):
+                rep.error(f"routing.toml: [routing.providers.{name}] must be a table")
+                continue
+            for key in row:
+                if key not in ("tier", "effort"):
+                    rep.error(f"routing.toml: [routing.providers.{name}] unknown key {key!r}")
+            if "tier" in row and row["tier"] not in TIERS:
+                rep.error(f"routing.toml: [routing.providers.{name}] invalid tier {row['tier']!r}")
+            if "effort" in row and row["effort"] not in EFFORTS:
+                rep.error(f"routing.toml: [routing.providers.{name}] invalid effort {row['effort']!r}")
     limit = escalate_after(routing)
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
         rep.error(f"routing.toml: [routing.workers] escalate_after must be an integer >= 1 (current: {limit!r})")

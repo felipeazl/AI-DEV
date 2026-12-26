@@ -201,8 +201,22 @@ def route_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         return 1
     host_now, _ = detect_host(cfg, getattr(args, "host", "") or "", getattr(args, "chat_provider", "") or "")
     from aidw_core.installation.profiles import worker_mode
-    workers = getattr(args, "workers", None) or worker_mode(host_now)
-    cfg = {**cfg, "execution": {**cfg.get("execution", {}), "workers": workers}}
+    from aidw_core.installation.provider_state import active_providers
+    execution = dict(cfg.get("execution", {}))
+    if host_now == "claude-code":
+        active = list(active_providers(ctx))
+        override = getattr(args, "workers", None)
+        if override == "deepseek" and "opencode" not in active:
+            active.append("opencode")
+        elif override == "native" and "opencode" in active:
+            active.remove("opencode")
+        execution["active"] = tuple(n for n in ("opencode", "codex", "antigravity") if n in active)
+        workers = "deepseek" if "opencode" in execution["active"] else "native"
+    else:
+        execution.pop("active", None)
+        workers = getattr(args, "workers", None) or worker_mode(host_now)
+    execution["workers"] = workers
+    cfg = {**cfg, "execution": execution}
     qa_inline = (getattr(args, "role", None) == "qa" and
                  getattr(args, "qa_task", "plan") in ("plan", "manual") and
                  not getattr(args, "session", False))
@@ -272,6 +286,8 @@ def route_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         chat_override=args.chat_provider or "", capabilities=caps,
         extra_signals=args.signal or [], resolved=resolved, save=not args.no_save,
         qa_task=getattr(args, "qa_task", "plan"),
+        second_opinion=getattr(args, "second_opinion", False),
+        without=tuple(getattr(args, "without", None) or ()),
     )
     if (not decision.get("ok") and host_now == "t3-code" and caps is None
             and "capabilities" in decision.get("error", "")):

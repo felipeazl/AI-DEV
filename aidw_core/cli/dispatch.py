@@ -226,6 +226,10 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     p_rt.add_argument("--chat-provider", help="override detected chat provider (claude | codex)")
     p_rt.add_argument("--capabilities", help="path to a capabilities JSON (e.g. T3 orchestrator_capabilities)")
     p_rt.add_argument("--no-save", action="store_true", help="do not write routes.json in the demand folder")
+    p_rt.add_argument("--without", action="append", choices=("opencode", "codex", "antigravity"),
+                      metavar="PROVIDER", help="ignore this provider in this decision (repeatable)")
+    p_rt.add_argument("--second-opinion", action="store_true",
+                      help="route the reviewer's second opinion on Codex instead of the reviewer route")
     p_rt.add_argument("--session", action="store_true", help="show the session routing table for all roles")
     p_rt.add_argument("--report", action="store_true", help="calibration report: level x provider x kept findings x cost")
     p_rt.add_argument("--json", action="store_true", help="JSON output")
@@ -245,6 +249,8 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
                        "deliveries of the same role run in parallel)")
     p_del.add_argument("--worktree", help="worktree path (enables automatic read-only guard for read-only roles)")
     p_del.add_argument("--label", help="result label, e.g. t1-r1 (default: the task file name)")
+    p_del.add_argument("--second-opinion", action="store_true",
+                       help="use the reviewer:second-opinion route and suffix the default label with -codex")
     p_del.add_argument("--max-turns", type=int, help="turn limit (Claude)")
     p_del.add_argument("--timeout", type=int, default=3600, help="maximum time in seconds (default 3600)")
     p_wk = sub.add_parser("workers", help="who does the delegated work: your native agents, or DeepSeek through the "

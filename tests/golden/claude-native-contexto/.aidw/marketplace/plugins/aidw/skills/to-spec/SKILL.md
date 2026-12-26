@@ -58,6 +58,11 @@ user-invocable: false
 - Covers: CA1, RN2 · Depends on: — · Worktree: <path> · Build: `<ready command>`
 - Complexity: files=<N>, systems=<N>, signals=[none | contract, migration, sql_write, concurrency, performance, auth, legacy_no_tests]
 - Files: `path/File.cs:42` — <what changes>; `path/Other.cs` (new) — <what it holds>
+- Inputs/outputs: <inputs consumed → outputs produced>
+- Constraints/precedence: <limits and which rule wins when rules conflict>
+- Boundary example: <edge input → expected result>
+- Write scope: <allowed paths and excluded paths or behaviors>
+- Test command: `<exact command>` → <expected observable result>
 - Tests: <only internal steps an end-to-end test would not show> | none
 - Docs: <README/ARCHITECTURE/API doc made stale> | none
 
@@ -73,7 +78,7 @@ user-invocable: false
 ## Deliveries
 
 - Each delivery covers at least one `CA` and names affected `RN`; it is one cohesive, executable technical change, normally one system/repository. Split only independent parts or required predecessors—never by file, method, criterion, test or documentation.
-- A coder with no conversation must have `file:line`, the requested change, criteria, worktree, and ready build/test command. Order by dependency; deliveries touching the same files are sequential.
+- A coder with no conversation must have `file:line`, the requested change, criteria, worktree, and ready build/test command. Order by dependency; deliveries touching the same files are sequential. For an inapplicable field, write `n/a: <reason>`. Missing decisions are open questions.
 - State objective complexity only: `files=<N>`, `systems=<N>`, and applicable signals: `contract`, `migration`, `sql_write`, `concurrency`, `performance`, `auth`, `legacy_no_tests`, or `none`. `aidw.py route` computes the level; do not guess one.
 
 Finish with:

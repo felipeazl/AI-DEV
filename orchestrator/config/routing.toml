@@ -103,6 +103,15 @@ provider_instance_id = "opencode"
 family = "deepseek-flash"
 variant = "high"
 
+# Providers used by Claude Code for the reviewer's second opinion and for research.
+[routing.providers.codex]
+tier = "top"
+effort = "high"
+
+[routing.providers.antigravity]
+tier = "mid"
+effort = "medium"
+
 # DeepSeek workers through the OpenCode CLI (`aidw.py workers deepseek`): Flash High, then Flash Max
 # after this many consecutive failures of the same role on the same delivery (a run that ends in error or without a
 # valid result, or work sent back as a fix).

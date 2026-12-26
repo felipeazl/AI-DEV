@@ -120,7 +120,7 @@ def _gemini_agy_models() -> list[dict]:
 
 
 def discover_provider_models(provider: str, catalog: dict, capabilities: dict | None = None,
-                             chat_provider: str = "claude") -> dict:
+                             chat_provider: str = "claude", route_provider: str = "") -> dict:
     """Discovers the live available models for `provider` without assuming IDs that are not in the environment."""
     if capabilities is not None and provider in capabilities:
         cap = capabilities[provider]
@@ -180,7 +180,8 @@ def discover_provider_models(provider: str, catalog: dict, capabilities: dict | 
             return {"provider": "gemini", "available": True, "source": "gemini-env",
                     "provider_instance_id": "antigravity", "reason": "",
                     "models": _gemini_group_models([(s, ["low", "medium", "high"]) for s in env_models])}
-        if chat_provider == "gemini" and GEMINI_HOME == Path.home() / ".gemini":
+        if (chat_provider == "gemini" or (route_provider or "").strip().lower() in ("antigravity", "gemini")) \
+                and GEMINI_HOME == Path.home() / ".gemini":
             models = _gemini_agy_models()
             if models:
                 return {"provider": "gemini", "available": True, "source": "agy-models",
@@ -193,11 +194,11 @@ def discover_provider_models(provider: str, catalog: dict, capabilities: dict | 
 
 
 def resolve_provider_models(provider: str, cfg: dict, catalog: dict, capabilities: dict | None = None,
-                            chat_provider: str = "claude") -> dict:
+                            chat_provider: str = "claude", route_provider: str = "") -> dict:
     """Applies the provider's family ruler to its discovered catalog: resolves top/mid/fast to the newest version
     of each declared family, keeps chat_only families out of agents, and reports any unknown/new family."""
     ruler = load_provider_ruler(cfg)[provider]
-    disc = discover_provider_models(provider, catalog, capabilities, chat_provider)
+    disc = discover_provider_models(provider, catalog, capabilities, chat_provider, route_provider)
     tier_fams = ruler["tiers"]
     chat_only = set(ruler["chat_only"])
     known = set(tier_fams.values()) | chat_only
