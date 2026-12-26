@@ -33,11 +33,16 @@ from aidw_core.workspace.host_adaptation import demand_workspace_plan
 
 
 STALE_DAYS = 14  # Unfinished demands idle longer than this go to the idle group.
+MAX_LIST_ITEMS = 20  # dead_ends and open_questions keep only the most recent entries.
+MAX_ITEM_CHARS = 300
+INTERRUPTION_FIELDS = ("at", "session", "provider", "error", "step")
 
 
 def demand_set(cfg: dict, demand: str, step: str = "", status: str = "", title: str = "", note: str = "",
                summary: str = "", prs: list[str] | None = None,
-               tasks: list[str] | None = None, loop: str | None = None, extra_steps: list[str] | None = None) -> dict:
+               tasks: list[str] | None = None, loop: str | None = None, extra_steps: list[str] | None = None,
+               dead_ends: list[str] | None = None, open_questions: list[str] | None = None,
+               answered: list[str] | None = None) -> dict:
     ctx = load_context(cfg, Report(quiet=True))
     demand = demand.strip().lower()
     if not DEMAND_RE.match(demand):
@@ -54,6 +59,25 @@ def demand_set(cfg: dict, demand: str, step: str = "", status: str = "", title: 
         return {"ok": False, "error": f"invalid status {status!r} (use {', '.join(DEMAND_STATUS)})"}
     if summary and len(summary.splitlines()) > 4:
         return {"ok": False, "error": "the summary has at most 4 lines"}
+    added: dict[str, list[str]] = {}
+    for option, key, items in (("--dead-end", "dead_ends", dead_ends),
+                               ("--open-question", "open_questions", open_questions)):
+        texts = []
+        for item in items or []:
+            text = item.strip()
+            if not text:
+                return {"ok": False, "error": f"{option}: empty text"}
+            if len(text) > MAX_ITEM_CHARS:
+                return {"ok": False, "error": f"{option}: text has {len(text)} characters "
+                                              f"(the limit is {MAX_ITEM_CHARS})"}
+            texts.append(text)
+        added[key] = texts
+    closed = []
+    for item in answered or []:
+        text = item.strip()
+        if not text:
+            return {"ok": False, "error": "--answered: empty text"}
+        closed.append(text)
     pr_map: dict[str, str] = {}
     for item in prs or []:
         repo, sep, number = item.partition("=")
@@ -97,9 +121,35 @@ def demand_set(cfg: dict, demand: str, step: str = "", status: str = "", title: 
         data["extra_steps"] = chosen if item.startswith("-") else [*chosen, item]
         if not data["extra_steps"]:
             data.pop("extra_steps")
+    for key, texts in added.items():
+        if not texts:
+            continue
+        entries = [e for e in data.get(key, []) if isinstance(e, dict)]
+        seen = {e.get("text") for e in entries}
+        for text in texts:
+            if text not in seen:
+                entries.append({"text": text, "at": now})
+                seen.add(text)
+        data[key] = entries[-MAX_LIST_ITEMS:]
+    for text in closed:
+        entries = [e for e in data.get("open_questions", []) if isinstance(e, dict)]
+        texts = [e.get("text", "") for e in entries]
+        matches = [i for i, value in enumerate(texts) if value == text]
+        if not matches:
+            matches = [i for i, value in enumerate(texts) if value.startswith(text)]
+        if len(matches) != 1:
+            listed = "; ".join(texts) or "none"
+            reason = "matches no open question" if not matches else "matches more than one open question"
+            return {"ok": False, "error": f"--answered {text!r}: {reason} (open questions: {listed})"}
+        entries.pop(matches[0])
+        data["open_questions"] = entries
     data["updated"] = now
     path = demand_path(ctx, demand)
     write_json_atomic(path, data)
+    try:
+        (path.parent / "interruption.json").unlink()
+    except OSError:
+        pass
     exclude_root_claude_md(path.parent)
     session_follow(ctx, demand, path.parent)
     return {"ok": True, "folder": path.parent.as_posix(), **({"warning": warning} if warning else {}), **data}
@@ -290,7 +340,8 @@ def session_command(cfg: dict, args: argparse.Namespace) -> int:
 def demand_command(cfg: dict, args: argparse.Namespace) -> int:
     if args.dm_action == "set":
         result = demand_set(cfg, args.id, args.step or "", args.status or "", args.title or "", args.note or "",
-                            args.summary or "", args.pr, args.task, args.loop, args.extra_step)
+                            args.summary or "", args.pr, args.task, args.loop, args.extra_step,
+                            args.dead_end, args.open_question, args.answered)
         if not args.json:  # one line: the whole demand.json (with history) would only weigh on the chat
             if result["ok"]:
                 print(f"{result['id']}: {result.get('step') or '—'} ({result.get('status') or '—'})"
@@ -301,10 +352,17 @@ def demand_command(cfg: dict, args: argparse.Namespace) -> int:
     elif args.dm_action == "show":
         ctx = load_context(cfg, Report(quiet=True))
         data, warning, _ = load_demand(ctx, args.id)
-        workspace = demand_workspace_plan(cfg, args.id, data, demand_path(ctx, args.id).parent.as_posix())
-        result = ({"ok": True, "folder": demand_path(ctx, args.id).parent.as_posix(), **data,
-                   **({"workspace": workspace} if workspace else {})} if data else
-                  {"ok": False, "error": warning or f"demand {args.id!r} has no demand.json in {state_dir(ctx).as_posix()}"})
+        folder = demand_path(ctx, args.id).parent
+        workspace = demand_workspace_plan(cfg, args.id, data, folder.as_posix())
+        if data:
+            interruption = load_interruption(folder)
+            result = {"ok": True, "folder": folder.as_posix(), **data,
+                      "dead_ends": data.get("dead_ends", []), "open_questions": data.get("open_questions", []),
+                      **({"interruption": interruption} if interruption else {}),
+                      **({"workspace": workspace} if workspace else {})}
+        else:
+            result = {"ok": False, "error": warning or f"demand {args.id!r} has no demand.json in "
+                                                         f"{state_dir(ctx).as_posix()}"}
     else:
         result = {"ok": True, "demands": demand_list(cfg, args.active, args.stale_days)}
     if args.json or args.dm_action != "list":
@@ -317,6 +375,17 @@ def demand_command(cfg: dict, args: argparse.Namespace) -> int:
         for d in result["demands"]:
             print(f"  {d['id']:<18} {d['status'] or '—':<7} {d['step'] or '—':<15} {d['updated'] or '':<20} {d['title']}")
     return 0 if result["ok"] else 1
+
+
+def load_interruption(folder: Path) -> dict | None:
+    """The last quota/login interruption written by the guard hook: an unreadable or incomplete file is ignored."""
+    try:
+        data = json.loads((folder / "interruption.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict) or any(key not in data for key in INTERRUPTION_FIELDS):
+        return None
+    return data
 
 
 def demand_path(ctx: dict | None, demand: str) -> Path:

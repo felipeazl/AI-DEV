@@ -151,6 +151,14 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     d_set.add_argument("--extra-step", action="append", metavar="STEP",
                        help="outside step of the context that the demand goes through (repeatable; the panel shows "
                             "it): UX_VALIDATION; `-UX_VALIDATION` removes it")
+    d_set.add_argument("--dead-end", action="append", metavar="TEXT",
+                       help="what was tried and did not work (repeatable; the 20 most recent are kept): use up to "
+                            "300 characters")
+    d_set.add_argument("--open-question", action="append", metavar="TEXT",
+                       help="a question still open (repeatable; the 20 most recent are kept): use up to 300 "
+                            "characters")
+    d_set.add_argument("--answered", action="append", metavar="TEXT",
+                       help="closes the open question with this text, or the only one starting with it (repeatable)")
     d_show = dm.add_parser("show", help="shows demand.json")
     d_show.add_argument("id")
     d_list = dm.add_parser("list", help="the context's demands (most recent first)")
