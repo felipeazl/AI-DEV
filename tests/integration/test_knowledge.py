@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from support.fixtures import seed_demand
-from support.apply_support import WorktreeSupport, make_sandbox, run_aidw
+from support.apply_support import WorktreeSupport, git, make_sandbox, run_aidw
 
 
 class KnowledgeTest(WorktreeSupport, unittest.TestCase):
@@ -296,3 +296,225 @@ class KnowledgeTest(WorktreeSupport, unittest.TestCase):
             (kb / "demandas" / "us-9.md").write_text("---\ntipo: demanda\nresumo: x\n---\n", encoding="utf-8")
             code, st = wt.aidw_json(root, "status", "--json")
             self.assertFalse(any("us-9" in a for a in st["attention"]), "harvested: no more warning")
+
+    def test_kb_stamp_records_code_references(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp_path = Path(tmp).resolve()
+            root = make_sandbox(tmp_path, "claude", "native", "exemplo")
+            repo = self.make_repo(tmp_path)
+            self.add_system(root, repo)
+            source = repo / "src" / "Ação" / "Conta.cs"
+            source.parent.mkdir(parents=True)
+            source.write_text("class Conta {}\n", encoding="utf-8")
+            git(repo, "add", "src")
+            git(repo, "commit", "-q", "-m", "add source")
+            blob = git(repo, "rev-parse", "main:src/Ação/Conta.cs")
+            name = repo.name
+            kb = root / "contexts" / "exemplo" / "conhecimento"
+            note = kb / "sistemas" / "sistema-a.md"
+            expected = f"{name}:src/Ação/Conta.cs#{blob[:12]}"
+
+            code, stamped = self.aidw_json(root, "kb", "stamp", "sistema-a", f"{name}:src/Ação/Conta.cs", "--json")
+            self.assertEqual(code, 0, stamped)
+            self.assertEqual(stamped["codigo"], [expected])
+            text = note.read_text(encoding="utf-8")
+            self.assertIn(f'codigo: ["{expected}"]', text)
+            self.assertIn("atualizado: 2026-10-07", text)
+            self.assertIn("Consome o [[sistema-b]]", text)
+
+            code, alias = self.aidw_json(root, "kb", "stamp", "Protocolo", f"{name}:src/Ação/Conta.cs", "--json")
+            self.assertEqual(code, 0, alias)
+            self.assertEqual(alias["note"], "solicitacao", "same resolution as kb show")
+            self.assertIn(expected, (kb / "conceitos" / "solicitacao.md").read_text(encoding="utf-8"))
+
+            before = note.read_bytes()
+            for args, expected_error in (
+                (("sistema-a", f"{name}:src/Gone.cs"), "Gone.cs"),
+                (("sistema-a", "Absent:src/A.cs"), "Absent"),
+                (("missing-note", f"{name}:src/Ação/Conta.cs"), "not found"),
+            ):
+                with self.subTest(args=args):
+                    code, failed = self.aidw_json(root, "kb", "stamp", *args, "--json")
+                    self.assertEqual(code, 1)
+                    self.assertIn(expected_error, "\n".join(failed["errors"]))
+                    self.assertEqual(note.read_bytes(), before, "nothing is written on error")
+
+            out = run_aidw(root, "kb", "stamp", "sistema-a", f"{name}:src/Ação/Conta.cs")
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertIn("sistemas/sistema-a.md", out.stdout)
+            self.assertIn(expected, out.stdout)
+
+    def test_kb_stale_lists_code_notes_out_of_date(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp_path = Path(tmp).resolve()
+            root = make_sandbox(tmp_path, "claude", "native", "exemplo")
+            repo = self.make_repo(tmp_path)
+            self.add_system(root, repo)
+            source = repo / "src" / "File.cs"
+            source.parent.mkdir(parents=True)
+            source.write_text("v1\n", encoding="utf-8")
+            stable = repo / "src" / "Stable.cs"
+            stable.write_text("stable\n", encoding="utf-8")
+            git(repo, "add", "src")
+            git(repo, "commit", "-q", "-m", "add")
+            blob1 = git(repo, "rev-parse", "main:src/File.cs")
+            stable_blob = git(repo, "rev-parse", "main:src/Stable.cs")
+            name = repo.name
+            kb = root / "contexts" / "exemplo" / "conhecimento"
+
+            def note(key: str, updated: str, codigo: str) -> None:
+                (kb / "sistemas" / f"{key}.md").write_text(
+                    f"---\ntipo: sistema\nresumo: {key}\nfontes: [x]\natualizado: {updated}\n"
+                    f'codigo: ["{codigo}"]\n---\n\n# {key}\n', encoding="utf-8")
+
+            note("atual", "2026-12-20", f"{name}:src/Stable.cs#{stable_blob[:12]}")
+            note("mudou", "2020-01-01", f"{name}:src/File.cs#{blob1[:12]}")
+            note("sumiu", "2020-01-01", f"{name}:src/Gone.cs#0123456789ab")
+            note("semhash", "2020-01-01", f"{name}:src/File.cs")
+            note("semrepo", "2020-01-01", "Absent:src/File.cs#0123456789ab")
+            source.write_text("v2\n", encoding="utf-8")
+            git(repo, "commit", "-qam", "change")
+            blob2 = git(repo, "rev-parse", "main:src/File.cs")
+
+            code, result = self.aidw_json(root, "kb", "stale", "--json")
+            self.assertEqual(code, 0, result)
+            self.assertEqual((result["with_code"], result["without_code"]), (5, 4))
+            stale = {item["key"]: item for item in result["stale"]}
+            self.assertEqual(set(stale), {"mudou", "sumiu"})
+            self.assertEqual(stale["mudou"]["ref"], f"{name}:src/File.cs#{blob1[:12]}")
+            self.assertEqual((stale["mudou"]["status"], stale["mudou"]["current"]), ("changed", blob2[:12]))
+            self.assertIn("changed", stale["mudou"]["reason"])
+            self.assertEqual(stale["sumiu"]["status"], "missing")
+            self.assertIn("does not exist", stale["sumiu"]["reason"])
+            unknown = {item["key"]: item for item in result["unknown"]}
+            self.assertEqual(set(unknown), {"semhash", "semrepo"})
+            self.assertIn("not stamped", unknown["semhash"]["reason"])
+            self.assertIn("repository", unknown["semrepo"]["reason"])
+
+            out = run_aidw(root, "kb", "stale")
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertIn("sistemas/mudou.md", out.stdout)
+            self.assertIn("sistemas/sumiu.md", out.stdout)
+            self.assertIn("unknown (2)", out.stdout)
+            self.assertNotIn("atual.md", out.stdout)
+            self.assertIn("5 note(s) with codigo, 4 without", out.stdout)
+
+    def test_kb_check_codigo_skips_age_and_rejects_malformed(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            kb = root / "contexts" / "exemplo" / "conhecimento"
+            old = kb / "sistemas" / "sistema-b.md"
+            old.write_text(old.read_text(encoding="utf-8").replace("atualizado: 2026-10-07", "atualizado: 2020-01-01"),
+                           encoding="utf-8")
+            note = kb / "sistemas" / "codigo-valido.md"
+            note.write_text(
+                '---\ntipo: sistema\nresumo: x\nfontes: [x]\natualizado: 2020-01-01\n'
+                'codigo: ["Payments:src/File.cs#0123456789ab"]\n---\n\n# Valido\n\n[[sistema-a]]\n',
+                encoding="utf-8")
+            code, chk = self.aidw_json(root, "kb", "check", "--json")
+            self.assertEqual(code, 0, chk["errors"])
+            warnings = "\n".join(chk["warnings"])
+            self.assertIn("sistema-b.md: last checked on 2020-01-01", warnings)
+            self.assertNotIn("codigo-valido.md: last checked", warnings)
+
+            note.write_text(
+                '---\ntipo: sistema\nresumo: x\nfontes: [x]\natualizado: 2026-12-20\n'
+                'codigo: ["no-colon", "Payments:../x.cs#0123456789ab"]\n---\n\n# Valido\n\n[[sistema-a]]\n',
+                encoding="utf-8")
+            code, chk = self.aidw_json(root, "kb", "check", "--json")
+            self.assertEqual(code, 1)
+            errors = "\n".join(chk["errors"])
+            self.assertIn("malformed `codigo` reference 'no-colon'", errors)
+            self.assertIn("malformed `codigo` reference 'Payments:../x.cs#0123456789ab'", errors)
+
+    def test_kb_affected_by_demand(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            tmp_path = Path(tmp).resolve()
+            root = make_sandbox(tmp_path, "claude", "native", "exemplo")
+            repo = self.make_repo(tmp_path)
+            self.add_system(root, repo)
+            rel_source = "src/Conta Corrente/Serviço.cs"
+            source = repo / rel_source
+            source.parent.mkdir(parents=True)
+            source.write_text("v1\n", encoding="utf-8")
+            git(repo, "add", "src")
+            git(repo, "commit", "-q", "-m", "add file")
+            blob = git(repo, "rev-parse", f"main:{rel_source}")
+            name = repo.name
+            kb = root / "contexts" / "exemplo" / "conhecimento"
+            (kb / "sistemas" / "mudou.md").write_text(
+                f'---\ntipo: sistema\nresumo: x\nfontes: [x]\natualizado: 2026-12-20\n'
+                f'codigo: ["{name}:{rel_source}#{blob[:12]}"]\n---\n\n# Mudou\n', encoding="utf-8")
+
+            code, wt = self.aidw_json(root, "worktree", "create", "--repo", str(repo), "--demand", "us-1", "--json")
+            self.assertEqual(code, 0, wt)
+            wt_path = Path(wt["path"])
+            (wt_path / rel_source).write_text("v2\n", encoding="utf-8")
+            (wt_path / "src" / "Untracked.cs").write_text("new\n", encoding="utf-8")
+            (repo / "src" / "Someone else.cs").write_text("x\n", encoding="utf-8")
+            git(repo, "add", "src")
+            git(repo, "commit", "-q", "-m", "the base moved on")
+            code, result = self.aidw_json(root, "kb", "affected", "--demand", "us-1", "--json")
+            self.assertEqual(code, 0, result)
+            self.assertEqual(result["warnings"], [])
+            self.assertEqual(len(result["repos"]), 1)
+            self.assertEqual(result["repos"][0]["source"], "worktree")
+            self.assertEqual(result["repos"][0]["files"], [rel_source, "src/Untracked.cs"])
+            self.assertEqual([n["key"] for n in result["notes"]], ["mudou"])
+            self.assertEqual(result["notes"][0]["files"], [f"{name}:{rel_source}"])
+            out = run_aidw(root, "kb", "affected", "--demand", "us-1")
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertIn("sistemas/mudou.md", out.stdout)
+            self.assertIn(rel_source, out.stdout)
+
+            # without the worktree: <base>...<branch> in the repository
+            git(repo, "checkout", "-qb", "feature/branch")
+            source.write_text("committed\n", encoding="utf-8")
+            git(repo, "commit", "-qam", "branch change")
+            git(repo, "checkout", "-q", "main")
+            demand2 = root / "contexts" / "exemplo" / "demandas" / "us-2"
+            demand2.mkdir(parents=True)
+            (demand2 / "demand.json").write_text(json.dumps({
+                "id": "us-2", "context": "exemplo", "status": "active",
+                "repos": [{"repo": repo.as_posix(), "base": "main", "branch": "feature/branch"}],
+            }), encoding="utf-8")
+            code, branch = self.aidw_json(root, "kb", "affected", "--demand", "us-2", "--json")
+            self.assertEqual(code, 0, branch)
+            self.assertEqual(branch["repos"][0]["source"], "branch")
+            self.assertEqual(branch["repos"][0]["files"], [rel_source])
+            self.assertEqual([n["key"] for n in branch["notes"]], ["mudou"])
+
+            # neither worktree nor repository: warning, exit 0
+            demand3 = root / "contexts" / "exemplo" / "demandas" / "us-3"
+            demand3.mkdir(parents=True)
+            (demand3 / "demand.json").write_text(json.dumps({
+                "id": "us-3", "context": "exemplo", "status": "active",
+                "repos": [{"repo": (tmp_path / "repos" / "Absent").as_posix(),
+                           "path": (tmp_path / "wt" / "us-3" / "Absent").as_posix(),
+                           "base": "main", "branch": "feature/absent"}],
+            }), encoding="utf-8")
+            code, missing = self.aidw_json(root, "kb", "affected", "--demand", "us-3", "--json")
+            self.assertEqual(code, 0, missing)
+            self.assertEqual(missing["repos"], [])
+            self.assertTrue(missing["warnings"], missing)
+            code, absent = self.aidw_json(root, "kb", "affected", "--demand", "us-404", "--json")
+            self.assertEqual(code, 1)
+            self.assertIn("demand.json", absent["errors"][0])
+
+    def test_kb_search_partial_text_reports_missing_words(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            code, result = self.aidw_json(root, "kb", "search", "solicitacao", "palavraausente", "--json")
+            self.assertEqual(code, 0, result)
+            self.assertTrue(result["hits"])
+            self.assertTrue(all(h.get("partial") for h in result["hits"]), result)
+            self.assertTrue(all(h["missing"] == ["palavraausente"] for h in result["hits"]), result)
+            out = run_aidw(root, "kb", "search", "solicitacao", "palavraausente")
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            lines = out.stdout.splitlines()
+            self.assertIn("no note has all the words", lines[1])
+            self.assertEqual(out.stdout.count("missing: palavraausente"), len(result["hits"]))
+            full = run_aidw(root, "kb", "search", "solicitacao")
+            self.assertEqual(full.returncode, 0, full.stdout + full.stderr)
+            self.assertNotIn("no note has all the words", full.stdout)
+            self.assertNotIn("missing:", full.stdout)

@@ -9,6 +9,7 @@ from pathlib import Path
 from datetime import date
 
 from aidw_core.config.context_data import load_context, state_dir
+from aidw_core.knowledge import provenance
 from aidw_core.knowledge.notes import (
     KB_COLORS, KB_CPF_RE, KB_MAX_LINES, KB_NEEDS_KEYWORDS, KB_NEEDS_SOURCE, KB_SECRET_RE, KB_SPECIAL,
     KB_STALE_DAYS, KB_TYPES, kb_brief, kb_dir, kb_find, kb_index, kb_index_text, kb_list, kb_load,
@@ -21,6 +22,8 @@ from aidw_core.config.defaults import (
 )
 from aidw_core.infra.redact import redact
 from aidw_core.infra.report import Report, rel
+from aidw_core.workspace.demands import load_demand
+from aidw_core.workspace.git import git_proc
 
 
 # type → folder where the note lives (the order is the index's)
@@ -37,6 +40,18 @@ def obsidian_config(kb_rel: str, ignore: list[str]) -> dict[str, dict]:
                            "linkDistance": 220},
             "app.json": {"newLinkFormat": "shortest", "useMarkdownLinks": False, "alwaysUpdateLinks": True,
                          "userIgnoreFilters": ignore}}
+
+
+def _codigo_error(raw: object) -> str:
+    """Why a `codigo` entry is malformed ("" when valid): `<repository>:<path>#<blob>` inside the repository."""
+    if not isinstance(raw, str):
+        return "use <repository>:<path>#<blob>"
+    ref = provenance.parse_ref(raw)
+    if ref is None:
+        return "use <repository>:<path>#<blob>"
+    if ref["path"].startswith("/") or ".." in ref["path"].split("/"):
+        return "path must be relative to the repository, without '..'"
+    return ""
 
 
 def kb_check(ctx: dict | None) -> dict:
@@ -73,6 +88,13 @@ def kb_check(ctx: dict | None) -> dict:
         if tipo in KB_NEEDS_KEYWORDS and not kb_list(meta, "palavras-chave"):
             warnings.append(f"{where}: `palavras-chave` is missing (identifiers, config keys, routes, tables and "
                             "synonyms someone would type to find this note)")
+        codigo = kb_list(meta, "codigo")
+        codigo_ok = bool(codigo)
+        for raw in codigo:
+            problem = _codigo_error(raw)
+            if problem:
+                codigo_ok = False
+                errors.append(f"{where}: malformed `codigo` reference {raw!r}: {problem}")
         stamp = str(meta.get("atualizado", ""))
         try:
             checked = date.fromisoformat(stamp) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", stamp) else None
@@ -80,7 +102,8 @@ def kb_check(ctx: dict | None) -> dict:
             checked = None
         if checked is None:
             warnings.append(f"{where}: `atualizado: YYYY-MM-DD` is missing")
-        elif tipo not in ("demanda", "decisao") and (date.today() - checked).days > KB_STALE_DAYS:
+        elif (tipo not in ("demanda", "decisao") and not codigo_ok
+              and (date.today() - checked).days > KB_STALE_DAYS):
             warnings.append(f"{where}: last checked on {stamp} (more than {KB_STALE_DAYS} days ago) — "
                             "recheck in the code and update the date")
         size = len(n["path"].read_text(encoding="utf-8").splitlines())
@@ -327,6 +350,111 @@ def kb_collect(ctx: dict | None, demand: str, out) -> int:
     return out(result, lines)
 
 
+def _stale_reason(row: dict) -> str:
+    if row["status"] == "changed":
+        return f"code changed on the repository's main branch (current blob {row['current']})"
+    if row["status"] == "missing":
+        return "file does not exist on the repository's main branch"
+    if row["status"] == "unmerged":
+        return (f"code differs, but the note was updated less than {provenance.STALE_AFTER_DAYS} days ago: the change "
+                "it describes may not be merged yet")
+    return ""
+
+
+def _unknown_reason(raw: str) -> str:
+    ref = provenance.parse_ref(raw)
+    if ref is None:
+        return "malformed reference (use <repository>:<path>#<blob>)"
+    if not ref["blob"]:
+        return "reference not stamped yet (run `kb stamp`)"
+    return "repository not found on this machine or in the context, or two share the name (use Parent/Name)"
+
+
+def kb_stale(ctx: dict, notes: dict[str, dict]) -> dict:
+    """Notes with `codigo` whose references are out of date on the repository's main branch; unknown references are
+    kept apart because a missing repository or an unstamped reference is not a problem with the note."""
+    today = date.today()
+    with_code = [note for note in notes.values() if kb_list(note["meta"], "codigo")]
+    stale: list[dict] = []
+    unknown: list[dict] = []
+    for note, rows in zip(with_code, provenance.check_notes(ctx, with_code, today)):
+        for row in rows:
+            if row["status"] == "current":
+                continue
+            item = {**kb_brief(note), "ref": row["ref"], "status": row["status"]}
+            if row["status"] == "unknown":
+                item["reason"] = _unknown_reason(row["ref"])
+                unknown.append(item)
+            else:
+                item.update(current=row["current"], reason=_stale_reason(row))
+                stale.append(item)
+    return {"ok": True, "with_code": len(with_code), "without_code": len(notes) - len(with_code),
+            "stale": stale, "unknown": unknown}
+
+
+def _git_lines(path: Path, *args: str) -> tuple[list[str] | None, str]:
+    proc = git_proc(path, "-c", "core.quotepath=false", *args)
+    if proc.returncode != 0:
+        return None, (proc.stderr or proc.stdout).strip() or f"git exited with {proc.returncode}"
+    return [line for line in proc.stdout.splitlines() if line], ""
+
+
+def kb_affected(ctx: dict, demand: str, notes: dict[str, dict]) -> dict:
+    """Notes that cite files changed in `demand`: from the existing worktree (what changed since it left
+    `<base>`, plus untracked files) or, without it, from `<base>...<branch>` in the repository. A missing worktree and repository
+    only warn."""
+    data, warning, _ = load_demand(ctx, demand)
+    if data is None:
+        return {"ok": False, "errors": [warning or f"demand {demand!r} has no demand.json in "
+                                                    f"{state_dir(ctx).as_posix()}"]}
+    repos: list[dict] = []
+    folders: list[Path] = []
+    warnings: list[str] = []
+    for raw in data.get("repos", []):
+        if not isinstance(raw, dict) or not raw.get("repo"):
+            continue
+        repo = Path(str(raw["repo"]))
+        name, base, branch = repo.name, str(raw.get("base") or ""), str(raw.get("branch") or "")
+        worktree = Path(str(raw["path"])) if raw.get("path") else None
+        files: list[str] | None = None
+        source, where = "", ""
+        if worktree is not None and worktree.is_dir():
+            source, where = "worktree", worktree.as_posix()
+            if not base:
+                warnings.append(f"{name}: the demand has no base ref for worktree {where}")
+            else:
+                changed, error = _git_lines(worktree, "diff", "--name-only", "--merge-base", base)
+                untracked, error2 = _git_lines(worktree, "ls-files", "--others", "--exclude-standard")
+                if changed is None or untracked is None:
+                    warnings.append(f"{name}: could not list the changes of worktree {where}: {error or error2}")
+                else:
+                    files = sorted({*changed, *untracked})
+        elif repo.is_dir():
+            source, where = "branch", repo.as_posix()
+            if not base or not branch:
+                warnings.append(f"{name}: the demand has no base and branch to diff in {where}")
+            else:
+                changed, error = _git_lines(repo, "diff", "--name-only", f"{base}...{branch}")
+                if changed is None:
+                    warnings.append(f"{name}: could not diff {base}...{branch} in {where}: {error}")
+                else:
+                    files = sorted(set(changed))
+        else:
+            wt = worktree.as_posix() if worktree is not None else "none"
+            warnings.append(f"{name}: worktree ({wt}) and repository ({repo.as_posix()}) are not on this machine")
+        if files is not None:
+            folders.append(repo)
+            repos.append({"repo": name, "source": source, "path": where, "files": files})
+    if not data.get("repos"):
+        warnings.append(f"demand {demand} has no repositories in demand.json")
+    linked: dict[str, set[str]] = {}
+    for entry, folder in zip(repos, folders):
+        for key, refs in provenance.affected(notes, folder, entry["files"]).items():
+            linked.setdefault(key, set()).update(refs)
+    found = [{**kb_brief(notes[key]), "files": sorted(refs)} for key, refs in sorted(linked.items())]
+    return {"ok": True, "demand": demand, "repos": repos, "notes": found, "warnings": warnings}
+
+
 def kb_command(cfg: dict, args: argparse.Namespace) -> int:
     ctx = load_context(cfg, Report(quiet=True))
     base = kb_dir(ctx)
@@ -358,10 +486,52 @@ def kb_command(cfg: dict, args: argparse.Namespace) -> int:
         term = " ".join(args.term)
         hits = kb_search(notes, term, args.limit)
         text = [f"{len(hits)} note(s) for {term!r} in {rel(base)}"]
+        if any(h.get("partial") for h in hits):
+            text.append("no note has all the words; showing the closest partial matches")
         for h in hits:
             text.append(f"\n[[{h['key']}]] ({h['tipo']}) — {h['resumo']}\n  {h['path']}")
+            if h.get("partial"):
+                text.append(f"  missing: {', '.join(h.get('missing', []))}")
             text += [f"  {ln['line']:>4}: {ln['text']}" for ln in h["lines"]]
         return out({"ok": True, "term": term, "hits": hits}, text)
+    if action == "stale":
+        result = kb_stale(ctx, notes)
+        text = [f"[stale] {notes[item['key']]['rel']}: {item['ref']} — {item['reason']}" for item in result["stale"]]
+        if result["unknown"]:
+            text.append(f"unknown ({len(result['unknown'])}) — not a problem:")
+            text += [f"  {notes[item['key']]['rel']}: {item['ref']} — {item['reason']}" for item in result["unknown"]]
+        if not result["stale"]:
+            text.append("[ok]    no note with codigo is out of date")
+        text.append(f"{result['with_code']} note(s) with codigo, {result['without_code']} without")
+        return out(result, text)
+    if action == "affected":
+        result = kb_affected(ctx, args.demand, notes)
+        if not result["ok"]:
+            return out(result, [f"[error] {e}" for e in result["errors"]])
+        count = sum(len(item["files"]) for item in result["repos"])
+        text = [f"[ok]    demand {result['demand']}: {count} changed file(s) in {len(result['repos'])} repository(ies)"]
+        text += [f"  {item['repo']} ({item['source']}): {', '.join(item['files']) or 'none'}"
+                 for item in result["repos"]]
+        text += [f"[warn]  {w}" for w in result["warnings"]]
+        if result["notes"]:
+            text.append(f"notes that cite a changed file ({len(result['notes'])}):")
+            text += [f"  [[{n['key']}]] {notes[n['key']]['rel']} — {', '.join(n['files'])}" for n in result["notes"]]
+        else:
+            text.append("no note cites a changed file")
+        return out(result, text)
+    if action == "stamp":
+        note = kb_find(notes, args.name)
+        if note is None:
+            hits = kb_search(notes, args.name, 5)
+            sug = ", ".join(f"[[{h['key']}]]" for h in hits) or "none"
+            return out({"ok": False, "errors": [f"note {args.name!r} not found"], "suggestions": hits},
+                       [f"[error] note {args.name!r} not found. Similar: {sug}"])
+        try:
+            stamped = provenance.stamp(note["rel"], args.refs, ctx)
+        except ValueError as exc:
+            return out({"ok": False, "errors": [str(exc)], "note": note["key"]}, [f"[error] {exc}"])
+        return out({"ok": True, "note": note["key"], "path": note["path"].as_posix(), "codigo": stamped},
+                   [f"[ok]    {note['rel']}: codigo: {', '.join(stamped)}"])
     note = kb_find(notes, args.name)
     if note is None:
         hits = kb_search(notes, args.name, 5)
