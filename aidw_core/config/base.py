@@ -26,6 +26,9 @@ def load_toml(path: Path) -> dict:
         return tomllib.load(f)
 
 
+AUTO_TRIAGE_MODES = ("off", "suggestions")
+
+
 def default_config(provider: str = "claude") -> dict:
     """Every default lives here: the user config only says what differs from it."""
     return {
@@ -40,6 +43,7 @@ def default_config(provider: str = "claude") -> dict:
         "context": {"active": ""},
         "ui": {"language": DEFAULT_LANGUAGE},
         "policies": {"deny": list(DEFAULT_DENY), "ask": []},
+        "review": {"auto_triage": "off"},
         "agents": json.loads(json.dumps({role: {k: v for k, v in a.items() if k != "tier"}
                                          for role, a in DEFAULT_AGENTS.items()})),
     }
@@ -48,6 +52,13 @@ def default_config(provider: str = "claude") -> dict:
 def execution_providers(cfg: dict) -> list[str]:
     """[execution] providers, or the chat's provider when the list is empty."""
     return list(cfg.get("execution", {}).get("providers") or [cfg["provider"]["name"]])
+
+
+def check_review(cfg: dict, rep: Report) -> None:
+    value = cfg.get("review", {}).get("auto_triage", "off")
+    if value not in AUTO_TRIAGE_MODES:
+        rep.error(f"aidw.config.toml: [review] auto_triage = {value!r} is unknown "
+                  f"(use one of: {', '.join(AUTO_TRIAGE_MODES)})")
 
 
 def check_execution(cfg: dict, rep: Report) -> None:
