@@ -14,13 +14,13 @@ AiDW is a multi-provider workflow supporting **T3 Code** (cross-provider orchest
 
 In T3 the chat plans, reviews, defines QA criteria and guides manual testing. Search, research, documentation, implementation, test data and automation use DeepSeek Flash through OpenCode Go with `variant=high`. Missing support stops delegation. In Codex and Antigravity the host chat plans and reviews. Codex routes implementation to Luna, Terra or Sol by increasing complexity. Antigravity uses Helium at medium or high.
 
-On Claude Code the chat always orchestrates, plans and reviews. Three CLI providers can be turned on for the machine with `/aidw providers` (or `python aidw.py providers on <name>`, or the Providers panel):
+On Claude Code the chat orchestrates. Three CLI providers can be turned on for the machine with `/aidw providers` (or `python aidw.py providers on <name>`, or the Providers panel):
 
-- **OpenCode** runs the explorer, coder, documenter and the QA's test data and automated tests, on DeepSeek Flash High (Max after 2 consecutive failures of the role on the same delivery).
+- **OpenCode** runs the explorer, coder, documenter and the QA's test data and automated tests, on DeepSeek Flash High (Max after 2 consecutive failures of the role on the same delivery). With it on, the chat also keeps planning, review and QA planning inline.
 - **Codex** gives the reviewer a second opinion on standard and complex deliveries: once per delivery, first round, read-only, in parallel with the review.
 - **Antigravity** does the researcher's web research, read-only (`agy`).
 
-Off, those roles stay with the native Claude agents. A change applies to every Claude Code chat on the machine at the next delegation, and what is already running finishes normally. Quotas of the active providers are in `providers --usage` and in the Providers panel ([commands.md](commands.md#providers-in-claude-code)).
+With OpenCode off, the planner, reviewer and the other roles run as native Claude agents; Codex and Antigravity still take their roles when on, and without Antigravity the researcher runs on a cheaper Claude model. A change applies to every Claude Code chat on the machine at the next delegation, and what is already running finishes normally. Quotas of the active providers are in `providers --usage` and in the Providers panel ([commands.md](commands.md#providers-in-claude-code)).
 
 
 ## Comparison

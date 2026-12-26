@@ -22,6 +22,22 @@ only Codex's own approvals and sandbox apply ([claude-and-codex.md](claude-and-c
 | **Private contexts & privacy guard** | The context repository is its own and ignored by AiDW's Git; `doctor`, `context check`, and `tests/run.py` fail if that stops being true or if any `[privacy] terms` word leaks into tracked AiDW files |
 | **Secrets** | Never in a file, log, plan, review or comment. `doctor` only checks that variables exist; `context list` shows the remote only by host; provider quotas carry no account data |
 
+### Permissions `install` adds without asking
+
+`install` writes `allow` rules, in Bash and PowerShell (quoted or not, forward or backslash, Git Bash path), for the
+routine `aidw.py` commands: `record *`, `status`, `status *`, `doctor`, `project *`, `demand *`, `session *`,
+`worktree *`, `context *`, `kb *`, `route *`, `guard *`, `host`, `host *`, `models`, `models *`, `delegate *`,
+`providers`, `providers *`, `workers`, `workers *` and `opencode` (no action). `delegate` is included: the orchestrator
+can start a cross-provider agent without prompting; what that run may do is still its provider contract (below). The
+installers and maintenance commands (`install`, `apply`, `setup`, `configure`, `uninstall`, `migrate`) and
+`opencode update`/`opencode schedule` are not in that list.
+
+What remains `ask` is yours and the context's: your `[policies] ask`, the context's `ask` and `git_ask` (commit, push,
+merge, rebase, checkout, branch deletion and write SQL in the usual contexts), and the default `deny` still blocks
+force push, `reset --hard`, `clean -f` and reading `.env`
+([configuration.md](configuration.md#policies-advanced)). The context's own `allow` and the MCP servers
+`config/mcp.toml` marks `allow` go on top.
+
 ## CLI providers in Claude Code
 
 The providers turned on in Claude Code ([commands.md](commands.md#providers-in-claude-code)) run under a narrow

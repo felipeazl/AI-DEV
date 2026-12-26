@@ -173,5 +173,9 @@ python aidw.py demand set us-1234 --step REVIEW --status paused --note "waiting 
 ```
 
 `demand.json` keeps the step, the status (`active`, `paused`, `done`, `dropped`), the title, the summary, the note (where it
-stopped), the repositories with their PRs, the Tasks, the fix loop, the outside steps and the step history. It is what lets you close the chat and come back later. Every option of
-`demand set`: [commands.md](commands.md#day-to-day).
+stopped), the repositories with their PRs, the Tasks, the fix loop, the outside steps, the step history, the `dead_ends`
+and `open_questions` (each with its text and time; deduplicated, at most 300 characters, the 20 most recent kept).
+It is what lets you close the chat and come back later. `interruption.json` in the demand folder records the last
+quota, billing or server interruption written by the `StopFailure` hook: time, session prefix, provider, error and step.
+`demand show <id>` returns both lists and `interruption`; `demand list` omits them, and a successful `demand set` clears
+the interruption record. Every option of `demand set`: [commands.md](commands.md#day-to-day).

@@ -55,7 +55,7 @@ The session host controls folders. T3 tools manage project folders and create wo
 
 ### Providers in Claude Code
 
-Claude Code always orchestrates, plans and reviews. The extra CLI providers (`opencode`, `codex`, `antigravity`) are turned on or off for the whole machine, not per chat:
+On Claude Code the chat orchestrates; with OpenCode on it also keeps planning, review and QA planning inline. The extra CLI providers (`opencode`, `codex`, `antigravity`) are turned on or off for the whole machine, not per chat:
 
 | Command | What it does |
 |---|---|
@@ -68,8 +68,8 @@ A change applies to every Claude Code chat on the machine at its next delegation
 
 | Provider | When on | When off |
 |---|---|---|
-| Claude | orchestrator, planner and reviewer (always on) | — |
-| OpenCode | explorer, coder, documenter, test data and automated tests, on DeepSeek Flash High (Max after 2 consecutive failures of the role on the same delivery) | native Claude agents |
+| Claude | orchestrator; planner, reviewer and QA planning stay in the chat when OpenCode is on | — |
+| OpenCode | explorer, coder, documenter, test data and automated tests, on DeepSeek Flash High (Max after 2 consecutive failures of the role on the same delivery); planner, reviewer and QA planning stay in the chat | the delegated roles go to native Claude agents |
 | Codex | reviewer's second opinion on standard and complex deliveries: once per delivery, first round, read-only, in parallel with the review; the reviewer confirms every finding before it enters the review | no second opinion |
 | Antigravity | web research: the `researcher` role runs on `agy`, read-only | native Claude researcher on a cheaper model (Haiku or Sonnet) |
 
@@ -103,8 +103,8 @@ On resume, run `demand show <id>`. The `workspace` field gives the current host,
 |---|---|
 | `open [--provider claude\|codex] [--demand <id> [--repo <repo>] \| --path <dir>] [--no-orchestrate] [--print] [--app]` | Opens the CLI in the demand's worktree (or a folder), already calling the orchestrator. `--print` only shows the command; `--app` (Codex) opens the Codex desktop app |
 | `project detect [--path <dir>] [--json]` | A folder's repository, context system and demand |
-| `demand set <id> [--step S] [--status active\|paused\|done\|dropped] [--title t] [--note n] [--summary s] [--pr REPO=N] [--task TICKET=ID] [--loop ID\|-] [--extra-step STEP]` | Writes the demand state (see below) |
-| `demand show <id>` · `demand list [--active] [--stale-days N]` | Read the state; `--active` groups the unfinished ones (your turn, waiting outside AiDW, paused, idle for more than N days, default 14) |
+| `demand set <id> [--step S] [--status active\|paused\|done\|dropped] [--title t] [--note n] [--summary s] [--pr REPO=N] [--task TICKET=ID] [--loop ID\|-] [--extra-step STEP] [--dead-end TEXT] [--open-question TEXT] [--answered TEXT]` | Writes the demand state (see below) |
+| `demand show <id>` · `demand list [--active] [--stale-days N]` | Read the state; `show` includes dead ends, open questions and the interruption record; `list` omits them and `--active` groups the unfinished ones (your turn, waiting outside AiDW, paused, idle for more than N days, default 14) |
 | `session bind [--mode <mode>] [--request <text>] [--demand <id>]` · `session unbind` | Puts this Claude Code session into (or out of) orchestrator mode and binds the demand it drives; the `/aidw` router runs it with the mode it chose (the session resumes with that mode after a compaction); `--session` overrides `$CLAUDE_CODE_SESSION_ID` |
 | `worktree create --repo <dir> --demand <id> [--slug s] [--base b] [--pr n]` | The demand's worktree, branch and junctions (idempotent); `--pr` makes a read-only worktree of someone else's PR |
 | `worktree list` · `inspect <id or path>` · `remove <id or path>` · `cleanup [--closed] [--older-than N] [--prune-build] [--dry-run]` | Status, safe removal (`--repo` when the demand has several), registry cleanup, safe removal of closed demands (`--closed`, optionally `--older-than N` days) and pruning of untracked/ignored `bin/` and `obj/` folders (`--prune-build`) |
@@ -125,6 +125,9 @@ On resume, run `demand show <id>`. The `workspace` field gives the current host,
 | `--task TICKET=ID` | The work item created for a delivery, e.g. `E1=5001` (repeatable) |
 | `--loop ID` | A fix loop after delivery (e.g. `bug-1234`): its review rounds count from 1; `-` clears it |
 | `--extra-step STEP` | An outside step of the context the demand goes through (repeatable; `-STEP` removes it) |
+| `--dead-end TEXT` | An approach tried that did not work (repeatable; deduplicated, up to 300 characters, the 20 most recent are kept) |
+| `--open-question TEXT` | A question still open, shown on resume (repeatable; same limits as `--dead-end`) |
+| `--answered TEXT` | Closes the open question with this exact text or with a unique prefix (repeatable); a non-match or ambiguous prefix fails without changing anything |
 
 ### Contexts
 
@@ -141,10 +144,13 @@ On resume, run `demand show <id>`. The `workspace` field gives the current host,
 | Command | What it does |
 |---|---|
 | `kb show <system\|note> [--brief] [--json]` | A note, its links and who cites it (system key, name, alias or title). `--brief`: only the note |
-| `kb search <words> [--limit n] [--json]` | Notes with all the words, accent- and case-insensitive; title and keywords weigh more |
-| `kb check [--json]` | Broken links, repeated names, frontmatter, unknown systems, systems without a note, orphans, secret-looking text; warns on notes over 150 lines or unchecked for 6 months (also runs in `context check`) |
+| `kb search <words> [--limit n] [--json]` | Notes with all the words, accent- and case-insensitive; title and keywords weigh more. When no note has all words and the term has two or more, returns the partial matches with the most words found, marked `partial` with the missing words (the CLI says so before listing) |
+| `kb check [--json]` | Broken links, repeated names, frontmatter, malformed `codigo`, unknown systems, systems without a note, orphans, secret-looking text; warns on notes over 150 lines and notes without `codigo` unchecked for 6 months (also runs in `context check`) |
 | `kb index` | Regenerates `index.md`: notes by type and the concepts glossary |
-| `kb collect <demand> [--json]` | Gathers what the demand learned (the reports' *Knowledge base* sections, `learnings-<id>.md`, the summary's notes, the plan's decisions, the answered questions of a survey, refinement or explanation) into `collect-<id>.md`, for `/aidw:done` |
+| `kb stamp <note> <repo:path>… [--json]` | Writes or updates the note's `codigo` frontmatter with those supporting files (1 to 5), hashed from the repository's base branch; fails without writing for a missing note, repository or file, or a path not merged yet |
+| `kb stale [--json]` | Lists only notes with `codigo` that are not current (`changed`, `missing`, `unmerged`), with the reference and reason; `unknown` (repository absent or reference without hash) is a separate group and not a problem; ends with how many notes have and lack `codigo`, exit 0 |
+| `kb affected --demand <id> [--json]` | Lists the notes that cite files changed in the demand (worktree diff against `base` plus untracked files, or `<base>...<branch>` without a worktree), with the files linking them; warns without failing when neither exists |
+| `kb collect <demand> [--json]` | Gathers what the demand learned (the reports' *Knowledge base* sections, `learnings-<id>.md`, the summary's notes, the plan's decisions, the answered questions of a survey, refinement or explanation) into `collect-<id>.md`, for `/aidw:done`; masks secret-looking values in the gathered text and reports how many per file (a helper, not a guarantee) |
 
 ### Routing, models and host
 
@@ -153,7 +159,7 @@ On resume, run `demand show <id>`. The `workspace` field gives the current host,
 | `models [--capabilities <file>] [--json]` | Shows the model family ruler (`config/models.toml`), newest resolved models per provider (`claude`, `codex`, `gemini`), chat-only families (`fable`, `astra`) and warnings for unknown families |
 | `route --role <r> [--demand <d>] [--delivery E1] [--round N] [--kind k] [--signal s] [--raise-to lvl --reason r] [--dev-provider p] [--host h] [--chat-provider p] [--capabilities f] [--no-save] [--json]` | Resolves complexity level, tier, effort, provider, model and method (`native` \| `t3` \| `inline`) before a delegation and saves `<demand>/routes.json` |
 | `route --session [--json]` | Prints the current session routing table for all 6 delegated roles |
-| `route --report [--json]` | Calibration report across demands: level × provider × delegations × kept/discarded findings × cost |
+| `route --report [--json]` | Calibration report across demands: level × provider × delegations × kept/discarded findings × cost (API prices in `aidw_core/execution/metrics.py`, checked 2026-12-26) |
 | `host [--json]` | Detects the current host (`t3-code`, `claude-code`, `codex`, `gemini`) and chat provider |
 | `guard snapshot\|check --worktree <dir> --demand <d> [--label x] [--json]` | Snapshots the worktree before a read-only cross-provider agent runs and verifies nothing changed (`state: "agent_wrote"` if modified) |
 
@@ -182,6 +188,9 @@ claude plugin test mods/aidw-mods        # runs the mod tests (separate from tes
 python -m unittest discover -s tests
 python tests/test_apply.py --update  # update golden files for an intentional change
 ```
+
+CI runs the full suite (`python tests/run.py -j 4`) on Linux (Ubuntu, Python 3.13 and 3.11), Windows and macOS (Python
+3.13) in `.github/workflows/tests.yml`; a newer run cancels the previous one on the same ref.
 
 The runner accepts class, method and qualified-name filters, and `-j` controls parallel processes. Unit tests run in the runner process with external I/O controls. Integration and architecture tests run in separate processes. A selection with no tests fails.
 

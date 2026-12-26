@@ -203,7 +203,7 @@ How routing, the family ruler, and overrides work: [docs/agents.md](docs/agents.
 
 In T3 Code, the chat owns QA criteria, the test plan, manual test steps, and evidence collection with you. DeepSeek Flash High (OpenCode Go) is delegated only to find authorized test data and run automated backend or web checks (`--role qa --qa-task data|automated`). The default `--qa-task plan` stays in chat; `manual` also stays in chat.
 
-In Claude Code, the chat always orchestrates, plans and reviews. Turned on with `/aidw providers` (or the Providers panel), OpenCode runs exploration, code, documentation and automated tests, Codex gives the reviewer a second opinion on standard and complex deliveries, and Antigravity does web research. Off, those roles stay with the native Claude agents.
+In Claude Code the chat orchestrates. With **OpenCode** on (turned on with `/aidw providers` or the Providers panel), the chat also keeps planning, review and QA planning inline, while OpenCode runs exploration, code, documentation and automated tests; **Codex** gives the reviewer a second opinion on standard and complex deliveries, and **Antigravity** does web research. With OpenCode off, the planner, reviewer and the other roles run as native Claude agents; Codex and Antigravity keep their roles when on.
 
 ### Skills
 
