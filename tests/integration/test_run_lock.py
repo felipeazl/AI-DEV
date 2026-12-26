@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
+
+from support.apply_support import REPO
+
+sys.path.insert(0, str(REPO))
 
 from aidw_core.execution import providers
 
