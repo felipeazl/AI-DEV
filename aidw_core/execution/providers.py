@@ -144,12 +144,23 @@ def run_lock_path(demand: Path, agent: str, label: str) -> Path:
     return Path(demand) / f".lock-{_lock_part(agent)}-{_lock_part(label)}"
 
 
+LOCK_PID_WAIT = 2.0  # seconds given to the owner of a lock that exists but has no PID yet
+
+
 def _read_lock_pid(path: Path) -> int | None:
     try:
         head = path.read_text(encoding="utf-8").strip().split()
         return int(head[0]) if head else None
     except (OSError, ValueError):
         return None
+
+
+def _wait_lock_pid(path: Path) -> int | None:
+    """The PID is written an instant after the file is created: an empty lock is only dead after LOCK_PID_WAIT."""
+    end = time.monotonic() + LOCK_PID_WAIT
+    while (pid := _read_lock_pid(path)) is None and path.exists() and time.monotonic() < end:
+        time.sleep(0.05)
+    return pid
 
 
 def acquire_run_lock(demand: Path, agent: str, label: str) -> tuple[Path | None, int | None]:
@@ -160,7 +171,7 @@ def acquire_run_lock(demand: Path, agent: str, label: str) -> tuple[Path | None,
         try:
             fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
         except FileExistsError:
-            pid = _read_lock_pid(path)
+            pid = _wait_lock_pid(path)
             if pid is not None and pid_alive(pid):
                 return None, pid
             try:

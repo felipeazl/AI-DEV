@@ -547,7 +547,9 @@ class WorkersTest(unittest.TestCase):
                 "--demand", str(self.demand), "--worktree", str(self.wt), "--label", "dup")
         proc = self.spawn_aidw(*args, env_extra={"CODEX_STUB_MODE": "sleep", "STUB_SLEEP": "30"})
         try:
-            lock = self.wait_for(lambda: next(self.demand.glob(".lock-coder-dup*"), None))
+            # The file exists an instant before its PID is written: wait for the content, not just the name.
+            lock = self.wait_for(lambda: next((p for p in self.demand.glob(".lock-coder-dup*")
+                                               if p.read_text(encoding="utf-8").strip()), None))
             self.assertIsNotNone(lock, "lock file with the running PID")
             self.assertEqual(lock.read_text(encoding="utf-8").strip(), str(proc.pid))
             live = self.wait_for(lambda: next((p for p in self.demand.glob("worker-live-*.json")
