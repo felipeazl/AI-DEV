@@ -103,7 +103,9 @@ provider_instance_id = "opencode"
 family = "deepseek-flash"
 variant = "high"
 
-# Providers used by Claude Code for the reviewer's second opinion and for research.
+# Providers used by Claude Code for the reviewer's second opinion on Codex and for research on
+# Antigravity. Work functions (explore, code, docs, tests) use the role matrix, and an Antigravity
+# second opinion uses [routing.matrix.reviewer].
 [routing.providers.codex]
 tier = "top"
 effort = "high"

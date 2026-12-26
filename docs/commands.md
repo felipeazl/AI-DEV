@@ -27,7 +27,7 @@ moments: `/aidw:list` and `/aidw:done`.
 | `/aidw context [list]` | `$aidw context` | Contexts, which one is active, repository, systems, plugin status |
 | `/aidw context use <name>` | `$aidw context use <name>` | Validates and activates a context and regenerates the environment |
 | `/aidw context create` | `$aidw context create` | Creates a new context (analysis of the repositories + at least 10 questions) |
-| `/aidw providers [list \| on <name> \| off <name>]` | `$aidw providers` | Lists, turns on or off the CLI providers of Claude Code (`opencode`, `codex`, `antigravity`) and shows plan quotas; never turns one on by itself ([Providers in Claude Code](#providers-in-claude-code)) |
+| `/aidw providers [list \| on <name> \| off <name> \| assign <function> <provider>]` | `$aidw providers` | Lists, turns on or off the CLI providers of Claude Code (`opencode`, `codex`, `antigravity`) or assigns a function to a provider, and shows plan quotas; never turns one on by itself ([Providers in Claude Code](#providers-in-claude-code)) |
 | `/aidw <context mode> …` | `$aidw <context mode> …` | A mode the active context adds: one of its skills with `user-invocable: true` (e.g. a support-ticket mode); the router lists it with the others ([skills.md](skills.md)) |
 | `/aidw:list [all\|<days>\|drop <id>…]` | `$aidw-list` | The open demands of the active context (not closed by `/aidw:done` nor `dropped`), grouped: your turn, waiting outside AiDW (code review, QA, UX), paused, idle for more than 14 days; with the PRs and how to resume. Offers to close abandoned ones and tests as `dropped`, only with your OK. Does not enter orchestrator mode |
 | `/aidw:done` | `$aidw-done` | Closes the task: writes what it learned into the context (the demand's note and the knowledge notes it touched; build and environment in `context.toml`), validates, reinstalls, commits and pushes only the context repository and marks the demand `done` |
@@ -62,6 +62,7 @@ On Claude Code the chat orchestrates; with OpenCode on it also keeps planning, r
 | `providers [--usage] [--json]` | Lists Claude and the three providers with state: on, off, blocked by the context or not installed. `--usage` adds each active provider's plan windows (`5h`, `7d`, `30d`, as % used and when they reset); `--json` gives the same as data |
 | `providers on <name>` | Turns one provider on after checking its CLI is in PATH and logged in; refuses without writing when it is not ready or the context blocks it |
 | `providers off <name>` | Turns it off, keeping the others |
+| `providers assign <function> <provider>` | Chooses which provider performs a function; a CLI provider is turned on in the same command (same CLI and login check as `on`; nothing changes when the check fails) |
 | `workers [native\|deepseek]` | Legacy switch for old chats: `deepseek` turns `opencode` on and `native` turns it off (`--usage` returns the OpenCode quota JSON) |
 
 A change applies to every Claude Code chat on the machine at its next delegation: no install and no new chat, and anything already running finishes normally. `/aidw providers` (skill) and the Providers panel (`/providers`) do the same; the panel spends no tokens. The state lives in `.aidw/providers-claude.json`; the active context can restrict providers with `[execution] providers` in `context.toml` ([configuration.md](configuration.md#execution-providers-in-the-context)), and `doctor` checks the CLI and the login of each active one.
@@ -72,6 +73,21 @@ A change applies to every Claude Code chat on the machine at its next delegation
 | OpenCode | explorer, coder, documenter, test data and automated tests, on DeepSeek Flash High (Max after 2 consecutive failures of the role on the same delivery); planner, reviewer and QA planning stay in the chat | the delegated roles go to native Claude agents |
 | Codex | reviewer's second opinion on standard and complex deliveries: once per delivery, first round, read-only, in parallel with the review; the reviewer confirms every finding before it enters the review | no second opinion |
 | Antigravity | web research: the `researcher` role runs on `agy`, read-only | native Claude researcher on a cheaper model (Haiku or Sonnet) |
+
+Each function chooses its provider with `providers assign <function> <provider>`; `providers --json` lists each function's effective provider and its options (without the blocked or not installed providers). A saved choice falls back to `claude` (`none` for `second_opinion`) while its provider is off, blocked or excluded with `--without`, and applies again when turned back on.
+
+| Function | Role | Options | Default |
+|---|---|---|---|
+| `explore` | explorer | `claude`, `opencode`, `codex`, `antigravity` | `opencode` |
+| `code` | coder | `claude`, `opencode`, `codex` | `opencode` |
+| `docs` | documenter | `claude`, `opencode`, `codex` | `opencode` |
+| `tests` | QA with `--qa-task data\|automated` | `claude`, `opencode`, `codex` | `opencode` |
+| `research` | researcher | `claude`, `antigravity` | `antigravity` |
+| `second_opinion` | reviewer with `--second-opinion` | `none`, `codex`, `antigravity` | `codex` |
+
+With `functions` absent every function uses its default. Planner, reviewer and QA planning stay inline when any of `explore`, `code`, `docs` or `tests` runs on a CLI provider; otherwise they use native Claude agents. Codex or Antigravity in a work function uses the role matrix for tier and effort; the Codex second opinion and Antigravity research keep `[routing.providers.*]`, and an Antigravity second opinion uses the reviewer matrix.
+
+**Codex as a worker:** it writes only in the delivery's worktree and in the demand folder (the documenter, only in the demand), `git push` is blocked in its runs, and coder and QA require `--worktree`. On Windows, runs started together take turns until each one's first command ends, because its sandbox fails when several prepare it at once; after that they run in parallel.
 
 `route` reads the active set on every delegation. A failure is a run that ends in error, times out or brings no valid result, or work sent back (`--kind fix` after a run that had ended well). A new task that ends well clears the count; a delivery that reached Max stays on it. The limit is `[routing.workers] escalate_after` in `orchestrator/config/routing.toml` (a context can override it). The runs are in `<demand>/worker-runs.jsonl`. `route` picks the newest stable `deepseek-v*-flash` listed by `opencode models`; when it is unavailable it stops with the reason, without swapping models. T3 workers follow the same High to Max escalation per delivery; when the catalog does not offer Max, they stay on High with a warning.
 

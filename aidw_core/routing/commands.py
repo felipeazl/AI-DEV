@@ -201,7 +201,7 @@ def route_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         return 1
     host_now, _ = detect_host(cfg, getattr(args, "host", "") or "", getattr(args, "chat_provider", "") or "")
     from aidw_core.installation.profiles import worker_mode
-    from aidw_core.installation.provider_state import active_providers
+    from aidw_core.installation.provider_state import active_providers, read_functions
     execution = dict(cfg.get("execution", {}))
     if host_now == "claude-code":
         active = list(active_providers(ctx))
@@ -211,9 +211,11 @@ def route_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         elif override == "native" and "opencode" in active:
             active.remove("opencode")
         execution["active"] = tuple(n for n in ("opencode", "codex", "antigravity") if n in active)
+        execution["functions"] = read_functions()[0]
         workers = "deepseek" if "opencode" in execution["active"] else "native"
     else:
         execution.pop("active", None)
+        execution.pop("functions", None)
         workers = getattr(args, "workers", None) or worker_mode(host_now)
     execution["workers"] = workers
     cfg = {**cfg, "execution": execution}

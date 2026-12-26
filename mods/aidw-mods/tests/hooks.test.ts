@@ -1,6 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
+import { C } from '../hooks/views'
+
 const STATE = 'C:/AiDW/contexts/x/demandas'
 const SESSION = 's-orquestrador'
 const METRICAS =
@@ -116,7 +118,8 @@ const proc = (stdout: string, exitCode = 0) => ({
 /** A provider list row for the fake `aidw.py providers`. */
 const providerRow = (name: string, label: string, over: Record<string, unknown> = {}) =>
   ({ name, label, active: false, state: 'off', reason: '', ...over })
-const providersJson = (providers: unknown[], error = '') => JSON.stringify({ providers, error })
+const providersJson = (providers: unknown[], error = '', functions?: unknown[]) =>
+  JSON.stringify({ providers, ...(functions ? { functions } : {}), error })
 
 /** `fake` is the folder where the session opens. `panel: false` is a context without the panel. */
 function fake(
@@ -711,7 +714,7 @@ test('uso do OpenCode: aparece ao passar o mouse no consumo; com os agentes nati
   await before.unmount()
   await f.clock.advance(5_000)
   const band = await mounted()
-  for (const text of [/^80%$/, /^Renovação$/, /^Mês$/, /^0%$/, /^12,9M tokens$/, /^31,0M tokens$/]) await has(band, text)
+  for (const text of [/^80%$/, /^Renovação$/, /^Mês$/, /^0%$/, /^12\.9M tokens$/, /^31\.0M tokens$/]) await has(band, text)
   // what the app needs to open it: hidden, right under the keyed usage box, with neither a `key` nor a hover `scope`
   type Node = { type?: string; props?: Record<string, unknown>; hover?: Record<string, unknown>; children?: (Node | string)[] }
   const all = (n: Node | string): Node[] => (typeof n === 'string' ? [] : [n, ...(n.children ?? []).flatMap(all)])
@@ -720,6 +723,79 @@ test('uso do OpenCode: aparece ao passar o mouse no consumo; com os agentes nati
   expect(card?.props?.display).toBe('none')
   expect(card?.hover).toEqual({ display: 'flex' })
   expect(card?.props?.key).toBeUndefined()
+  await band.unmount()
+})
+
+test('faixa: hover com todos os provedores ligados e aviso a partir de 75%', async ($, on) => {
+  const providers = providersJson([
+    providerRow('claude', 'Claude', { active: true, state: 'on' }),
+    providerRow('opencode', 'OpenCode', { active: true, state: 'on' }),
+    providerRow('codex', 'Codex', { active: true, state: 'on' }),
+    providerRow('antigravity', 'Antigravity', { active: true, state: 'on' }),
+  ])
+  const usage = providersJson([
+    providerRow('claude', 'Claude', { active: true, state: 'on' }),
+    providerRow('opencode', 'OpenCode', {
+      active: true, state: 'on',
+      usage: {
+        windows: { '5h': { percent: 10, resetsAt: '' }, '7d': { percent: 80, resetsAt: '' }, '30d': { percent: 20, resetsAt: '' } },
+        tokens: { today: { tokens: 1500, calls: 2 }, week: { tokens: 9500, calls: 9 } },
+      },
+    }),
+    providerRow('codex', 'Codex', {
+      active: true, state: 'on',
+      usage: { windows: { '5h': { percent: 82, resetsAt: '' }, '7d': { percent: 40, resetsAt: '' } } },
+    }),
+    providerRow('antigravity', 'Antigravity', {
+      active: true, state: 'on',
+      usage: { windows: {}, error: 'not signed in' },
+    }),
+  ])
+  const f = fake(on, { orchestrating: true, demand: 'us-1', providers, providersUsage: usage })
+  await $.session.start(START('us-1'))
+  await f.clock.advance(5_000)
+  await flush()
+  const band = await $.ui.mount({ plugin: 'aidw-mods', surface: 'desktop', component: 'AbovePrompt', props: PROPS_BAND })
+  for (const text of [/^OpenCode Go$/, /^Codex$/, /^Antigravity$/, /^2k tokens$/, /^10k tokens$/, /^sem login$/]) await has(band, text)
+  // worst window of each provider on the band line only from 75%
+  await has(band, /^Codex 5h 82%$/)
+  await has(band, /^OpenCode 7d 80%$/)
+  expect(await band.findAll({ type: 'Text', text: /^Renovação$/ })).toHaveLength(1)
+  type Node = { type?: string; props?: Record<string, unknown>; hover?: Record<string, unknown>; children?: (Node | string)[] }
+  const all = (n: Node | string): Node[] => (typeof n === 'string' ? [] : [n, ...(n.children ?? []).flatMap(all)])
+  const box = all((await band.drawn()) as Node).find(n => n.props?.key === 'usage')
+  const card = box?.children?.find((n): n is Node => typeof n !== 'string' && n.props?.position === 'absolute')
+  expect(card?.props?.display).toBe('none')
+  expect(card?.hover).toEqual({ display: 'flex' })
+  expect(card?.props?.key).toBeUndefined()
+  await band.unmount()
+})
+
+test('faixa: aviso de provedor só a partir de 75% e com a cor de level', async ($, on) => {
+  const providers = providersJson([
+    providerRow('claude', 'Claude', { active: true, state: 'on' }),
+    providerRow('codex', 'Codex', { active: true, state: 'on' }),
+    providerRow('antigravity', 'Antigravity', { active: true, state: 'on' }),
+  ])
+  const usage = providersJson([
+    providerRow('codex', 'Codex', {
+      active: true, state: 'on',
+      usage: { windows: { '5h': { percent: 74, resetsAt: '' }, '7d': { percent: 60, resetsAt: '' } } },
+    }),
+    providerRow('antigravity', 'Antigravity', {
+      active: true, state: 'on',
+      usage: { windows: { '5h': { percent: 75, resetsAt: '' } } },
+    }),
+  ])
+  const f = fake(on, { orchestrating: true, demand: 'us-1', providers, providersUsage: usage })
+  await $.session.start(START('us-1'))
+  await f.clock.advance(5_000)
+  await flush()
+  const band = await $.ui.mount({ plugin: 'aidw-mods', surface: 'desktop', component: 'AbovePrompt', props: PROPS_BAND })
+  expect(await band.find({ type: 'Text', text: /Codex .*74%/ })).toBeUndefined()
+  await has(band, /^Antigravity 5h 75%$/)
+  const warning = await band.find({ type: 'Text', text: /^Antigravity 5h 75%$/ })
+  expect(warning?.props?.color).toBe(C.amber)
   await band.unmount()
 })
 
@@ -898,7 +974,8 @@ test('provedores: painel sem demanda, comando /providers e botão na faixa', asy
   await flush()
   await pane.unmount()
   pane = await $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers', props: PROPS_PANE })
-  await has(pane, /^sempre ligado$/)
+  expect(await pane.find({ type: 'Text', text: /sempre ligado/ })).toBeUndefined()
+  expect(await pane.find({ type: 'Text', text: /Quem faz o quê/ })).toBeUndefined()
   await pane.unmount()
   const before = f.opens
   const ran = await $.command.run({ command: 'providers', args: '' } as never)
@@ -906,7 +983,7 @@ test('provedores: painel sem demanda, comando /providers e botão na faixa', asy
   expect(f.opens).toBe(before + 1)
   await flush()
   pane = await $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers', props: PROPS_PANE })
-  await has(pane, /^sempre ligado$/)
+  expect(await pane.find({ type: 'Text', text: /sempre ligado/ })).toBeUndefined()
   await has(pane, /^não instalado$/)
   expect(await pane.find({ key: 'provider-claude' })).toBeUndefined()
   expect(await pane.find({ key: 'provider-opencode' })).toBeDefined()
@@ -915,7 +992,7 @@ test('provedores: painel sem demanda, comando /providers e botão na faixa', asy
   await pane.unmount()
 })
 
-test('provedores: desenho dos estados, papéis e cotas', async ($, on) => {
+test('provedores: desenho dos estados, funções e cotas', async ($, on) => {
   const list = providersJson([
     providerRow('claude', 'Claude', { active: true, state: 'on' }),
     providerRow('opencode', 'OpenCode', { active: true, state: 'on' }),
@@ -953,10 +1030,9 @@ test('provedores: desenho dos estados, papéis e cotas', async ($, on) => {
   await flush()
 
   const pane = await $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers', props: PROPS_PANE })
-  for (const role of [/^orquestra, planeja e revisa$/, /^código, exploração, documentação e testes automáticos$/, /^segunda opinião na revisão$/, /^pesquisa na web$/]) {
-    await has(pane, role)
-  }
-  await has(pane, /^sempre ligado$/)
+  await has(pane, /^orquestrar, planejar e revisar$/)
+  await has(pane, /^sem função$/)
+  expect(await pane.find({ type: 'Text', text: /sempre ligado/ })).toBeUndefined()
   await has(pane, /^não instalado$/)
   await has(pane, /^Mês$/)
   await has(pane, /^91%$/)
@@ -967,8 +1043,8 @@ test('provedores: desenho dos estados, papéis e cotas', async ($, on) => {
   await has(pane, /^2h00$/)
   await has(pane, /^Hoje$/)
   await has(pane, /^Últimos 7 dias$/)
-  await has(pane, /^12,9M tokens$/)
-  await has(pane, /^31,0M tokens$/)
+  await has(pane, /^12\.9M tokens$/)
+  await has(pane, /^31\.0M tokens$/)
   expect(await pane.find({ key: 'provider-opencode' })).toBeDefined()
   expect(await pane.find({ key: 'provider-codex' })).toBeDefined()
   expect(await pane.find({ key: 'provider-claude' })).toBeUndefined()
@@ -1202,6 +1278,253 @@ test('provedores: consultas de cota não se sobrepõem', async ($, on) => {
   await flush()
   await f.clock.advance(1)
   await pane.unmount()
+})
+
+test('provedores: cards em grade, Claude laranja sem botão, desligado apagado e funções atuais', async ($, on) => {
+  const functions = [
+    { name: 'code', provider: 'opencode', options: ['claude', 'opencode', 'codex'] },
+    { name: 'research', provider: 'claude', options: ['claude', 'antigravity'] },
+  ]
+  const list = providersJson([
+    providerRow('claude', 'Claude', { active: true, state: 'on' }),
+    providerRow('opencode', 'OpenCode', { active: true, state: 'on' }),
+    providerRow('codex', 'Codex'),
+    providerRow('antigravity', 'Antigravity'),
+  ], '', functions)
+  const f = fake(on, { orchestrating: false, demand: 'us-1', providers: list, providersUsage: providersJson([]) })
+  await $.session.start(START('us-1'))
+  await $.command.run({ command: 'providers', args: '' } as never)
+  await flush()
+  const pane = await $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers', props: PROPS_PANE })
+  expect(await pane.find({ key: 'provider-claude' })).toBeUndefined()
+  expect(await pane.find({ type: 'Text', text: /sempre ligado/ })).toBeUndefined()
+  await has(pane, /^orquestrar, planejar e revisar, pesquisar na web$/)
+  await has(pane, /^escrever o código$/)
+  type Node = { type?: string; props?: Record<string, unknown>; hover?: Record<string, unknown>; children?: (Node | string)[] }
+  const all = (n: Node | string): Node[] => (typeof n === 'string' ? [] : [n, ...(n.children ?? []).flatMap(all)])
+  const nodes = all((await pane.drawn()) as Node)
+  const card = (name: string) => nodes.find(n => n.props?.key === `provider-section-${name}`)
+  expect(card('claude')?.props?.borderStyle).toBe('round')
+  expect(card('claude')?.props?.borderColor).toBe(C.claude)
+  expect(card('opencode')?.props?.borderStyle).toBe('round')
+  expect(card('opencode')?.props?.borderColor).toBe(C.line)
+  expect(card('codex')?.props?.borderColor).toBe(C.line)
+  expect(card('claude')?.props?.width).toBe(78)
+  const grid = nodes.find(n => n.props?.key === 'providers-grid')
+  expect(grid?.props?.flexWrap).toBe('wrap')
+  expect((await pane.find({ type: 'Text', text: /^Codex$/ }))?.props?.color).toBe(C.dim)
+  expect((await pane.find({ type: 'Text', text: /^OpenCode$/ }))?.props?.color).toBeUndefined()
+  await pane.unmount()
+  // narrow panel: one column
+  const narrow = await $.ui.mount({
+    plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers',
+    props: { ...PROPS_PANE, bodyColumns: 60 },
+  })
+  const narrowNodes = all((await narrow.drawn()) as Node)
+  expect(narrowNodes.find(n => n.props?.key === 'provider-section-claude')?.props?.width).toBe('100%')
+  await narrow.unmount()
+  const desktop = await $.ui.mount({ plugin: 'aidw-mods', surface: 'desktop', component: 'Pane', requestId: 'aidw-providers', props: PROPS_PANE })
+  await has(desktop, /^Quem faz o quê$/)
+  await desktop.unmount()
+})
+
+test('provedores: quem faz o quê, rótulos e opções (inclusive ligar e ninguém)', async ($, on) => {
+  const functions = [
+    { name: 'explore', provider: 'opencode', options: ['claude', 'opencode', 'codex', 'antigravity'] },
+    { name: 'code', provider: 'opencode', options: ['claude', 'opencode', 'codex'] },
+    { name: 'docs', provider: 'opencode', options: ['claude', 'opencode', 'codex'] },
+    { name: 'tests', provider: 'opencode', options: ['claude', 'opencode', 'codex'] },
+    { name: 'research', provider: 'claude', options: ['claude', 'antigravity'] },
+    { name: 'second_opinion', provider: 'none', options: ['none', 'codex', 'antigravity'] },
+  ]
+  const list = providersJson([
+    providerRow('claude', 'Claude', { active: true, state: 'on' }),
+    providerRow('opencode', 'OpenCode', { active: true, state: 'on' }),
+    providerRow('codex', 'Codex'),
+    providerRow('antigravity', 'Antigravity'),
+  ], '', functions)
+  const f = fake(on, { orchestrating: false, demand: 'us-1', providers: list, providersUsage: providersJson([]) })
+  await $.session.start(START('us-1'))
+  await $.command.run({ command: 'providers', args: '' } as never)
+  await flush()
+  const pane = await $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers', props: PROPS_PANE })
+  for (const label of [
+    /^Quem faz o quê$/, /^Orquestrar, planejar e revisar$/, /^Explorar o código$/, /^Escrever o código$/,
+    /^Documentar$/, /^Massa e testes automáticos$/, /^Pesquisar na web$/, /^Segunda opinião na revisão$/,
+  ]) await has(pane, label)
+  const code = await pane.find({ key: 'function-code' })
+  expect(code?.props?.value).toBe('opencode')
+  expect((code?.props?.options as { value: string; label: string }[]).map(o => [o.value, o.label])).toEqual([
+    ['claude', 'Claude'], ['opencode', 'OpenCode'], ['codex', 'Codex (ligar)'],
+  ])
+  const opinion = await pane.find({ key: 'function-second_opinion' })
+  expect(opinion?.props?.value).toBe('none')
+  expect((opinion?.props?.options as { value: string; label: string }[]).map(o => [o.value, o.label])).toEqual([
+    ['none', 'Ninguém'], ['codex', 'Codex (ligar)'], ['antigravity', 'Antigravity (ligar)'],
+  ])
+  await pane.unmount()
+})
+
+test('provedores: seletor chama assign uma vez, mostra … durante a ação e aplica a resposta', async ($, on) => {
+  const functions = [{ name: 'code', provider: 'opencode', options: ['claude', 'opencode', 'codex'] }]
+  const initialRows = [
+    providerRow('claude', 'Claude', { active: true, state: 'on' }),
+    providerRow('opencode', 'OpenCode', { active: true, state: 'on' }),
+    providerRow('codex', 'Codex'),
+  ]
+  const updatedRows = [
+    providerRow('claude', 'Claude', { active: true, state: 'on' }),
+    providerRow('opencode', 'OpenCode', { active: true, state: 'on' }),
+    providerRow('codex', 'Codex', { active: true, state: 'on' }),
+  ]
+  const updatedFunctions = [{ name: 'code', provider: 'codex', options: ['claude', 'opencode', 'codex'] }]
+  const initial = providersJson(initialRows, '', functions)
+  const updated = providersJson(updatedRows, '', updatedFunctions)
+  let currentUsage = providersJson(initialRows, '', functions)
+  let resolveAction: ((value: unknown) => void) | undefined
+  const action = new Promise((resolve) => { resolveAction = resolve })
+  const calls: (readonly string[])[] = []
+  let usageCalls = 0
+  const f = fake(on, {
+    orchestrating: false, demand: 'us-1', providers: initial,
+    providersUsage: currentUsage,
+    onProcess: argv => {
+      if (argv.includes('providers') && argv.includes('assign')) {
+        calls.push([...argv])
+        return action
+      }
+      if (argv.includes('providers') && argv.includes('--usage')) {
+        usageCalls += 1
+        return proc(currentUsage)
+      }
+      return undefined
+    },
+  })
+  await $.session.start(START('us-1'))
+  await $.command.run({ command: 'providers', args: '' } as never)
+  await flush()
+  const mount = async () => $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers', props: PROPS_PANE })
+  let pane = await mount()
+  // choosing the current value calls nothing
+  await pane.select({ key: 'function-code', value: 'opencode' })
+  await flush()
+  await f.clock.advance(1)
+  expect(calls).toEqual([])
+  const usageBefore = usageCalls
+  await pane.select({ key: 'function-code', value: 'codex' })
+  await flush()
+  await f.clock.advance(1)
+  expect(calls).toEqual([['python', 'C:/AiDW/aidw.py', 'providers', 'assign', 'code', 'codex', '--json']])
+  // while it runs, the selector becomes … and another click is ignored
+  await pane.unmount()
+  pane = await mount()
+  expect(await pane.find({ key: 'function-code' })).toBeUndefined()
+  await has(pane, /^…$/)
+  await pane.press({ key: 'provider-opencode' })
+  await flush()
+  expect(calls.length).toBe(1)
+  currentUsage = updated
+  resolveAction?.(proc(updated))
+  await flush()
+  await f.clock.advance(1)
+  await pane.unmount()
+  pane = await mount()
+  expect((await pane.find({ key: 'function-code' }))?.props?.value).toBe('codex')
+  expect(usageCalls).toBeGreaterThan(usageBefore)
+  await pane.unmount()
+})
+
+test('provedores: falha do assign mostra o motivo na linha da função e mantém o valor real', async ($, on) => {
+  const functions = [{ name: 'code', provider: 'opencode', options: ['claude', 'opencode', 'codex'] }]
+  const rows = [
+    providerRow('claude', 'Claude', { active: true, state: 'on' }),
+    providerRow('opencode', 'OpenCode', { active: true, state: 'on' }),
+    providerRow('codex', 'Codex'),
+  ]
+  const list = providersJson(rows, '', functions)
+  const f = fake(on, {
+    orchestrating: false, demand: 'us-1', providers: list, providersUsage: providersJson(rows, '', functions),
+    onProcess: argv => {
+      if (argv.includes('providers') && argv.includes('assign')) {
+        return proc(providersJson(rows, 'not logged in: run `codex login`', functions), 1)
+      }
+      return undefined
+    },
+  })
+  await $.session.start(START('us-1'))
+  await $.command.run({ command: 'providers', args: '' } as never)
+  await flush()
+  const mount = async () => $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers', props: PROPS_PANE })
+  let pane = await mount()
+  await pane.select({ key: 'function-code', value: 'codex' })
+  await flush()
+  await f.clock.advance(1)
+  await pane.unmount()
+  pane = await mount()
+  await has(pane, /^not logged in: run `codex login`$/)
+  const error = await pane.find({ type: 'Text', text: /^not logged in: run `codex login`$/ })
+  expect(error?.props?.color).toBe(C.red)
+  expect((await pane.find({ key: 'function-code' }))?.props?.value).toBe('opencode')
+  await pane.press({ key: 'refresh' })
+  await flush()
+  await pane.unmount()
+  pane = await mount()
+  expect(await pane.find({ type: 'Text', text: /not logged in/ })).toBeUndefined()
+  await pane.unmount()
+})
+
+test('provedores: cotas leem Codex e Antigravity e desligar tira do hover', async ($, on) => {
+  const functions = [{ name: 'code', provider: 'opencode', options: ['claude', 'opencode', 'codex'] }]
+  const activeRows = [
+    providerRow('claude', 'Claude', { active: true, state: 'on' }),
+    providerRow('opencode', 'OpenCode', { active: true, state: 'on' }),
+    providerRow('codex', 'Codex', { active: true, state: 'on' }),
+    providerRow('antigravity', 'Antigravity', { active: true, state: 'on' }),
+  ]
+  const offRows = activeRows.map(p => (p.name === 'codex' ? providerRow('codex', 'Codex') : p))
+  const usage = providersJson([
+    providerRow('opencode', 'OpenCode', {
+      active: true, state: 'on',
+      usage: { windows: { '5h': { percent: 10, resetsAt: '' }, '7d': { percent: 20, resetsAt: '' }, '30d': { percent: 30, resetsAt: '' } }, tokens: { today: { tokens: 100, calls: 1 }, week: { tokens: 900, calls: 9 } } },
+    }),
+    providerRow('codex', 'Codex', { active: true, state: 'on', usage: { windows: { '5h': { percent: 82, resetsAt: '' } } } }),
+    providerRow('antigravity', 'Antigravity', { active: true, state: 'on', usage: { windows: { '7d': { percent: 40, resetsAt: '' } } } }),
+  ])
+  let usageCalls = 0
+  const f = fake(on, {
+    orchestrating: true, demand: 'us-1',
+    providers: providersJson(activeRows, '', functions),
+    providersUsage: usage,
+    onProcess: argv => {
+      if (argv.includes('providers') && argv.includes('--usage')) usageCalls += 1
+      if (argv.includes('providers') && argv.includes('off') && argv.includes('codex')) {
+        return proc(providersJson(offRows, '', functions))
+      }
+      return undefined
+    },
+  })
+  await $.session.start(START('us-1'))
+  await f.clock.advance(5_000)
+  await flush()
+  expect(usageCalls).toBeGreaterThan(0)
+  const mountBand = async () => $.ui.mount({ plugin: 'aidw-mods', surface: 'desktop', component: 'AbovePrompt', props: PROPS_BAND })
+  let band = await mountBand()
+  await has(band, /^Codex$/)
+  await has(band, /^Antigravity$/)
+  await band.unmount()
+  await $.command.run({ command: 'providers', args: '' } as never)
+  await flush()
+  const pane = await $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers', props: PROPS_PANE })
+  await pane.press({ key: 'provider-codex' })
+  await flush()
+  await f.clock.advance(1)
+  await pane.unmount()
+  band = await mountBand()
+  expect(await band.find({ type: 'Text', text: /^Codex$/ })).toBeUndefined()
+  expect(await band.find({ type: 'Text', text: /^Codex 5h 82%$/ })).toBeUndefined()
+  await has(band, /^Antigravity$/)
+  await has(band, /^OpenCode Go$/)
+  await band.unmount()
 })
 
 test('Métricas: falhas dos provedores com o provedor na linha; contagem até o Max só no OpenCode', async ($, on) => {

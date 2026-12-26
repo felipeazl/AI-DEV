@@ -7,8 +7,6 @@ from pathlib import Path
 from aidw_core.config.base import slugify
 from aidw_core.config.catalog import antigravity_model_label, resolve_provider_models
 from aidw_core.config.context_data import plugin_name
-from aidw_core.routing.config import escalate_after, provider_routing, routing_matrix
-from aidw_core.routing.models import CLI_EFFORTS, T3_FLASH_PROVIDER, T3_FLASH_VARIANT, resolve_t3_flash_capability
 from aidw_core.config.defaults import (
     CODEX_NS,
     COMPLEXITY_LEVELS,
@@ -19,6 +17,9 @@ from aidw_core.config.defaults import (
     LEVEL_ALIASES,
     ORCHESTRATOR,
 )
+from aidw_core.config.functions import FUNCTIONS, effective_functions, function_for_role
+from aidw_core.routing.config import escalate_after, provider_routing, routing_matrix
+from aidw_core.routing.models import CLI_EFFORTS, T3_FLASH_PROVIDER, T3_FLASH_VARIANT, resolve_t3_flash_capability
 from aidw_core.routing.state import (
     consecutive_worker_failures, load_worker_runs, parse_demand_complexity, save_demand_route,
 )
@@ -82,6 +83,20 @@ def _resolve_role(role_arg: str, resolved: dict | None) -> str | None:
     return None
 
 
+def _second_opinion_error(chosen_functions: dict | None) -> str:
+    default = FUNCTIONS["second_opinion"]["default"]
+    requested = (chosen_functions or {}).get("second_opinion", default)
+    if requested not in FUNCTIONS["second_opinion"]["options"]:
+        requested = default
+    if requested == "none":
+        return ("second opinion is set to none; assign a provider with "
+                "`aidw.py providers assign second_opinion codex` (or antigravity)")
+    label = {"codex": "Codex", "antigravity": "Antigravity"}.get(requested, requested)
+    other = "antigravity" if requested == "codex" else "codex"
+    return (f"{label} is off; turn it on with `aidw.py providers on {requested}` or assign another provider "
+            f"with `aidw.py providers assign second_opinion {other}` (or none)")
+
+
 def evaluate_route(*, cfg: dict, routing: dict, role: str, host: str, chat_provider: str,
                    ctx_signals: dict, delivery: str = "", round_num: int = 1,
                    kind: str = "default", raise_to: str = "", reason: str = "",
@@ -136,36 +151,58 @@ def evaluate_route(*, cfg: dict, routing: dict, role: str, host: str, chat_provi
     claude_host = host == "claude-code"
     if second_opinion and not claude_host:
         return {"ok": False, "error": "--second-opinion is only for Claude Code"}
-    antigravity_route = claude_host and role == "researcher" and "antigravity" in active
-    if second_opinion:
-        if "codex" not in active:
-            return {"ok": False, "error": "Codex is off; turn it on with `aidw.py providers on codex`"}
-        provider_spec = provider_routing(routing, "codex")
-        tier, effort, floor_applied = provider_spec["tier"], provider_spec["effort"], False
-    elif antigravity_route:
-        provider_spec = provider_routing(routing, "antigravity")
-        tier, effort, floor_applied = provider_spec["tier"], provider_spec["effort"], False
-
-    # Host policy takes precedence over legacy provider profiles and round preferences.
     skipped: list[dict] = []
     warnings: list[str] = []
-    # Codex/Astra and Antigravity/Neon keep specification and review in the
-    # active chat. Claude retains its native-agent policy; on T3 QA planning
-    # and manual coordination also remain with the active chat.
-    deepseek = host != "t3-code" and "opencode" in active
-    # Web search stays with the chat's provider, on a native agent cheaper than the chat (never its top model).
-    cli = deepseek and role != "researcher" and not second_opinion and not antigravity_route
-    if deepseek and not cli and tier == "top" and not second_opinion and not antigravity_route:
-        tier = "mid"
-    native_chat_role = host in ("codex", "antigravity", "gemini") and role in ("planner", "reviewer")
-    t3_chat_role = (cli or host == "t3-code") and (role in ("planner", "reviewer") or
-                                            (role == "qa" and qa_task in ("plan", "manual")))
-    inline = native_chat_role or t3_chat_role
-    if second_opinion:
-        chosen_provider, method = "codex", "cli"
-    elif antigravity_route:
-        chosen_provider, method = "antigravity", "cli"
+    if claude_host:
+        chosen_functions = execution.get("functions")
+        if not isinstance(chosen_functions, dict):
+            chosen_functions = None
+        functions = effective_functions(active, chosen_functions)
+        work_remote = any(functions[name] in ("opencode", "codex", "antigravity")
+                          for name in ("explore", "code", "docs", "tests"))
+        if second_opinion:
+            provider = functions["second_opinion"]
+            if provider == "none":
+                return {"ok": False, "error": _second_opinion_error(chosen_functions)}
+            if provider == "codex":
+                provider_spec = provider_routing(routing, "codex")
+                tier, effort, floor_applied = provider_spec["tier"], provider_spec["effort"], False
+            chosen_provider, method, inline = provider, "cli", False
+        elif role == "researcher":
+            provider = functions["research"]
+            inline = False
+            if provider == "antigravity":
+                provider_spec = provider_routing(routing, "antigravity")
+                tier, effort, floor_applied = provider_spec["tier"], provider_spec["effort"], False
+                chosen_provider, method = "antigravity", "cli"
+            else:
+                if work_remote and tier == "top":
+                    tier = "mid"
+                chosen_provider, method = chat_provider or "claude", "native"
+        else:
+            function = function_for_role(role, qa_task)
+            if function is None:
+                inline = work_remote
+                chosen_provider = chat_provider or "claude"
+                method = "inline" if inline else "native"
+            else:
+                inline = False
+                provider = functions[function]
+                if provider == "claude":
+                    chosen_provider, method = chat_provider or "claude", "native"
+                else:
+                    chosen_provider, method = provider, "cli"
     else:
+        # Host policy takes precedence over legacy provider profiles and round preferences.
+        deepseek = host != "t3-code" and "opencode" in active
+        # Web search stays with the chat's provider, on a native agent cheaper than the chat (never its top model).
+        cli = deepseek and role != "researcher" and not second_opinion
+        if deepseek and not cli and tier == "top" and not second_opinion:
+            tier = "mid"
+        native_chat_role = host in ("codex", "antigravity", "gemini") and role in ("planner", "reviewer")
+        t3_chat_role = (cli or host == "t3-code") and (role in ("planner", "reviewer") or
+                                                (role == "qa" and qa_task in ("plan", "manual")))
+        inline = native_chat_role or t3_chat_role
         chosen_provider = chat_provider if (host != "t3-code" and not cli) or inline else T3_FLASH_PROVIDER
         method = "inline" if inline else ("cli" if cli else "t3" if host == "t3-code" else "native")
     if method == "native" and role == "coder" and (host == "antigravity" or (host == "codex" and level != "standard")):

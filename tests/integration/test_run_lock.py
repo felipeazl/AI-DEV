@@ -50,6 +50,22 @@ class RunLockTest(unittest.TestCase):
         self.assertEqual(result, (self.path, None))
         self.assertEqual(self.path.read_text(encoding="utf-8"), str(os.getpid()))
 
+    def test_codex_runs_take_turns_to_start(self) -> None:
+        """The second Codex waits for the first to pass its sandbox setup, and never waits forever."""
+        first = providers.codex_start_turn(folder=self.demand)
+        self.assertTrue(first.is_file())
+        waits: list[int] = []
+
+        def on_wait() -> None:
+            waits.append(1)
+            providers.release_run_lock(first)
+
+        second = providers.codex_start_turn(on_wait, folder=self.demand)
+        self.assertEqual((second, waits), (first, [1]))
+        with mock.patch.object(providers, "CODEX_START_WAIT", 0):
+            self.assertIsNone(providers.codex_start_turn(folder=self.demand))
+        self.assertTrue(second.is_file(), "giving up the wait does not take the owner's turn")
+
 
 if __name__ == "__main__":
     unittest.main()

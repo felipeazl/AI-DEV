@@ -69,8 +69,12 @@ class ProviderRoutingTest(unittest.TestCase):
         self.seen.append((provider, route_provider))
         return {"claude": CLAUDE_INFO, "codex": CODEX_INFO, "gemini": GEMINI_INFO}[provider]
 
-    def route(self, active, role: str, *, host: str = "claude-code", chat: str = "claude", **extra) -> dict:
-        cfg = {"execution": {"active": tuple(active)}}
+    def route(self, active, role: str, *, host: str = "claude-code", chat: str = "claude", functions=None,
+              **extra) -> dict:
+        execution = {"active": tuple(active)}
+        if functions is not None:
+            execution["functions"] = functions
+        cfg = {"execution": execution}
         return compute_route(cfg, {}, {}, role, host_override=host, chat_override=chat, save=False, **extra)
 
     def test_every_provider_combination_and_role(self) -> None:
@@ -111,6 +115,89 @@ class ProviderRoutingTest(unittest.TestCase):
                 else:
                     self.assertFalse(out["ok"])
                     self.assertIn("Codex is off", out["error"])
+
+    def test_functions_route_each_option_to_the_provider(self) -> None:
+        codex = self.route(("codex",), "coder", functions={"code": "codex"})
+        self.assertEqual((codex["method"], codex["provider"], codex["tier"], codex["effort"],
+                          codex["model_id"]),
+                         ("cli", "codex", "mid", "high", "gpt-6.1-terra"))
+        explore = self.route(("codex",), "explorer", functions={"explore": "codex"})
+        self.assertEqual((explore["method"], explore["provider"], explore["model_id"], explore["effort"]),
+                         ("cli", "codex", "gpt-6-luna", "medium"))
+        docs = self.route(("codex",), "documenter", functions={"docs": "codex"})
+        self.assertEqual((docs["method"], docs["provider"], docs["model_id"], docs["effort"]),
+                         ("cli", "codex", "gpt-6-luna", "medium"))
+        tests = self.route(("codex",), "qa", functions={"tests": "codex"}, qa_task="data")
+        self.assertEqual((tests["method"], tests["provider"], tests["model_id"], tests["effort"]),
+                         ("cli", "codex", "gpt-6.1-terra", "medium"))
+        ag_explore = self.route(("antigravity",), "explorer", functions={"explore": "antigravity"})
+        self.assertEqual((ag_explore["method"], ag_explore["provider"], ag_explore["model_id"],
+                          ag_explore["effort"], ag_explore["tier"]),
+                         ("cli", "antigravity", "gemini-4-hydrogen-medium", "medium", "fast"))
+        research_ag = self.route(("antigravity",), "researcher", functions={"research": "antigravity"})
+        self.assertEqual((research_ag["method"], research_ag["provider"], research_ag["model_id"],
+                          research_ag["effort"], research_ag["tier"]),
+                         ("cli", "antigravity", "gemini-4-neon-medium", "medium", "mid"))
+        research_claude = self.route(("antigravity",), "researcher", functions={"research": "claude"})
+        self.assertEqual((research_claude["method"], research_claude["provider"]), ("native", "claude"))
+        code_claude = self.route(("codex",), "coder", functions={"code": "claude"})
+        self.assertEqual((code_claude["method"], code_claude["provider"]), ("native", "claude"))
+        none = self.route(("codex",), "reviewer", second_opinion=True,
+                          functions={"second_opinion": "none"})
+        self.assertFalse(none["ok"])
+        self.assertIn("assign", none["error"])
+        self.assertIn("none", none["error"])
+        ag_second = self.route(("antigravity",), "reviewer", second_opinion=True,
+                               functions={"second_opinion": "antigravity"})
+        self.assertEqual((ag_second["method"], ag_second["provider"], ag_second["model_id"],
+                          ag_second["effort"], ag_second["tier"]),
+                         ("cli", "antigravity", "gemini-4-neon-high", "high", "mid"))
+        codex_second = self.route(("codex",), "reviewer", second_opinion=True,
+                                  functions={"second_opinion": "codex"})
+        self.assertEqual((codex_second["method"], codex_second["provider"], codex_second["model_id"],
+                          codex_second["effort"], codex_second["tier"]),
+                         ("cli", "codex", "gpt-6.2-sol", "high", "top"))
+
+    def test_work_provider_keeps_plan_review_and_qa_inline_and_caps_researcher(self) -> None:
+        only_claude = {"explore": "claude", "code": "claude", "docs": "claude", "tests": "claude"}
+        codex_work = {**only_claude, "code": "codex"}
+        for role, qa_task in (("planner", "plan"), ("reviewer", "plan"), ("qa", "plan"),
+                              ("qa", "manual")):
+            with self.subTest(role=role, qa_task=qa_task):
+                inline = self.route(("codex",), role, qa_task=qa_task, functions=codex_work)
+                self.assertEqual((inline["method"], inline["provider"]), ("inline", "claude"))
+                native = self.route(("codex",), role, qa_task=qa_task, functions=only_claude)
+                self.assertEqual((native["method"], native["provider"]), ("native", "claude"))
+        capped = self.route(("codex",), "researcher", functions=codex_work, extra_signals=["contract"])
+        self.assertEqual((capped["method"], capped["provider"], capped["tier"], capped["model"]),
+                         ("native", "claude", "mid", "sonnet"))
+        uncapped = self.route(("codex",), "researcher", functions=only_claude, extra_signals=["contract"])
+        self.assertEqual((uncapped["method"], uncapped["provider"], uncapped["tier"], uncapped["model"]),
+                         ("native", "claude", "top", "opus"))
+
+    def test_without_and_inactive_fall_back_for_the_function(self) -> None:
+        functions = {"explore": "codex", "code": "codex", "docs": "codex", "tests": "codex"}
+        out = self.route(("codex",), "coder", functions=functions, without=("codex",))
+        self.assertEqual((out["method"], out["provider"]), ("native", "claude"))
+        planner = self.route(("codex",), "planner", functions=functions, without=("codex",))
+        self.assertEqual((planner["method"], planner["provider"]), ("native", "claude"))
+        off = self.route((), "coder", functions={"code": "codex"})
+        self.assertEqual((off["method"], off["provider"]), ("native", "claude"))
+
+    def test_hosts_codex_antigravity_and_t3_ignore_functions(self) -> None:
+        cfg = {"execution": {"active": ("opencode", "codex", "antigravity"),
+                             "functions": {"code": "claude", "explore": "claude", "research": "claude",
+                                           "second_opinion": "antigravity"}}}
+        codex_coder = compute_route(cfg, {}, {}, "coder", host_override="codex", chat_override="codex",
+                                    save=False)
+        self.assertEqual((codex_coder["method"], codex_coder["provider"]), ("cli", "opencode"))
+        ag_researcher = compute_route(cfg, {}, {}, "researcher", host_override="antigravity",
+                                      chat_override="gemini", save=False)
+        self.assertEqual((ag_researcher["method"], ag_researcher["provider"]), ("native", "gemini"))
+        with patch("aidw_core.routing.policy.resolve_t3_flash_capability", return_value=OPENCODE_INFO):
+            t3_coder = compute_route(cfg, {}, {}, "coder", host_override="t3-code", chat_override="claude",
+                                     capabilities={"opencode": {"cross_provider": True}}, save=False)
+        self.assertEqual((t3_coder["method"], t3_coder["provider"]), ("t3", "opencode"))
 
     def test_second_opinion_and_researcher_use_provider_config(self) -> None:
         routing = {"routing": {"providers": {

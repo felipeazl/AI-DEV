@@ -3,7 +3,7 @@
 
 import type { Elements, ThemeKey } from 'claude-code'
 
-import type { Delegation, DemandKind, Doubt, Finding, GoUsage, PrComment, OrchestratorStep, ProviderInfo, ProviderUsage, ReviewFilter, RunningAgent, Snapshot, Usage, WorkerFailure } from '../types'
+import type { Delegation, DemandKind, Doubt, Finding, HoverProvider, PrComment, OrchestratorStep, ProviderFunction, ProviderInfo, ProviderUsage, ProviderWindows, ReviewFilter, RunningAgent, Snapshot, Usage, WorkerFailure } from '../types'
 import { agentModel, agentsShown, agentTokens, compact } from './aidw'
 import { isFixedStatus, kindLabel } from './artifacts'
 import { t, tk } from './i18n'
@@ -24,6 +24,7 @@ export type Actions = {
   toggleFilters: () => void
   expand: (key: string) => void
   toggleProvider: (name: string, enable: boolean) => void
+  assignProvider: (name: string, provider: string) => void
 }
 
 export type ViewState = {
@@ -47,12 +48,15 @@ export type View = 'general' | 'metrics' | 'decide' | 'providers'
 
 export type ProviderViewState = {
   providers: ProviderInfo[] | null
+  functions: ProviderFunction[]
   usage: Record<string, ProviderUsage> | null
   claude: Usage | null
   busy: Record<string, boolean>
   errors: Record<string, string>
   now: number
   surface: string
+  /** Width of the panel in columns; 0 when the surface does not say. */
+  columns: number
 }
 
 /**
@@ -511,10 +515,34 @@ export const timeLeft = (iso: string, now: number) => {
 /** Barely there on both themes: in the app `subtle` is the same grey as `inactive`. */
 const GHOST = '#8f8d8799'
 
-/** OpenCode's card: a line per quota window (use, bar, when it renews), then the tokens of this machine. */
-function goCard(ui: UI, go: GoUsage, now: number) {
+const shortReason = (text: string) => {
+  const line = text.split(/\r?\n/)[0]?.trim() ?? ''
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line
+}
+
+const windowLabel = (kind: '5h' | '7d' | '30d') => (kind === '30d' ? t('band.goMonth') : kind)
+
+const worstWindow = (windows: ProviderWindows | undefined) => {
+  let worst: { kind: '5h' | '7d' | '30d'; percent: number } | null = null
+  for (const kind of ['5h', '7d', '30d'] as const) {
+    const w = windows?.[kind]
+    if (!w || !Number.isFinite(w.percent)) continue
+    if (!worst || w.percent > worst.percent) worst = { kind, percent: w.percent }
+  }
+  return worst
+}
+
+/** Why an active provider has no quota to show (the usage error, no data, or still consulting). */
+function hoverReason(item: HoverProvider): string {
+  if (item.error) return tk(`providers.error.${item.error}`, shortReason(item.error))
+  return item.hasUsage ? t('providers.noData') : t('providers.consulting')
+}
+
+/** OpenCode's block: a line per quota window (use, bar, when it renews), then the tokens of this machine. */
+function goCard(ui: UI, block: HoverProvider, now: number, first: boolean) {
   const { Box, Text } = ui
-  const quota = go.quota
+  const go = block.go
+  const quota = go?.quota
   // fixed columns: the popover is as narrow as it can be, and text without a width wraps in it
   const cell = (width: number, text: string, color: ThemeKey | typeof GHOST, end = false) => (
     <Box width={width} flexShrink={0} justifyContent={end ? 'flex-end' : 'flex-start'}>
@@ -522,12 +550,12 @@ function goCard(ui: UI, go: GoUsage, now: number) {
     </Box>
   )
   return (
-    <Box flexDirection="column" rowGap="sm" width={34} flexShrink={0}>
+    <Box key="hover-opencode" flexDirection="column" rowGap="sm" width={34} flexShrink={0}>
       <Box justifyContent="space-between" alignItems="center">
         <Text size="footnote" weight="medium">OpenCode Go</Text>
-        {quota && <Text size="footnote" color={GHOST}>{t('band.goRenews')}</Text>}
+        {first && quota && <Text size="footnote" color={GHOST}>{t('band.goRenews')}</Text>}
       </Box>
-      {quota && (
+      {quota ? (
         <Box flexDirection="column" rowGap="xs">
           {(['5h', '7d', '30d'] as const).map(k => {
             const { percent, resetsAt } = quota[k]
@@ -542,23 +570,48 @@ function goCard(ui: UI, go: GoUsage, now: number) {
             )
           })}
         </Box>
+      ) : (
+        <Text size="footnote" color={C.dim}>{hoverReason(block)}</Text>
       )}
       {quota && rule(ui, 'go-rule')}
-      <Box flexDirection="column" rowGap="xs">
-        {([['band.goToday', go.today], ['band.goWeek', go.week]] as const).map(([label, use]) => (
-          <Box key={label} justifyContent="space-between">
-            <Text size="footnote" color={C.dim}>{t(label)}</Text>
-            <Text size="footnote" tabular>{t('band.goTokens', { tokens: compact(use.tokens) })}</Text>
-          </Box>
-        ))}
-      </Box>
+      {go && (
+        <Box flexDirection="column" rowGap="xs">
+          {([['band.goToday', go.today], ['band.goWeek', go.week]] as const).map(([label, use]) => (
+            <Box key={label} justifyContent="space-between">
+              <Text size="footnote" color={C.dim}>{t(label)}</Text>
+              <Text size="footnote" tabular>{t('band.goTokens', { tokens: compact(use.tokens) })}</Text>
+            </Box>
+          ))}
+        </Box>
+      )}
     </Box>
   )
 }
 
+/** Another provider's block in the usage hover: its quota windows or the short reason it has none. */
+function providerHoverCard(ui: UI, block: HoverProvider, now: number, first: boolean) {
+  const { Box, Text } = ui
+  const windows = block.windows ?? {}
+  const keys = (['5h', '7d', '30d'] as const).filter(k => windows[k])
+  return (
+    <Box key={`hover-${block.name}`} flexDirection="column" rowGap="sm" width={34} flexShrink={0}>
+      <Box justifyContent="space-between" alignItems="center">
+        <Text size="footnote" weight="medium">{block.label || providerLabel(block.name)}</Text>
+        {first && keys.length > 0 && <Text size="footnote" color={GHOST}>{t('band.goRenews')}</Text>}
+      </Box>
+      {keys.length > 0
+        ? <Box flexDirection="column" rowGap="xs">{providerQuotaLines(ui, `hover-${block.name}`, windows, now)}</Box>
+        : <Text size="footnote" color={C.dim}>{hoverReason(block)}</Text>}
+    </Box>
+  )
+}
+
+const hoverCard = (ui: UI, block: HoverProvider, now: number, first: boolean) =>
+  (block.name === 'opencode' ? goCard(ui, block, now, first) : providerHoverCard(ui, block, now, first))
+
 /** The strip; without a demand (`/aidw go` before one is chosen) it says so and keeps the usage and the providers. */
 export function Band(ui: UI, s: Snapshot | null, running: RunningAgent[], usage: Usage | null, now: number, nav?: BandNav,
-  space: BandSpace = { columns: 0, rows: 0 }, go: GoUsage | null = null) {
+  space: BandSpace = { columns: 0, rows: 0 }, hover: HoverProvider[] = []) {
   const { Box, Text, Button } = ui
   const parts: unknown[] = []
   // quiet while there is room: the bar is the context's, or of a window near its limit
@@ -583,6 +636,18 @@ export function Band(ui: UI, s: Snapshot | null, running: RunningAgent[], usage:
       else add(kind, kind, p, `${p}%${at ? t('band.renewsAt', { at }) : ''}`, level(p))
     }
   }
+  // active CLI providers only show here (besides Claude) when their worst window reaches WARN
+  for (const block of hover) {
+    const worst = worstWindow(block.windows)
+    if (!worst) continue
+    const p = Math.round(worst.percent)
+    if (p < WARN) continue
+    parts.push(
+      <Box key={`provider-${block.name}`} columnGap="xs" alignItems="center">
+        <Text size="footnote" color={level(p)} tabular>{`${block.label || providerLabel(block.name)} ${windowLabel(worst.kind)} ${p}%`}</Text>
+      </Box>,
+    )
+  }
   // the current step next to the id; the model when it is not development
   const where = s ? [s.kind === 'development' ? '' : kindLabel(s.kind), s.progress.current].filter(Boolean).join(' · ') : t('band.noDemand')
   // one line per agent, in the lines left by the demand, the buttons and the gaps between them
@@ -601,10 +666,13 @@ export function Band(ui: UI, s: Snapshot | null, running: RunningAgent[], usage:
             {parts as never}
             {/* the app opens it as its own popover (what it needs: a keyed parent, no `key` and no hover `scope` here: a scope
                 on a box that changes no style of its own lights nothing); elsewhere it covers the numbers */}
-            {go && (
+            {hover.length > 0 && (
               <Box position="absolute" top={0} right={0} display="none" hover={{ display: 'flex' }} backgroundColor={C.line}
-                flexDirection="column">
-                {goCard(ui, go, now)}
+                flexDirection="column" rowGap="sm">
+                {hover.flatMap((block, i) => [
+                  ...(i > 0 ? [rule(ui, `hover-rule-${block.name}`)] : []),
+                  hoverCard(ui, block, now, i === 0),
+                ])}
               </Box>
             )}
           </Box>
@@ -1382,11 +1450,6 @@ function providerQuotaLines(ui: UI, key: string, windows: Record<string, { perce
     })
 }
 
-const shortReason = (text: string) => {
-  const line = text.split(/\r?\n/)[0]?.trim() ?? ''
-  return line.length > 80 ? `${line.slice(0, 79)}…` : line
-}
-
 /** The quotas and tokens of a provider section; only called for an enabled provider. */
 function providerQuotas(ui: UI, p: ProviderInfo, v: ProviderViewState) {
   const { Box, Text } = ui
@@ -1430,42 +1493,117 @@ function providerQuotas(ui: UI, p: ProviderInfo, v: ProviderViewState) {
   )
 }
 
-function providerSection(ui: UI, p: ProviderInfo, v: ProviderViewState, act: Actions) {
-  const { Box, Text, Button } = ui
+const FUNCTION_LABEL: Record<string, Key> = {
+  explore: 'providers.fn.explore',
+  code: 'providers.fn.code',
+  docs: 'providers.fn.docs',
+  tests: 'providers.fn.tests',
+  research: 'providers.fn.research',
+  second_opinion: 'providers.fn.second_opinion',
+}
+
+const functionLabel = (name: string) => {
+  const key = FUNCTION_LABEL[name]
+  return key ? t(key) : name
+}
+
+/** The functions an active provider currently does: Claude starts with its fixed part. */
+function providerFunctionsText(p: ProviderInfo, v: ProviderViewState): string {
+  const assigned = v.functions.filter(f => f.provider === p.name).map(f => lower(functionLabel(f.name)))
+  if (p.name === 'claude') return [lower(t('providers.fn.orchestrate')), ...assigned].join(', ')
+  return assigned.length ? assigned.join(', ') : t('providers.noFunction')
+}
+
+function providerControl(ui: UI, p: ProviderInfo, v: ProviderViewState, act: Actions) {
+  const { Text, Button } = ui
   const busy = !!v.busy[p.name]
-  const claude = p.name === 'claude'
-  const error = v.errors[p.name]
-  let control: unknown
-  if (claude) control = <Text size="footnote" color={C.dim}>{t('providers.alwaysOn')}</Text>
-  else if (p.state === 'blocked') control = <Text size="footnote" color={C.dim}>{t('providers.blocked')}</Text>
-  else if (p.state === 'not_installed' && !p.active) control = <Text size="footnote" color={C.dim}>{t('providers.notInstalled')}</Text>
-  else {
-    const on = p.active
-    control = (
-      <Button key={`provider-${p.name}`} label={busy ? '…' : t(on ? 'providers.off' : 'providers.on')} plain dimColor
-        onPress={() => { if (!busy) act.toggleProvider(p.name, !on) }} />
-    )
-  }
-  const role = tk(`providers.role.${p.name}`, '')
-  const reason = (p.state === 'not_installed' || p.state === 'blocked') ? p.reason : ''
+  if (p.name === 'claude') return null
+  if (p.state === 'blocked') return <Text size="footnote" color={C.dim}>{t('providers.blocked')}</Text>
+  if (p.state === 'not_installed' && !p.active) return <Text size="footnote" color={C.dim}>{t('providers.notInstalled')}</Text>
+  const on = p.active
   return (
-    <Box key={`provider-section-${p.name}`} flexDirection="column" rowGap="xs">
+    <Button key={`provider-${p.name}`} label={busy ? '…' : t(on ? 'providers.off' : 'providers.on')} plain dimColor
+      onPress={() => { if (!busy) act.toggleProvider(p.name, !on) }} />
+  )
+}
+
+function providerSection(ui: UI, p: ProviderInfo, v: ProviderViewState, act: Actions, cardWidth: number | string) {
+  const { Box, Text } = ui
+  const claude = p.name === 'claude'
+  const active = p.active
+  const dim = !active
+  const border = claude ? C.claude : C.line
+  const error = v.errors[p.name]
+  const reason = (p.state === 'not_installed' || p.state === 'blocked') ? p.reason : ''
+  const control = providerControl(ui, p, v, act)
+  return (
+    <Box key={`provider-section-${p.name}`} flexDirection="column" rowGap="xs" borderStyle="round" borderColor={border}
+      width={cardWidth} minWidth={32} flexGrow={1}>
       <Box justifyContent="space-between" alignItems="center" gap={2}>
         <Box columnGap="xs" alignItems="center">
-          <Text weight="medium">{p.label || providerLabel(p.name)}</Text>
-          {p.state === 'not_installed' && p.active && <Text size="footnote" color={C.dim}>{t('providers.notInstalled')}</Text>}
+          <Text weight="medium" color={dim ? C.dim : undefined}>{p.label || providerLabel(p.name)}</Text>
+          {active && p.state === 'not_installed' && <Text size="footnote" color={C.dim}>{t('providers.notInstalled')}</Text>}
         </Box>
         {control as never}
       </Box>
-      {role && <Text size="footnote" color={C.dim}>{role}</Text>}
+      {active && <Text size="footnote" color={C.dim}>{providerFunctionsText(p, v)}</Text>}
       {reason && <Text size="footnote" color={C.dim}>{reason}</Text>}
       {error && <Text size="footnote" color={C.red}>{error}</Text>}
-      {p.active && providerQuotas(ui, p, v)}
+      {active && providerQuotas(ui, p, v)}
     </Box>
   )
 }
 
-/** The Providers panel: this machine's CLI providers, quotas and on/off switches (no demand needed). */
+/** The "who does what" rows: the fixed orchestration part and one selector per function. */
+function functionsSection(ui: UI, v: ProviderViewState, act: Actions) {
+  const { Box, Text, Select } = ui
+  const anyBusy = Object.values(v.busy).some(Boolean)
+  const optionLabel = (value: string) => {
+    if (value === 'none') return t('providers.none')
+    const p = v.providers?.find(x => x.name === value)
+    const label = p?.label || providerLabel(value)
+    const on = p?.active === true && p.state === 'on'
+    return on ? label : `${label}${t('providers.turnOnSuffix')}`
+  }
+  const lines = [
+    <Box key="fn-orchestrate" justifyContent="space-between" alignItems="center" gap={2}>
+      <Text>{t('providers.fn.orchestrate')}</Text>
+      <Text color={C.dim}>Claude</Text>
+    </Box>,
+    ...v.functions.map(f => {
+      const error = v.errors[`function:${f.name}`]
+      const current = f.provider
+      const options = f.options.map(value => ({ value, label: optionLabel(value) }))
+      const picker = anyBusy
+        ? <Text key={`function-${f.name}-busy`} size="footnote" color={C.dim}>…</Text>
+        : options.length > 0
+          ? (
+            <Select key={`function-${f.name}`} value={current} options={options}
+              onSelect={value => { if (value !== current) act.assignProvider(f.name, value) }} />
+          )
+          : <Text key={`function-${f.name}-none`} color={C.dim}>—</Text>
+      return (
+        <Box key={`fn-row-${f.name}`} flexDirection="column" rowGap="xs">
+          <Box justifyContent="space-between" alignItems="center" gap={2}>
+            <Text>{functionLabel(f.name)}</Text>
+            {picker}
+          </Box>
+          {error && <Text key={`function-${f.name}-error`} size="footnote" color={C.red}>{error}</Text>}
+        </Box>
+      )
+    }),
+  ]
+  return card(
+    ui,
+    'providers-functions',
+    t('providers.functionsTitle'),
+    <Box key="providers-functions-rows" flexDirection="column" rowGap="xs">
+      {lines.flatMap((line, i) => (i === 0 ? [line] : [rule(ui, `providers-functions-rule-${i}`), line]))}
+    </Box>,
+  )
+}
+
+/** The Providers panel: this machine's CLI providers, functions, quotas and on/off switches (no demand needed). */
 export function Providers(ui: UI, v: ProviderViewState, act: Actions) {
   const { Box, Text } = ui
   const header = (
@@ -1480,10 +1618,16 @@ export function Providers(ui: UI, v: ProviderViewState, act: Actions) {
   if (!v.providers.length) {
     return <Box flexDirection="column" rowGap="md">{header}<Text color={C.dim}>{t('providers.empty')}</Text></Box>
   }
+  const cols = v.columns ?? 0
+  const two = cols >= 80
+  const cardWidth: number | string = cols > 0 ? (two ? Math.floor((cols - 3) / 2) : '100%') : '48%'
   return (
     <Box flexDirection="column" rowGap="md">
       {header}
-      {rows(ui, 'providers', v.providers.map(p => providerSection(ui, p, v, act)), 'md')}
+      <Box key="providers-grid" flexDirection="row" flexWrap="wrap" columnGap="sm" rowGap="sm">
+        {v.providers.map(p => providerSection(ui, p, v, act, cardWidth))}
+      </Box>
+      {v.functions.length > 0 && functionsSection(ui, v, act)}
     </Box>
   )
 }

@@ -1,7 +1,7 @@
 // Pure reading of the AiDW artifacts: the prompt of a delegation, the agent's final JSON, the metrics file,
 // the review rounds and routing.toml. No `$`, so the tests run without the engine.
 
-import type { Delegation as MetricsRow, GoQuota, GoUsage, OrchestratorRow, OrchestratorStep, OrchestratorUsage, ProviderInfo, ProviderState, ProviderUsage, ProviderWindows, RunningAgent, WorkerFailure } from '../types'
+import type { Delegation as MetricsRow, GoQuota, GoUsage, HoverProvider, OrchestratorRow, OrchestratorStep, OrchestratorUsage, ProviderFunction, ProviderInfo, ProviderState, ProviderUsage, ProviderWindows, RunningAgent, WorkerFailure } from '../types'
 import { t } from './i18n'
 import { TERM, fam } from './names'
 
@@ -260,11 +260,28 @@ export function parseLive(name: string, text: string, now: number, clean: (s: st
   }
 }
 
+/** The provider functions of a `providers` answer; invalid entries are ignored and absent is empty. */
+function parseProviderFunctions(raw: unknown): ProviderFunction[] {
+  if (!Array.isArray(raw)) return []
+  const out: ProviderFunction[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const r = item as Record<string, unknown>
+    const name = typeof r.name === 'string' ? r.name.trim() : ''
+    const provider = typeof r.provider === 'string' ? r.provider.trim() : ''
+    if (!name || !provider || !Array.isArray(r.options)) continue
+    const options = r.options.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
+    if (!options.length) continue
+    out.push({ name, provider, options })
+  }
+  return out
+}
+
 /** The last JSON line of an `aidw.py providers` answer (list, action or usage); null when it is not valid. */
-export function parseProviders(stdout: string): { providers: ProviderInfo[]; error: string } | null {
+export function parseProviders(stdout: string): { providers: ProviderInfo[]; functions: ProviderFunction[]; error: string } | null {
   const line = stdout.split(/\r?\n/).reverse().find(l => l.trimStart().startsWith('{'))
   try {
-    const d = JSON.parse(line ?? '') as { providers?: unknown; error?: unknown }
+    const d = JSON.parse(line ?? '') as { providers?: unknown; functions?: unknown; error?: unknown }
     if (!d || typeof d !== 'object' || !Array.isArray(d.providers)) return null
     const providers: ProviderInfo[] = []
     for (const raw of d.providers) {
@@ -283,7 +300,7 @@ export function parseProviders(stdout: string): { providers: ProviderInfo[]; err
         ...(usage ? { usage } : {}),
       })
     }
-    return { providers, error: String(d.error ?? '') }
+    return { providers, functions: parseProviderFunctions(d.functions), error: String(d.error ?? '') }
   } catch {
     return null
   }
@@ -318,15 +335,10 @@ function parseProviderUsage(raw: Record<string, unknown>): ProviderUsage {
   return out
 }
 
-/** The hover card's OpenCode data, from the same `providers --usage` answer; null unless OpenCode is on. */
-export function goUsageFrom(providers: ProviderInfo[] | null, usage: Record<string, ProviderUsage> | null): GoUsage | null {
-  if (providers) {
-    const open = providers.find(p => p.name === 'opencode')
-    if (!open || !open.active || open.state !== 'on') return null
-  }
-  const u = usage?.opencode
+/** OpenCode's tokens and quota from its usage entry; the quota only when the three windows are there. */
+function goUsageOf(u: ProviderUsage | undefined): GoUsage | undefined {
   const tokens = u?.tokens
-  if (!tokens) return null
+  if (!tokens) return undefined
   const windows = u?.windows ?? {}
   const whole = (['5h', '7d', '30d'] as const).every(k => windows[k] && Number.isFinite(windows[k]!.percent))
   const quota: GoQuota | undefined = whole
@@ -337,6 +349,42 @@ export function goUsageFrom(providers: ProviderInfo[] | null, usage: Record<stri
       }
     : undefined
   return { today: tokens.today, week: tokens.week, ...(quota ? { quota } : {}) }
+}
+
+const HOVER_ORDER = ['opencode', 'codex', 'antigravity'] as const
+
+/** The hover blocks: every active CLI provider, in the order OpenCode, Codex, Antigravity. */
+export function hoverUsageFrom(providers: ProviderInfo[] | null, usage: Record<string, ProviderUsage> | null): HoverProvider[] {
+  const out: HoverProvider[] = []
+  // Before the list is read, keep the old OpenCode measurement when it is there.
+  if (providers === null) {
+    const u = usage?.opencode
+    const go = goUsageOf(u)
+    if (!go) return out
+    const windows = u?.windows
+    return [{
+      name: 'opencode',
+      label: 'OpenCode',
+      go,
+      ...(windows ? { windows } : {}),
+      ...(u?.error ? { error: u.error } : {}),
+      hasUsage: true,
+    }]
+  }
+  for (const name of HOVER_ORDER) {
+    const p = providers.find(x => x.name === name)
+    if (!p || !p.active || p.state !== 'on') continue
+    const u = usage?.[name]
+    const item: HoverProvider = { name, label: p.label || name, hasUsage: !!u }
+    if (u?.error) item.error = u.error
+    if (u?.windows && Object.keys(u.windows).length) item.windows = u.windows
+    if (name === 'opencode') {
+      const go = goUsageOf(u)
+      if (go) item.go = go
+    }
+    out.push(item)
+  }
+  return out
 }
 
 /** The CLI workers that failed, by agent and delivery, latest first (`worker-runs.jsonl`). */
@@ -377,9 +425,9 @@ export function agentsShown(count: number, rows: number): number {
   return count <= budget ? count : budget - 1
 }
 
-/** 1234567 → "1,2M"; 117050 → "117k". */
+/** 1234567 → "1.2M"; 117050 → "117k". */
 export function compact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace('.', ',')}M`
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
   if (n >= 1_000) return `${Math.round(n / 1_000)}k`
   return String(n)
 }

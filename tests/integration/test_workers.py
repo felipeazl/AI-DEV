@@ -38,15 +38,25 @@ if mode == "sleep":
 print(json.dumps({"type": "thread.started", "thread_id": "t-1"}))
 print(json.dumps({"type": "item.started", "item": {"type": "command_execution", "command": "echo ok"}}))
 print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 100, "output_tokens": 20}}))
-result = {"state": "review_approved"} if os.environ.get("STUB_ROLE") == "reviewer" else {
-    "state": "implementation_complete", "delivery": "E1", "files_changed": [], "diff_file": "", "tests": [],
-    "validation": dict.fromkeys(("build", "lint", "typecheck", "tests"), "skipped"),
-    "commands": [], "covers": [], "errors": [], "questions": [], "approvals": [], "mcp_used": [],
-    "notes": ["Checks skipped in stub."]}
+role = os.environ.get("STUB_ROLE")
+if role == "reviewer":
+    result = {"state": "review_approved"}
+elif role in ("documenter", "explorer", "qa"):
+    result = {"state": {"documenter": "task_complete", "explorer": "exploration_complete",
+                        "qa": "test_plan_ready"}[role]}
+else:
+    result = {
+        "state": "implementation_complete", "delivery": "E1", "files_changed": [], "diff_file": "", "tests": [],
+        "validation": dict.fromkeys(("build", "lint", "typecheck", "tests"), "skipped"),
+        "commands": [], "covers": [], "errors": [], "questions": [], "approvals": [], "mcp_used": [],
+        "notes": ["Checks skipped in stub."]}
 print(json.dumps({"item": {"type": "agent_message", "text": json.dumps(result)}}))
 '''
 
 AGY_DELEGATE_STUB = r'''import json, os, subprocess, sys, time
+if sys.argv[1:] == ["models"]:
+    print("gemini-4-neon-medium")
+    sys.exit(0)
 log = os.environ.get("STUB_LOG")
 argv = sys.argv[1:]
 prompt_path = ""
@@ -255,6 +265,22 @@ class WorkersTest(unittest.TestCase):
             exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
             exe.chmod(0o755)
 
+    def write_codex_models(self) -> None:
+        codex_home = self.tmp / "codex-home"
+        codex_home.mkdir(exist_ok=True)
+        (codex_home / "models_cache.json").write_text(json.dumps({"models": [
+            {"slug": slug, "supported_reasoning_levels": [{"effort": e} for e in ("low", "medium", "high")]}
+            for slug in ("gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna")
+        ]}), encoding="utf-8")
+
+    def write_gemini_models(self) -> None:
+        gemini_home = self.tmp / "gemini-home"
+        gemini_home.mkdir(exist_ok=True)
+        (gemini_home / "models_cache.json").write_text(json.dumps({"models": [
+            "gemini-4-carbon-high", "gemini-4-neon-medium", "gemini-4-neon-high",
+            "gemini-4-hydrogen-medium", "gemini-helium-medium",
+        ]}), encoding="utf-8")
+
     def route(self, role: str = "coder", *extra: str) -> dict:
         proc = run_aidw(self.root, "route", "--host", "claude-code", "--role", role, "--demand", str(self.demand),
                         "--json", *extra, env_extra=self.env)
@@ -455,6 +481,217 @@ class WorkersTest(unittest.TestCase):
         self.assertEqual((rows["codex"]["state"], rows["codex"]["active"]), ("off", False))
         self.assertFalse((self.root / ".aidw" / "providers-claude.json").exists())
         self.assertFalse((self.root / ".aidw" / "workers-claude.txt").exists())
+
+    def test_providers_assign_functions_route_and_survive_off_on(self) -> None:
+        self.stub_cli("codex", CODEX_STUB)
+        self.stub_cli("agy", AGY_USAGE_STUB)
+        self.write_codex_models()
+        self.write_gemini_models()
+        state = self.root / ".aidw" / "providers-claude.json"
+        proc = run_aidw(self.root, "providers", "--json", env_extra=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout.strip())
+        functions = {f["name"]: f for f in data["functions"]}
+        self.assertEqual(list(functions),
+                         ["explore", "code", "docs", "tests", "research", "second_opinion"])
+        self.assertEqual((functions["code"]["provider"], functions["code"]["options"]),
+                         ("claude", ["claude", "opencode", "codex"]))
+        self.assertEqual((functions["second_opinion"]["provider"],
+                          functions["second_opinion"]["options"]),
+                         ("none", ["none", "codex", "antigravity"]))
+        self.assertFalse(state.exists())
+
+        proc = run_aidw(self.root, "providers", "assign", "code", "codex", "--json", env_extra=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout.strip())
+        functions = {f["name"]: f for f in data["functions"]}
+        self.assertEqual(functions["code"]["provider"], "codex")
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8")),
+                         {"active": ["codex"], "functions": {"code": "codex"}})
+        routed = self.route("coder")
+        self.assertEqual((routed["ok"], routed["method"], routed["provider"], routed["model_id"],
+                          routed["effort"], routed["tier"]),
+                         (True, "cli", "codex", "gpt-6.1-terra", "high", "mid"))
+        planner = self.route("planner")
+        self.assertEqual((planner["method"], planner["provider"]), ("inline", "claude"))
+        proc = run_aidw(self.root, "providers", "assign", "tests", "codex", "--json", env_extra=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        qa = self.route("qa", "--qa-task", "data")
+        self.assertEqual((qa["ok"], qa["method"], qa["provider"], qa["model_id"], qa["effort"]),
+                         (True, "cli", "codex", "gpt-6.1-terra", "medium"))
+        text = run_aidw(self.root, "providers", env_extra=self.env)
+        self.assertEqual(text.returncode, 0, text.stdout + text.stderr)
+        self.assertIn("functions:", text.stdout)
+        self.assertTrue(any(line.split() == ["code", "codex"] for line in text.stdout.splitlines()))
+
+        proc = run_aidw(self.root, "providers", "off", "codex", "--json", env_extra=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout.strip())
+        functions = {f["name"]: f for f in data["functions"]}
+        self.assertEqual(functions["code"]["provider"], "claude")
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8")),
+                         {"active": [], "functions": {"code": "codex", "tests": "codex"}})
+        self.assertEqual(self.route("coder")["method"], "native")
+        self.assertEqual(self.route("planner")["method"], "native")
+
+        proc = run_aidw(self.root, "providers", "on", "codex", "--json", env_extra=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout.strip())
+        functions = {f["name"]: f for f in data["functions"]}
+        self.assertEqual(functions["code"]["provider"], "codex")
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8")),
+                         {"active": ["codex"], "functions": {"code": "codex", "tests": "codex"}})
+        self.assertEqual(self.route("coder")["provider"], "codex")
+
+    def test_providers_assign_failures_invalid_options_and_context_block(self) -> None:
+        state = self.root / ".aidw" / "providers-claude.json"
+        proc = run_aidw(self.root, "providers", "assign", "code", "antigravity", "--json",
+                        env_extra=self.env)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout.strip())
+        self.assertIn("claude, opencode, codex", data["error"])
+        self.assertFalse(state.exists())
+        proc = run_aidw(self.root, "providers", "assign", "nope", "codex", "--json", env_extra=self.env)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout.strip())
+        self.assertIn("explore, code, docs, tests, research, second_opinion", data["error"])
+        self.assertFalse(state.exists())
+
+        proc = run_aidw(self.root, "providers", "assign", "docs", "claude", "--json", env_extra=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8")),
+                         {"active": [], "functions": {"docs": "claude"}})
+        self.stub_cli("codex", CODEX_STUB)
+        before = state.read_bytes()
+        proc = run_aidw(self.root, "providers", "assign", "code", "codex", "--json",
+                        env_extra={**self.env, "CODEX_STUB_FAIL": "1"})
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout.strip())
+        self.assertIn("login", data["error"])
+        self.assertNotIn("raw login failure", data["error"])
+        self.assertEqual(state.read_bytes(), before)
+
+        self.stub_cli("agy", AGY_USAGE_STUB)
+        ctx = self.root / "contexts" / "exemplo" / "context.toml"
+        ctx.write_text(ctx.read_text(encoding="utf-8")
+                       + '\n[execution]\nproviders = ["claude", "opencode", "codex"]\n', encoding="utf-8")
+        proc = run_aidw(self.root, "providers", "assign", "explore", "antigravity", "--json",
+                        env_extra=self.env)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout.strip())
+        self.assertIn("blocked by the active context", data["error"])
+        self.assertEqual(state.read_bytes(), before)
+        functions = {f["name"]: f for f in data["functions"]}
+        self.assertEqual(functions["explore"]["options"], ["claude", "opencode", "codex"])
+        self.assertEqual(functions["research"]["options"], ["claude"])
+        self.assertEqual(functions["second_opinion"]["options"], ["none", "codex"])
+
+    def test_codex_commands_for_documenter_qa_explorer_and_coder(self) -> None:
+        self.stub_cli("codex", CODEX_DELEGATE_STUB)
+        self.write_route("documenter", "codex", "gpt-6.2-sol", "high")
+        code, out = self.delegate_codex("doc-1", role="documenter")
+        self.assertEqual(code, 0, out)
+        entry = json.loads(self.log.read_text(encoding="utf-8").splitlines()[-1])
+        argv = entry["argv"]
+        self.assertEqual(argv[argv.index("-s") + 1], "workspace-write")
+        self.assertEqual(argv[argv.index("-C") + 1], str(self.demand.resolve()))
+        self.assertEqual(Path(entry["cwd"]).resolve(), self.demand.resolve())
+        self.assertFalse(entry["stdin_has_note"])
+        self.log.unlink(missing_ok=True)
+        proc = run_aidw(self.root, "delegate", "--provider", "codex", "--agent", "documenter", "--task",
+                        str(self.demand / "task.md"), "--demand", str(self.demand), "--label", "doc-2",
+                        env_extra={**self.env, "STUB_ROLE": "documenter"})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+        self.log.unlink(missing_ok=True)
+        self.write_route("explorer", "codex", "gpt-6.2-sol", "high")
+        code, out = self.delegate_codex("exp-1", role="explorer")
+        self.assertEqual(code, 0, out)
+        entry = json.loads(self.log.read_text(encoding="utf-8").splitlines()[-1])
+        argv = entry["argv"]
+        self.assertEqual(argv[argv.index("-s") + 1], "read-only")
+        self.assertEqual(argv[argv.index("-C") + 1], str(self.wt.resolve()))
+        self.assertTrue(entry["stdin_has_note"])
+
+        self.log.unlink(missing_ok=True)
+        self.write_route("qa", "codex", "gpt-6.2-sol", "medium")
+        code, out = self.delegate_codex("qa-1", role="qa")
+        self.assertEqual(code, 0, out)
+        entry = json.loads(self.log.read_text(encoding="utf-8").splitlines()[-1])
+        argv = entry["argv"]
+        self.assertEqual(argv[argv.index("-s") + 1], "workspace-write")
+        self.assertEqual(argv[argv.index("-C") + 1], str(self.wt.resolve()))
+        self.assertIn("sandbox_workspace_write.network_access=true", argv)
+        self.assertEqual(Path(entry["cwd"]).resolve(), self.wt.resolve())
+        self.assertFalse(entry["stdin_has_note"])
+
+        self.log.unlink(missing_ok=True)
+        self.write_route("coder", "codex", "gpt-6.2-sol", "high")
+        self.delegate_codex("dev-1", role="coder")
+        argv = json.loads(self.log.read_text(encoding="utf-8").splitlines()[-1])["argv"]
+        self.assertEqual([argv[i + 1] for i, x in enumerate(argv) if x == "--add-dir"], [str(self.demand.resolve())],
+                         "the coder writes in the worktree and the demand, never in the other projects")
+        self.assertTrue(any("url.aidw-push-blocked://.pushInsteadOf" in x for x in argv), argv)
+
+        for role in ("coder", "qa"):
+            with self.subTest(role=role):
+                self.log.unlink(missing_ok=True)
+                self.write_route(role, "codex", "gpt-6.2-sol", "high")
+                proc = run_aidw(self.root, "delegate", "--provider", "codex", "--agent", role, "--task",
+                                str(self.demand / "task.md"), "--demand", str(self.demand),
+                                "--label", f"no-wt-{role}", env_extra=self.env)
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                out = json.loads(proc.stdout.strip().splitlines()[-1])
+                self.assertEqual(out["state"], "environment_blocked")
+                self.assertIn("--worktree", out["error"])
+                self.assertFalse(self.log.exists(), "codex must not start without the worktree")
+
+    def test_second_opinion_antigravity_label_and_antigravity_refusals(self) -> None:
+        self.stub_cli("agy", AGY_DELEGATE_STUB)
+        self.write_gemini_models()
+        state = self.root / ".aidw" / "providers-claude.json"
+        proc = run_aidw(self.root, "providers", "assign", "second_opinion", "antigravity", "--json",
+                        env_extra=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8")),
+                         {"active": ["antigravity"], "functions": {"second_opinion": "antigravity"}})
+        routed = run_aidw(self.root, "route", "--host", "claude-code", "--role", "reviewer",
+                          "--second-opinion", "--demand", str(self.demand), "--delivery", "E1", "--json",
+                          env_extra=self.env)
+        self.assertEqual(routed.returncode, 0, routed.stdout + routed.stderr)
+        decision = json.loads(routed.stdout)
+        self.assertEqual((decision["method"], decision["provider"], decision["model_id"],
+                          decision["effort"], decision["tier"]),
+                         ("cli", "antigravity", "gemini-4-neon-high", "high", "mid"))
+        proc = run_aidw(self.root, "delegate", "--second-opinion", "--agent", "reviewer", "--task",
+                        str(self.demand / "task.md"), "--demand", str(self.demand), "--worktree",
+                        str(self.wt), "--delivery", "E1", env_extra=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        out = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertEqual((out["provider"], out["label"], out["state"], out["model"]),
+                         ("antigravity", "task-antigravity", "review_approved", "gemini-4-neon-high"))
+        self.assertTrue((self.demand / "resultado-reviewer-task-antigravity.md").is_file())
+
+        proc = run_aidw(self.root, "providers", "assign", "second_opinion", "none", "--json",
+                        env_extra=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        refused = run_aidw(self.root, "route", "--host", "claude-code", "--role", "reviewer",
+                           "--second-opinion", "--demand", str(self.demand), "--no-save", "--json",
+                           env_extra=self.env)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("providers assign second_opinion", json.loads(refused.stdout)["error"])
+
+        self.log.unlink(missing_ok=True)
+        for role in ("coder", "documenter", "qa"):
+            with self.subTest(role=role):
+                proc = run_aidw(self.root, "delegate", "--provider", "antigravity", "--agent", role,
+                                "--task", str(self.demand / "task.md"), "--demand", str(self.demand),
+                                "--worktree", str(self.wt), "--label", f"bad-{role}", env_extra=self.env)
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                out = json.loads(proc.stdout.strip().splitlines()[-1])
+                self.assertEqual(out["state"], "environment_blocked")
+                self.assertIn("read-only roles", out["error"])
+                self.assertFalse(self.log.exists())
 
     def wait_for(self, predicate, timeout: float = 15.0):
         end = time.time() + timeout

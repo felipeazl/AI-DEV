@@ -5,7 +5,7 @@ import {
   agentsShown,
   compact,
   demandSetId,
-  goUsageFrom,
+  hoverUsageFrom,
   labelFor,
   parseDelegation,
   parseDelegations,
@@ -163,7 +163,7 @@ describe('estado da demanda', () => {
   })
 
   test('tokens compactos', async () => {
-    expect(compact(1_234_567)).toBe('1,2M')
+    expect(compact(1_234_567)).toBe('1.2M')
     expect(compact(117_050)).toBe('117k')
     expect(compact(950)).toBe('950')
   })
@@ -237,7 +237,11 @@ test('workerModel: nomes legíveis de Codex e Google, sem repetir o effort', () 
   expect(providerName(undefined)).toBe('opencode')
 })
 
-test('parseProviders e goUsageFrom: formato comum de provedores e cotas', () => {
+test('parseProviders: provedores, funções e cotas', () => {
+  const functions = [
+    { name: 'explore', provider: 'opencode', options: ['claude', 'opencode', 'codex', 'antigravity'] },
+    { name: 'second_opinion', provider: 'codex', options: ['none', 'codex', 'antigravity'] },
+  ]
   const answer = parseProviders(JSON.stringify({
     providers: [
       providerRow('claude', 'Claude', { active: true, state: 'on' }),
@@ -251,24 +255,66 @@ test('parseProviders e goUsageFrom: formato comum de provedores e cotas', () => 
         },
       }),
     ],
+    functions,
     error: '',
   }))
   expect(answer?.providers.map(p => p.name)).toEqual(['claude', 'opencode'])
+  expect(answer?.functions).toEqual(functions)
   expect(answer?.providers[1]?.usage?.windows?.['5h']).toEqual({ percent: 12, resetsAt: '2026-12-26T17:30:40Z' })
   expect(answer?.providers[1]?.usage?.windows?.['7d']).toEqual({ percent: 40, resetsAt: '' })
-  const map = { opencode: answer!.providers[1]!.usage! }
-  // without all three windows the hover keeps the tokens only
-  expect(goUsageFrom(null, map)).toEqual({ today: { tokens: 100, calls: 2 }, week: { tokens: 900, calls: 9 } })
-  // with OpenCode off in the list, no hover
-  const off = parseProviders(providersJson([providerRow('opencode', 'OpenCode', { active: false, state: 'off' })]))?.providers ?? []
-  expect(goUsageFrom(off, map)).toBeNull()
-  const full = parseProviders(JSON.stringify({ providers: [providerRow('opencode', 'OpenCode', {
-    active: true, state: 'on',
-    usage: {
-      windows: { '5h': { percent: 1 }, '7d': { percent: 2 }, '30d': { percent: 3 } },
+  // absent functions: empty; invalid entries are dropped
+  expect(parseProviders(providersJson([providerRow('claude', 'Claude')]))?.functions).toEqual([])
+  const bad = parseProviders(JSON.stringify({
+    providers: [],
+    functions: [
+      { name: '', provider: 'codex', options: ['codex'] },
+      { name: 'code', provider: 'codex', options: 'x' },
+      { name: 'docs', provider: 'codex', options: [1] },
+      { name: 'ok', provider: 'codex', options: ['codex', 1] },
+    ],
+  }))
+  expect(bad?.functions).toEqual([{ name: 'ok', provider: 'codex', options: ['codex'] }])
+  expect(parseProviders('não é json')).toBeNull()
+})
+
+test('hoverUsageFrom: um provedor, três provedores e desligado fora da lista', () => {
+  const map = {
+    opencode: {
+      windows: { '5h': { percent: 12, resetsAt: '' }, '7d': { percent: 40, resetsAt: '' } },
+      tokens: { today: { tokens: 100, calls: 2 }, week: { tokens: 900, calls: 9 } },
+    },
+  }
+  // before the list is read, the OpenCode measurement still feeds the hover
+  const one = hoverUsageFrom(null, map)
+  expect(one.map(h => h.name)).toEqual(['opencode'])
+  expect(one[0]?.go).toEqual({ today: { tokens: 100, calls: 2 }, week: { tokens: 900, calls: 9 } })
+  expect(one[0]?.go?.quota).toBeUndefined()
+  expect(one[0]?.hasUsage).toBe(true)
+  const list = parseProviders(JSON.stringify({
+    providers: [
+      providerRow('claude', 'Claude', { active: true, state: 'on' }),
+      providerRow('codex', 'Codex', { active: true, state: 'on' }),
+      providerRow('opencode', 'OpenCode', { active: true, state: 'on' }),
+      providerRow('antigravity', 'Antigravity', { active: true, state: 'on' }),
+    ],
+  }))?.providers ?? []
+  const usage = {
+    opencode: {
+      windows: { '5h': { percent: 1, resetsAt: '' }, '7d': { percent: 2, resetsAt: '' }, '30d': { percent: 3, resetsAt: '' } },
       tokens: { today: { tokens: 1, calls: 1 }, week: { tokens: 2, calls: 2 } },
     },
-  })] }))?.providers ?? []
-  expect(goUsageFrom(full, { opencode: full[0]!.usage! })?.quota?.['30d'].percent).toBe(3)
-  expect(parseProviders('não é json')).toBeNull()
+    codex: { windows: { '5h': { percent: 80, resetsAt: '' } } },
+    antigravity: { windows: {}, error: 'not signed in' },
+  }
+  const three = hoverUsageFrom(list, usage)
+  expect(three.map(h => h.name)).toEqual(['opencode', 'codex', 'antigravity'])
+  expect(three[0]?.go?.quota?.['30d'].percent).toBe(3)
+  expect(three[1]?.windows?.['5h']?.percent).toBe(80)
+  expect(three[2]?.windows).toBeUndefined()
+  expect(three[2]?.error).toBe('not signed in')
+  expect(three[2]?.hasUsage).toBe(true)
+  // turning Codex off removes it from the hover; no active provider, no hover
+  const off = list.map(p => (p.name === 'codex' ? { ...p, active: false, state: 'off' as const } : p))
+  expect(hoverUsageFrom(off, usage).map(h => h.name)).toEqual(['opencode', 'antigravity'])
+  expect(hoverUsageFrom([], usage)).toEqual([])
 })

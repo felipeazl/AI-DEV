@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 import subprocess
 import shutil
+import tempfile
 import re
 import os
 import json
@@ -41,7 +42,7 @@ from aidw_core.config.defaults import (
     RUN_PROFILE,
 )
 from aidw_core.installation.render_mcp import codex_mcp_table, mcp_for_role, resolve_mcp
-from aidw_core.infra.report import Report, header, model_tag, rel, win
+from aidw_core.infra.report import Report, header, model_tag, rel
 from aidw_core.routing.state import load_demand_routes, record_worker_run, route_for
 
 
@@ -79,8 +80,12 @@ def failure_reason(*texts: str) -> str:
     return "error"
 
 
+CODEX_READ_ONLY_ROLES = tuple(role for role in READ_ONLY_ROLES if role not in ("qa", "documenter"))
+ANTIGRAVITY_ROLES = tuple(role for role in READ_ONLY_ROLES if role not in ("qa", "documenter"))
+
+
 def with_read_only_note(role: str, prompt: str) -> str:
-    return f"{prompt}\n\n{READ_ONLY_NOTE}" if role in READ_ONLY_ROLES else prompt
+    return f"{prompt}\n\n{READ_ONLY_NOTE}" if role in CODEX_READ_ONLY_ROLES else prompt
 
 
 def provider_key(name: str | None) -> str:
@@ -197,10 +202,12 @@ def acquire_run_lock(demand: Path, agent: str, label: str) -> tuple[Path | None,
 def release_run_lock(path: Path | None) -> None:
     if path is None:
         return
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        pass
+    for _ in range(20):  # Windows refuses the delete while another run reads the PID
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except OSError:
+            time.sleep(0.05)
 
 
 # ---------------------------------------------------------------------------
@@ -268,16 +275,22 @@ def run_claude(a: dict, role: str, model: dict, effort: str, prompt: str, args, 
     return parse_claude_output(proc.stdout, proc.stderr, proc.returncode, duration)
 
 
-def codex_git_env(cfg: dict, ctx: dict | None) -> dict[str, str]:
+# git turns a push to any of these into an address that does not exist: the worker never publishes.
+PUSH_BLOCKED = ("https://", "http://", "ssh://", "git@", "file://")
+
+
+def codex_git_env(cfg: dict, ctx: dict | None, worktree: Path | None = None) -> dict[str, str]:
     """The Codex sandbox on Windows runs commands under another identity and git refuses the
     repositories ("dubious ownership"). Allows safe.directory only for the AiDW and project folders,
     and only in the Codex commands (GIT_CONFIG_* variables, without touching .gitconfig)."""
     dirs = [ROOT.as_posix(), *code_dirs(cfg, ctx)]
-    values = [d.rstrip("/") + "/*" for d in dirs] + [ROOT.as_posix()]
-    env = {"GIT_CONFIG_COUNT": str(len(values))}
-    for i, v in enumerate(values):
-        env[f"GIT_CONFIG_KEY_{i}"] = "safe.directory"
-        env[f"GIT_CONFIG_VALUE_{i}"] = v
+    values = [d.rstrip("/") + "/*" for d in dirs] + [ROOT.as_posix()] + ([worktree.as_posix()] if worktree else [])
+    pairs = [("safe.directory", v) for v in values]
+    pairs += [("url.aidw-push-blocked://.pushInsteadOf", prefix) for prefix in PUSH_BLOCKED]
+    env = {"GIT_CONFIG_COUNT": str(len(pairs))}
+    for i, (key, value) in enumerate(pairs):
+        env[f"GIT_CONFIG_KEY_{i}"] = key
+        env[f"GIT_CONFIG_VALUE_{i}"] = value
     return env
 
 
@@ -299,13 +312,19 @@ def codex_role_overrides(role: str, ctx: dict | None, servers: dict) -> list[str
     return out
 
 
+def _codex_cwd(role: str, args) -> Path:
+    if role == "documenter":
+        return Path(args.demand).resolve()
+    return Path(args.worktree).resolve() if getattr(args, "worktree", None) else ROOT
+
+
 def build_codex_cmd(a: dict, role: str, model: dict, effort: str, prompt: str, args, ctx, cfg, servers,
                     exe: str | None = None) -> tuple[list[str], str, Path | None]:
     profile = RUN_PROFILE.get(role, {})
     definition = (GEN_AGENTS_DIR / f"{a['name']}.md").read_text(encoding="utf-8")
     last = Path(args.demand).resolve() / f".last-{a['name']}-{os.getpid()}.txt"
-    sandbox = "read-only" if role in READ_ONLY_ROLES else "workspace-write"
-    cwd = Path(args.worktree).resolve() if getattr(args, "worktree", None) else ROOT
+    sandbox = "read-only" if role in CODEX_READ_ONLY_ROLES else "workspace-write"
+    cwd = _codex_cwd(role, args)
     cmd = [exe or shutil.which("codex") or "codex", "exec", "-m", model["model_id"], "-c", "project_doc_max_bytes=0",
            "-c", 'approval_policy="never"', "-s", sandbox, "-C", str(cwd), "--skip-git-repo-check", "--ephemeral",
            "--json", "-o", str(last)]
@@ -314,14 +333,13 @@ def build_codex_cmd(a: dict, role: str, model: dict, effort: str, prompt: str, a
     if sandbox == "workspace-write":
         if profile.get("network"):
             cmd += ["-c", "sandbox_workspace_write.network_access=true"]
-        write_dirs = [str(Path(args.demand).resolve())]
-        if profile.get("write") == "projects":
-            write_dirs += [win(d) for d in code_dirs(cfg, ctx)]
-        for d in dict.fromkeys(write_dirs):
-            if Path(d).is_dir():
-                cmd += ["--add-dir", d]
+        # The working folder (-C) and the demand folder, never the other projects.
+        demand = Path(args.demand).resolve()
+        if demand.is_dir():
+            cmd += ["--add-dir", str(demand)]
     cmd += codex_role_overrides(role, ctx, servers)
-    env = {**({k: str(v) for k, v in ctx.get("env", {}).items()} if ctx else {}), **codex_git_env(cfg, ctx)}
+    env = {**({k: str(v) for k, v in ctx.get("env", {}).items()} if ctx else {}), 
+           **codex_git_env(cfg, ctx, Path(args.worktree).resolve() if getattr(args, "worktree", None) else None)}
     for k, v in env.items():
         cmd += ["-c", f"shell_environment_policy.set.{k}={toml_value(v)}"]
     cmd.append("-")
@@ -364,23 +382,52 @@ def parse_codex_output(stdout: str, stderr: str, returncode: int, duration_s: in
             "session": thread, "limits": codex_limits()}
 
 
+CODEX_START_WAIT = 180.0  # seconds a run waits for the previous Codex to get its sandbox ready
+
+
+def codex_start_turn(on_wait=None, folder: Path | None = None) -> Path | None:
+    """On Windows, Codex prepares its sandbox on the first command, and runs that do it together fail
+    (`orchestrator_helper_incomplete`). One run at a time on the machine goes through that point; the
+    others wait here. None when nobody has to wait (other systems) or the wait is over."""
+    if os.name != "nt" and folder is None:
+        return None
+    end = time.monotonic() + CODEX_START_WAIT
+    while True:
+        lock, _ = acquire_run_lock(folder or Path(tempfile.gettempdir()), "aidw-codex", "start")
+        if lock or time.monotonic() >= end:
+            return lock
+        if on_wait:
+            on_wait()
+        time.sleep(0.5)
+
+
 def run_codex(a: dict, role: str, model: dict, effort: str, prompt: str, args, ctx, cfg, servers) -> dict:
     cmd, stdin, last = build_codex_cmd(a, role, model, effort, prompt, args, ctx, cfg, servers)
     demand = Path(args.demand).resolve()
-    cwd = Path(args.worktree).resolve() if getattr(args, "worktree", None) else ROOT
+    cwd = _codex_cwd(role, args)
     demand.mkdir(parents=True, exist_ok=True)
     live = LiveRun(demand, {"provider": "codex", "agent": a["name"], "display": a.get("display") or a["name"],
                             "label": getattr(args, "label", None) or Path(args.task).stem,
                             "model_id": model["model_id"], "effort": effort or ""})
 
+    turn: list[Path | None] = [None]
+
+    def free_turn() -> None:
+        release_run_lock(turn[0])
+        turn[0] = None
+
     def on_line(line: str) -> None:
         event = _json_line(line)
         if event:
+            if event.get("type") == "item.completed" and (event.get("item") or {}).get("type") == "command_execution":
+                free_turn()
             action, tokens = codex_live_event(event)
             live.event(action, tokens)
 
     started = time.monotonic()
     try:
+        turn[0] = codex_start_turn(live.save)
+        started = time.monotonic()
         stdout, stderr, code = run_streaming(cmd, cwd=cwd, text=stdin, env=dict(os.environ), timeout=args.timeout,
                                              on_line=on_line, on_beat=live.save)
     except OSError as exc:
@@ -392,6 +439,7 @@ def run_codex(a: dict, role: str, model: dict, effort: str, prompt: str, args, c
             last.unlink(missing_ok=True)
         raise
     finally:
+        free_turn()
         live.close()
     duration = round(time.monotonic() - started)
     debug_dump(demand, a["name"], cmd, subprocess.CompletedProcess(cmd, code, stdout, stderr))
@@ -402,8 +450,8 @@ def build_gemini_cmd(a: dict, role: str, model: dict, effort: str, prompt: str, 
                      exe: str | None = None) -> tuple[list[str], str, Path | None]:
     """Antigravity (`agy`) read-only CLI. Definition and task go in a demand temp file (Windows command-line limit);
     returns (command, file content, temp file path). The instruction only tells the CLI to read and run that file."""
-    if role not in READ_ONLY_ROLES:
-        raise ValueError(f"antigravity only runs read-only roles ({', '.join(READ_ONLY_ROLES)}): {role} is not allowed")
+    if role not in ANTIGRAVITY_ROLES:
+        raise ValueError(f"antigravity only runs read-only roles ({', '.join(ANTIGRAVITY_ROLES)}): {role} is not allowed")
     demand = Path(args.demand).resolve()
     prompt_file = demand / f".prompt-{a['name']}-{os.getpid()}.md"
     definition = (GEN_AGENTS_DIR / f"{a['name']}.md").read_text(encoding="utf-8")
@@ -460,9 +508,9 @@ def parse_gemini_output(stdout: str, stderr: str, returncode: int, duration_s: i
 
 
 def run_gemini(a: dict, role: str, model: dict, effort: str, prompt: str, args, ctx, cfg, servers) -> dict:
-    if role not in READ_ONLY_ROLES:
+    if role not in ANTIGRAVITY_ROLES:
         return {"ok": False, "reason": "error",
-                "error": f"antigravity only runs read-only roles ({', '.join(READ_ONLY_ROLES)}): {role} is not allowed"}
+                "error": f"antigravity only runs read-only roles ({', '.join(ANTIGRAVITY_ROLES)}): {role} is not allowed"}
     demand = Path(args.demand).resolve()
     demand.mkdir(parents=True, exist_ok=True)
     cmd, content, prompt_file = build_gemini_cmd(a, role, model, effort, prompt, args, ctx, cfg, servers)
@@ -548,8 +596,11 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
             rep.error("OpenCode requires an explicit existing --worktree")
         if args.model and args.model != active_route.get("model_id") or args.effort and args.effort != active_route.get("effort"):
             rep.error("OpenCode must use the routed DeepSeek model and effort")
-    if provider == "gemini" and role not in READ_ONLY_ROLES:
-        rep.error(f"antigravity only runs read-only roles ({', '.join(READ_ONLY_ROLES)}): {role} is not allowed")
+    if provider == "gemini" and role not in ANTIGRAVITY_ROLES:
+        rep.error(f"antigravity only runs read-only roles ({', '.join(ANTIGRAVITY_ROLES)}): {role} is not allowed")
+    if provider == "codex" and role in ("coder", "qa"):
+        if not getattr(args, "worktree", None) or not Path(args.worktree).is_dir():
+            rep.error(f"Codex requires an explicit existing --worktree for writing role {role}")
     attach_variants(resolved, routing, catalog, rep)
     model = a["model"] if a else {}
     req_model = args.model or (active_route.get("model_id") if route_provider == provider else None)
@@ -598,7 +649,7 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
 
     shown = {**a, "model": model}
     head = header(shown, effort)
-    label = args.label or (task.stem + ("-codex" if second_opinion else ""))
+    label = args.label or (task.stem + (f"-{pub_provider}" if second_opinion else ""))
     args.label = label
     effort_txt = f"effort **{effort}**" if effort else "no effort setting"
     wt_path = Path(args.worktree).resolve() if getattr(args, "worktree", None) else None

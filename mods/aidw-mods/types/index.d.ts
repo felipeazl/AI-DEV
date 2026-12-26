@@ -292,6 +292,29 @@ export type ProviderUsage = {
   tokens?: { today: GoUse; week: GoUse }
 }
 
+/** A function routed to a provider (`aidw.py providers --json`). */
+export type ProviderFunction = {
+  name: string
+  /** Effective provider of the function (`none` when nobody does it). */
+  provider: string
+  /** Providers allowed for the function, without blocked or not installed ones. */
+  options: string[]
+}
+
+/** One block of the usage hover: an active CLI provider and its quotas. */
+export type HoverProvider = {
+  name: string
+  label: string
+  /** OpenCode tokens and plan quota, when the answer has them. */
+  go?: GoUsage
+  /** Plan windows (5h, 7d, 30d) the answer has. */
+  windows?: ProviderWindows
+  /** Error of the usage answer (`not signed in`, `timed out`...). */
+  error?: string
+  /** The usage answer had an entry for the provider (false before the first read). */
+  hasUsage: boolean
+}
+
 /** The Review filters: what is switched off leaves the list. */
 export type ReviewFilter = { severities: string[]; sources: string[]; statuses: string[]; open: boolean }
 
@@ -318,11 +341,13 @@ declare module 'claude-code' {
       usage: Usage | null
       /** CLI providers of this machine, from `aidw.py providers --json`; null before the first read. */
       providers: ProviderInfo[] | null
+      /** Functions routed per provider, from `aidw.py providers --json`; empty with an old AiDW. */
+      providersFunctions: ProviderFunction[]
       /** Quotas and tokens per provider, from `aidw.py providers --usage --json`; null before the first read. */
       providersUsage: Record<string, ProviderUsage> | null
-      /** Providers with an on/off command running right now. */
+      /** Provider actions running right now (provider name or `function:<name>`). */
       providersBusy: Record<string, boolean>
-      /** Last on/off failure per provider, shown until the next action. */
+      /** Last action failure (provider name or `function:<name>`), shown until the next action. */
       providersErrors: Record<string, string>
       /** The largest context (tokens) seen since your last message: compaction is measured against it. */
       contextPeak: number

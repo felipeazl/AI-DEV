@@ -95,11 +95,15 @@ decididos no chat. O que cada painel mostra e de onde vem cada dado: [panel.md](
 O `/providers` (ou o botão **Provedores** da faixa) abre os provedores de CLI desta máquina; não precisa de demanda e
 funciona fora do modo orquestrador. Detalhado em [panel.md](panel.md#provedores).
 
-- **Claude** fica sempre ligado; **OpenCode**, **Codex** e **Antigravity** têm botão de ligar/desligar.
-- O botão roda `aidw.py providers on|off <nome>`. A mudança vale para todos os chats do Claude Code da máquina já na
-  próxima delegação, e o que está rodando termina normalmente; não gasta tokens.
+- **Cartões** de **Claude**, **OpenCode**, **Codex** e **Antigravity**: os ligados mostram as funções atuais, as cotas e o
+  botão **Desligar**; os desligados ficam apagados com **Ligar**; bloqueado ou não instalado mostra o motivo.
+- **Quem faz o quê** atribui cada função a um provedor com `aidw.py providers assign <função> <provedor>`; provedor
+  desligado é ligado junto, e uma ação de provedores roda por vez.
+- O botão de ligar/desligar roda `aidw.py providers on|off <nome>`. A mudança vale para todos os chats do Claude Code da
+  máquina já na próxima delegação, e o que está rodando termina normalmente; não gasta tokens.
 - Cada provedor ligado mostra as cotas do plano (`5h`, `7d`, `30d`), consultadas na CLI do provedor; um erro aparece
-  embaixo do provedor e não esconde os outros.
+  embaixo do provedor e não esconde os outros. Na faixa, um provedor ligado só aparece quando uma janela chega a 75%, e
+  o hover sobre o consumo lista todos os provedores ligados com as cotas (ou o motivo curto de não haver).
 
 ## Métricas sozinhas
 

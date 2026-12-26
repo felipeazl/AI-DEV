@@ -22,6 +22,19 @@ On Claude Code the chat orchestrates. Three CLI providers can be turned on for t
 
 With OpenCode off, the planner, reviewer and the other roles run as native Claude agents; Codex and Antigravity still take their roles when on, and without Antigravity the researcher runs on a cheaper Claude model. A change applies to every Claude Code chat on the machine at the next delegation, and what is already running finishes normally. Quotas of the active providers are in `providers --usage` and in the Providers panel ([commands.md](commands.md#providers-in-claude-code)).
 
+Each function chooses its provider with `python aidw.py providers assign <function> <provider>` (a CLI provider is turned on in the same command); `providers --json` lists each function's effective provider and options:
+
+| Function | Role | Options | Default |
+|---|---|---|---|
+| `explore` | explorer | `claude`, `opencode`, `codex`, `antigravity` | `opencode` |
+| `code` | coder | `claude`, `opencode`, `codex` | `opencode` |
+| `docs` | documenter | `claude`, `opencode`, `codex` | `opencode` |
+| `tests` | QA with `--qa-task data\|automated` | `claude`, `opencode`, `codex` | `opencode` |
+| `research` | researcher | `claude`, `antigravity` | `antigravity` |
+| `second_opinion` | reviewer with `--second-opinion` | `none`, `codex`, `antigravity` | `codex` |
+
+A saved choice falls back to `claude` (`none` for `second_opinion`) while its provider is off, blocked or excluded with `--without`, and applies again when turned back on. Prompt text and the details are in [commands.md](commands.md#providers-in-claude-code).
+
 
 ## Comparison
 

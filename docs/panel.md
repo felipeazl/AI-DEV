@@ -8,7 +8,7 @@ The strip works in every context. The panels and the strip buttons disappear in 
 
 ## Principles
 
-- **Simple and in the Claude app's style:** no frames; type size and space set the hierarchy, a hairline separates rows.
+- **Simple and in the Claude app's style:** no frames except the provider cards; type size and space set the hierarchy, a hairline separates rows.
   Claude's orange only marks what is happening now or waits for you. Only the labels have a background.
 - **Nothing opens by itself:** panels open by the strip button or the command. No toasts or notifications of their own.
 - **Made for the desktop app.** The terminal gets the same information in a simpler drawing (▰▱ bars, keys).
@@ -45,11 +45,15 @@ US 1234  Review  Waits for you                    Context ▰▰▱▱▱ 41%, 8
    has a review, a script or PR comments; **Questions** in a survey), with the number still waiting for a decision.
 
 - Usage: grey up to 74% (only the context has a bar), yellow 75–89%, red from 90%. From 75% the 7d and 5h show the local time the window renews
-  ("91%, renews 16:40"); at 100%, "limit, back 16:40".
-- **OpenCode on hover:** with OpenCode on, the pointer over the usage shows the OpenCode Go plan quota (5h, 7d and month, as
-  % used and when it renews) and the tokens of today and the last 7 days on this machine (`aidw.py providers --usage`, every 5 min). The quota
-  is asked from `opencode.ai` with the login saved in OpenCode (`opencode auth export`), which is never stored or shown.
-  With an expired login, it leaves the card until OpenCode renews it on its next run.
+  ("91%, renews 16:40"); at 100%, "limit, back 16:40". Besides Claude, an active CLI provider only appears on the strip when
+  its worst quota window reaches 75% ("Codex 5h 82%"), in the level's color.
+- **Providers on hover:** with any CLI provider on, the pointer over the usage shows one block per active provider, in the
+  order OpenCode, Codex, Antigravity, with a hairline between them. OpenCode shows its Go plan quota (5h, 7d and month, as
+  % used and when it renews, the "Renewal" header only on the first block) and the tokens of today and the last 7 days on
+  this machine (`aidw.py providers --usage`, every 5 min). The others show the windows they have (5h, 7d, 30d); a provider
+  without quota shows its name and a short reason. The OpenCode quota is asked from `opencode.ai` with the login saved in
+  OpenCode (`opencode auth export`), which is never stored or shown. With an expired login, it leaves the card until
+  OpenCode renews it on its next run. With no active provider there is no hover.
 - Data: context and usage windows from the session (the windows only on a subscription); running agents from the mod; the
   OpenCode ones from the `worker-live-<pid>.json` that `delegate` keeps in the demand folder while it runs.
 - Before a demand is chosen (`/aidw go` with a free request) the strip says "no demand yet"; it changes to the demand
@@ -101,11 +105,18 @@ Outside steps the context adds (`[[workflows.external_steps]]`) appear only in a
 The CLI providers of this machine; it needs no demand and opens outside orchestrator mode too, unless the context sets
 `[mods] panel = false`.
 
-- **One section per provider:** **Claude** (always on: with OpenCode on the chat orchestrates, plans and reviews;
-  with OpenCode off the planner, reviewer and the other roles run as native Claude agents), **OpenCode** (code,
-  exploration, documentation and automated tests; with it on, planning and review stay in the chat), **Codex** (second
-  opinion in review) and **Antigravity** (web research), each with its role, state (on, off, not installed or blocked
-  by the context) and the reason when there is one.
+- **Cards:** one rounded card per provider, in a two-column grid that wraps to one column in a narrow panel. **Claude**
+  has the orange border and no button. A provider that is on has the line border, its name, the **Turn off** button, the
+  functions it currently does in small dim text (Claude starts with "orchestrate, plan and review" and adds its own;
+  "no function" when it has none) and its quotas. A provider that is off is dimmed and shows only its name and
+  **Turn on**; blocked or not installed shows the reason instead of the button.
+- **Who does what:** below the cards, the fixed line **Orchestrate, plan and review** with Claude, then one line per
+  function — Explore the code, Write the code, Document, Test data and automated tests, Search the web, Second opinion in
+  review — with its name on the left and a selector on the right. `Nobody` is an option; a provider that is off is marked
+  ` (turn on)` and choosing it turns it on. Choosing another provider runs `aidw.py providers assign <function>
+  <provider>`; only one provider action runs at a time (the selector shows `…` while it runs, and other clicks are
+  ignored), a failure leaves the reason in red on the function line and the selector on the real value, and choosing the
+  current value calls nothing. Without `functions` in the answer (an older AiDW) the section does not appear.
 - **On/off button** for each provider except Claude: runs `aidw.py providers on|off <name>`; while it runs the button
   shows `…`, and an error stays in red under the provider. The change applies to every Claude Code chat on the machine
   at the next delegation; what is running finishes normally.
@@ -113,8 +124,9 @@ The CLI providers of this machine; it needs no demand and opens outside orchestr
   `aidw.py providers --usage --json`, the plan windows (`5h`, `7d`, `30d` as % used and when each one resets).
   OpenCode also shows its tokens today and in the last 7 days on this machine. Without measurement or data it says
   why ("quota unavailable · no data", "not installed", "not signed in", "timed out").
-- Data: `aidw.py providers --json` every 5 s while the panel draws and `providers --usage --json` every 5 min and on
-  opening or toggling; the same answer feeds the strip's OpenCode hover. Toggling does not spend tokens.
+- Data: `aidw.py providers --json` every 5 s while the panel draws (providers and functions) and
+  `providers --usage --json` every 5 min and on opening or toggling; the same answer feeds the strip's provider hover.
+  Toggling or assigning does not spend tokens.
 
 ## General
 

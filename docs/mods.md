@@ -97,11 +97,15 @@ and where its data comes from: [panel.md](panel.md).
 `/providers` (or the **Providers** button in the strip) opens the CLI providers of this machine; it needs no demand
 and works outside orchestrator mode. Detailed in [panel.md](panel.md#providers).
 
-- **Claude** is always on; **OpenCode**, **Codex** and **Antigravity** have an on/off button.
-- The button runs `aidw.py providers on|off <name>`. The change applies to every Claude Code chat on the machine at its
-  next delegation, and anything already running finishes normally; it spends no tokens.
+- **Cards** for **Claude**, **OpenCode**, **Codex** and **Antigravity**: active ones show their current functions, quotas
+  and a **Turn off** button; off ones are dimmed with **Turn on**; blocked or not installed show why.
+- **Who does what** routes each function to a provider with `aidw.py providers assign <function> <provider>`; a provider
+  that is off is turned on along with it, and one provider action runs at a time.
+- The on/off button runs `aidw.py providers on|off <name>`. The change applies to every Claude Code chat on the machine at
+  its next delegation, and anything already running finishes normally; it spends no tokens.
 - Each active provider shows its plan quotas (`5h`, `7d`, `30d`), asked from the provider CLI; an error appears under
-  the provider and does not hide the others.
+  the provider and does not hide the others. In the strip, an active provider appears only when a quota window reaches
+  75%, and the hover over the usage lists every active provider with its quotas (or the short reason it has none).
 
 ## Automatic metrics
 

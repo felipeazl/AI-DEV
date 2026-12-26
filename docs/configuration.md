@@ -46,6 +46,8 @@ In T3 the chat plans, reviews, defines QA criteria and guides manual testing. Se
 
 On Claude Code the chat orchestrates. Three CLI providers can be turned on for the machine with `python aidw.py providers on <name>` (or `/aidw providers`, or the Providers panel): **OpenCode** for exploration, code, documentation and automated tests (with it on, planning, review and QA planning stay in the chat); **Codex** for the reviewer's second opinion; **Antigravity** for web research. With OpenCode off, the planner, reviewer and the other roles run as native Claude agents; Codex and Antigravity keep their roles when on. Turning a provider on applies to every Claude Code chat on the machine at the next delegation; running work finishes normally ([commands.md](commands.md#providers-in-claude-code)).
 
+Each function chooses its provider with `python aidw.py providers assign <function> <provider>` (a CLI provider is turned on in the same command): `explore`/`explorer` (`claude`, `opencode`, `codex`, `antigravity`), `code`/`coder`, `docs`/`documenter` and `tests`/QA data and automated (`claude`, `opencode`, `codex`), `research`/`researcher` (`claude`, `antigravity`) and `second_opinion`/reviewer (`none`, `codex`, `antigravity`). Defaults are `opencode`, except `research` (`antigravity`) and `second_opinion` (`codex`).
+
 ### `[execution] providers` in the context
 
 ```toml
@@ -69,7 +71,7 @@ tier = "mid"
 effort = "medium"
 ```
 
-`tier` picks the model family from the model ruler (`top`, `mid`, `fast`) and `effort` sets the effort of those CLI runs, independent of the complexity matrix. They apply only while the provider is on in Claude Code.
+`tier` picks the model family from the model ruler (`top`, `mid`, `fast`) and `effort` sets the effort of those CLI runs, independent of the complexity matrix. They apply only while the provider is on in Claude Code, to the researcher on Antigravity and the second opinion on Codex (Antigravity work functions, and an Antigravity second opinion, use the role matrix; Codex second opinion keeps these values).
 
 ### `[workspace]`, and `[worktree]` (advanced)
 

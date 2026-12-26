@@ -45,6 +45,8 @@ No T3, o chat planeja, revisa, define o roteiro de QA e acompanha os testes manu
 
 No Claude Code, o chat sempre orquestra; com o OpenCode ligado, também planeja e revisa. Três provedores de CLI podem ser ligados para a máquina com `python aidw.py providers on <nome>` (ou `/aidw providers`, ou o painel Provedores): **OpenCode** para exploração, código, documentação e testes automáticos; **Codex** para a segunda opinião do revisor; **Antigravity** para pesquisa na web. Com o OpenCode desligado, o plano, a revisão e os demais papéis ficam com os agentes nativos do Claude. Ligar um provedor vale para todos os chats do Claude Code da máquina já na próxima delegação; o que está rodando termina normalmente ([commands.md](commands.md#provedores-no-claude-code)).
 
+Cada função escolhe o provedor com `python aidw.py providers assign <função> <provedor>` (um provedor de CLI é ligado junto no mesmo comando): `explore`/`explorer` (`claude`, `opencode`, `codex`, `antigravity`), `code`/`coder`, `docs`/`documenter` e `tests`/QA massa e automáticos (`claude`, `opencode`, `codex`), `research`/`researcher` (`claude`, `antigravity`) e `second_opinion`/revisor (`none`, `codex`, `antigravity`). Os padrões são `opencode`, exceto `research` (`antigravity`) e `second_opinion` (`codex`).
+
 ### `[execution] providers` no contexto
 
 ```toml
@@ -68,7 +70,7 @@ tier = "mid"
 effort = "medium"
 ```
 
-O `tier` escolhe a família de modelo na régua (`top`, `mid`, `fast`) e o `effort` define o esforço dessas execuções de CLI, independentemente da matriz de complexidade. Valem só com o provedor ligado no Claude Code.
+O `tier` escolhe a família de modelo na régua (`top`, `mid`, `fast`) e o `effort` define o esforço dessas execuções de CLI, independentemente da matriz de complexidade. Valem só com o provedor ligado no Claude Code, para o pesquisador no Antigravity e para a segunda opinião no Codex (funções de trabalho no Antigravity, e segunda opinião no Antigravity, usam a matriz do papel; a segunda opinião no Codex mantém estes valores).
 
 ### `[workspace]`, e `[worktree]` (avançado)
 

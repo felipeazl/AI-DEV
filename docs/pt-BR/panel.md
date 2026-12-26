@@ -8,7 +8,7 @@ no `context.toml`); dentro deles, cada aba só aparece quando há o arquivo que 
 
 ## Princípios
 
-- **Simples e no padrão do app do Claude:** sem molduras; o tamanho da letra e o espaço dão a hierarquia, um traço fino separa as linhas.
+- **Simples e no padrão do app do Claude:** sem molduras, exceto os cartões de provedor; o tamanho da letra e o espaço dão a hierarquia, um traço fino separa as linhas.
   O laranja do Claude só marca o que está acontecendo agora ou espera você. Só as etiquetas têm fundo.
 - **Nada abre sozinho:** os painéis abrem pelo botão da faixa ou pelo comando. Sem toasts nem notificações próprias.
 - **Feito para o app desktop.** O terminal recebe a mesma informação num desenho mais simples (barras ▰▱, teclas).
@@ -45,11 +45,15 @@ US 1234  Revisão  Espera você                    Contexto ▰▰▱▱▱ 41%,
    tem revisão, roteiro ou comentários de PR; **Dúvidas** no levantamento), com o número do que ainda espera decisão.
 
 - Uso: cinza até 74% (só o contexto tem barra), amarelo de 75% a 89%, vermelho a partir de 90%. A partir de 75%, o 7d e o 5h mostram a hora
-  local em que a janela renova ("91%, renova 16:40"); em 100%, "limite, volta 16:40".
-- **OpenCode ao passar o mouse:** com o OpenCode ligado, o mouse sobre o consumo mostra a cota do plano OpenCode Go (5h, 7d e mês,
-  em % usada e quando renova) e os tokens de hoje e dos últimos 7 dias nesta máquina (`aidw.py providers --usage`, a cada 5 min). A cota é
-  consultada em `opencode.ai` com o login salvo no OpenCode (`opencode auth export`), que não é gravado nem exibido. Com o
-  login vencido, ela some do cartão até o OpenCode renová-lo na próxima execução.
+  local em que a janela renova ("91%, renova 16:40"); em 100%, "limite, volta 16:40". Além do Claude, um provedor de CLI
+  ligado só aparece na faixa quando a pior janela dele chega a 75% ("Codex 5h 82%"), na cor do nível.
+- **Provedores ao passar o mouse:** com algum provedor de CLI ligado, o mouse sobre o consumo mostra um bloco por provedor
+  ligado, na ordem OpenCode, Codex, Antigravity, com um traço fino entre eles. O OpenCode mostra a cota do plano Go (5h, 7d
+  e mês, em % usada e quando renova, com o cabeçalho "Renovação" só no primeiro bloco) e os tokens de hoje e dos últimos 7
+  dias nesta máquina (`aidw.py providers --usage`, a cada 5 min). Os outros mostram as janelas que tiverem (5h, 7d, 30d);
+  provedor sem cota mostra o nome e o motivo curto. A cota do OpenCode é consultada em `opencode.ai` com o login salvo no
+  OpenCode (`opencode auth export`), que não é gravado nem exibido. Com o login vencido, ela some do cartão até o OpenCode
+  renová-lo na próxima execução. Sem provedor ligado, não há hover.
 - Dados: contexto e janelas de uso vêm da sessão (as janelas só em conta de assinatura); agentes rodando, do próprio mod;
   os do OpenCode, do `worker-live-<pid>.json` que o `delegate` mantém na pasta da demanda enquanto roda.
 - Antes de haver demanda (`/aidw go` com um pedido livre), a faixa diz "sem demanda ainda"; ela muda para a demanda em
@@ -101,9 +105,18 @@ As etapas de fora que o contexto acrescenta (`[[workflows.external_steps]]`) ent
 Os provedores de CLI desta máquina; não precisa de demanda e também abre fora do modo orquestrador, a não ser que o
 contexto tenha `[mods] panel = false`.
 
-- **Uma seção por provedor:** **Claude** (sempre ligado: orquestra; com o OpenCode ligado, também planeja e revisa), **OpenCode** (código, exploração,
-  documentação e testes automáticos), **Codex** (segunda opinião na revisão) e **Antigravity** (pesquisa na web), cada
-  um com o papel, o estado (ligado, desligado, não instalado ou bloqueado pelo contexto) e o motivo quando há.
+- **Cartões:** um cartão arredondado por provedor, numa grade de duas colunas que quebra para uma no painel estreito.
+  **Claude** tem a borda laranja e não tem botão. O provedor ligado tem a borda da linha, o nome, o botão **Desligar**, as
+  funções atuais em letra pequena e apagada (o Claude começa por "orquestrar, planejar e revisar" e soma as dele; "sem
+  função" quando não há) e as cotas. O provedor desligado fica apagado e mostra só o nome e **Ligar**; bloqueado ou não
+  instalado mostra o motivo em vez do botão.
+- **Quem faz o quê:** abaixo dos cartões, a linha fixa **Orquestrar, planejar e revisar** com Claude e uma linha por
+  função — Explorar o código, Escrever o código, Documentar, Massa e testes automáticos, Pesquisar na web, Segunda opinião
+  na revisão — com o nome à esquerda e um seletor à direita. `Ninguém` é uma opção; provedor desligado ganha
+  ` (ligar)` e escolhê-lo o liga. Escolher outro provedor roda `aidw.py providers assign <função> <provedor>`; uma ação
+  de provedores por vez (o seletor mostra `…` durante ela e outros cliques são ignorados), a falha deixa o motivo em
+  vermelho na linha da função e o seletor no valor real, e escolher o valor atual não chama nada. Sem `functions` na
+  resposta (AiDW antigo) a seção não aparece.
 - **Botão de ligar/desligar** para cada provedor, menos o Claude: roda `aidw.py providers on|off <nome>`; enquanto
   roda, o botão mostra `…`, e um erro fica em vermelho embaixo do provedor. A mudança vale para todos os chats do
   Claude Code da máquina já na próxima delegação; o que está rodando termina normalmente.
@@ -111,8 +124,9 @@ contexto tenha `[mods] panel = false`.
   `aidw.py providers --usage --json`, as janelas do plano (`5h`, `7d`, `30d` em % usada e quando cada uma renova). O
   OpenCode mostra também os tokens de hoje e dos últimos 7 dias nesta máquina. Sem medição ou sem dado, diz por quê
   ("cota indisponível · sem dados", "não instalado", "sem login", "demorou demais para responder").
-- Dados: `aidw.py providers --json` a cada 5 s enquanto o painel desenha e `providers --usage --json` a cada 5 min e ao
-  abrir ou ligar/desligar; a mesma resposta alimenta o hover do OpenCode na faixa. Ligar ou desligar não gasta tokens.
+- Dados: `aidw.py providers --json` a cada 5 s enquanto o painel desenha (provedores e funções) e
+  `providers --usage --json` a cada 5 min e ao abrir ou ligar/desligar; a mesma resposta alimenta o hover de provedores
+  na faixa. Ligar, desligar ou atribuir não gasta tokens.
 
 ## Geral
 

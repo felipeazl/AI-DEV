@@ -266,7 +266,7 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     p_del.add_argument("--worktree", help="worktree path (enables automatic read-only guard for read-only roles)")
     p_del.add_argument("--label", help="result label, e.g. t1-r1 (default: the task file name)")
     p_del.add_argument("--second-opinion", action="store_true",
-                       help="use the reviewer:second-opinion route and suffix the default label with -codex")
+                       help="use the reviewer:second-opinion route and suffix the default label with the provider")
     p_del.add_argument("--max-turns", type=int, help="turn limit (Claude)")
     p_del.add_argument("--timeout", type=int, default=3600, help="maximum time in seconds (default 3600)")
     p_wk = sub.add_parser("workers", help="who does the delegated work: your native agents, or DeepSeek through the "
@@ -278,8 +278,10 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
                       help="JSON with the OpenCode Go plan quota (asked with the login saved in OpenCode) and this machine's use "
                       "({} while Claude uses its native agents)")
     p_prov = sub.add_parser("providers", help="turns CLI providers on or off in Claude Code; without an action, lists them")
-    p_prov.add_argument("action", nargs="?", choices=("on", "off"), help="on or off")
-    p_prov.add_argument("name", nargs="?", choices=tuple(WORKER_PROVIDERS), help="provider to turn on or off")
+    p_prov.add_argument("action", nargs="?", choices=("on", "off", "assign"),
+                        help="on, off, or assign a function to a provider")
+    p_prov.add_argument("name", nargs="?", help="provider for on/off; function for assign")
+    p_prov.add_argument("provider", nargs="?", help="provider for assign (e.g. codex)")
     p_prov.add_argument("--usage", action="store_true",
                         help="also show each active provider's plan windows and reset times")
     p_prov.add_argument("--json", action="store_true", help="JSON output")
@@ -339,8 +341,9 @@ from aidw_core.installation.install_manifest import load_manifest
 from aidw_core.installation.install_t3 import install_t3, uninstall_t3
 from aidw_core.installation.t3_state import t3_present
 from aidw_core.installation.profiles import PROFILE_NAMES, configure_workers, selected_profiles, workers_command
+from aidw_core.config.functions import FUNCTION_NAMES, FUNCTIONS, effective_functions
 from aidw_core.installation.provider_state import (
-    WORKER_PROVIDERS, allowed, check_ready, clear_state, read_state, set_active,
+    WORKER_PROVIDERS, allowed, assign_function, check_ready, clear_state, read_functions, read_state, set_active,
 )
 from aidw_core.knowledge.commands import kb_command
 from aidw_core.execution.metrics import record, record_accepted, record_orchestrator
@@ -379,12 +382,36 @@ def _provider_rows(ctx):
     return rows, state_error
 
 
+def _functions_rows(rows, chosen) -> list[dict]:
+    active = [row["name"] for row in rows if row["name"] != "claude" and row["active"]]
+    effective = effective_functions(active, chosen)
+    by_name = {row["name"]: row for row in rows}
+    result = []
+    for name in FUNCTION_NAMES:
+        options = []
+        for option in FUNCTIONS[name]["options"]:
+            if option in ("claude", "none"):
+                options.append(option)
+            elif (row := by_name.get(option)) and row["state"] in ("on", "off"):
+                options.append(option)
+        result.append({"name": name, "provider": effective[name], "options": options})
+    return result
+
+
 def providers_command(args) -> int:
     action, name, as_json = args.action, args.name, args.json
-    if action and not name:
+    requested = getattr(args, "provider", None)
+    if action in ("on", "off") and not name:
         message = "providers on/off needs a provider name (opencode, codex, antigravity)"
         if as_json:
-            print(json.dumps({"providers": [], "error": message}, ensure_ascii=False))
+            print(json.dumps({"providers": [], "functions": [], "error": message}, ensure_ascii=False))
+        else:
+            print(f"[error] {message}")
+        return 2
+    if action == "assign" and (not name or not requested):
+        message = "providers assign needs a function and a provider (e.g. code codex)"
+        if as_json:
+            print(json.dumps({"providers": [], "functions": [], "error": message}, ensure_ascii=False))
         else:
             print(f"[error] {message}")
         return 2
@@ -399,19 +426,42 @@ def providers_command(args) -> int:
         if rep.errors:
             context_error = "\n".join(rep.errors)
     error = context_error
-    if not error and action == "on":
-        if name not in allowed(ctx):
-            suffix = f" {ctx['name']}" if isinstance(ctx, dict) and ctx.get("name") else ""
-            error = f"provider {name!r} is blocked by the active context{suffix}"
+    if not error and action in ("on", "off"):
+        if name not in WORKER_PROVIDERS:
+            error = f"unknown provider {name!r} (valid: {', '.join(WORKER_PROVIDERS)})"
+        elif action == "on":
+            if name not in allowed(ctx):
+                suffix = f" {ctx['name']}" if isinstance(ctx, dict) and ctx.get("name") else ""
+                error = f"provider {name!r} is blocked by the active context{suffix}"
+            else:
+                error = check_ready(name)
+                if not error:
+                    error = set_active(name, True)
         else:
-            error = check_ready(name)
-            if not error:
-                error = set_active(name, True)
-    elif not error and action == "off":
-        error = set_active(name, False)
+            error = set_active(name, False)
+    elif not error and action == "assign":
+        if name not in FUNCTIONS:
+            error = f"unknown function {name!r} (valid: {', '.join(FUNCTION_NAMES)})"
+        elif requested not in FUNCTIONS[name]["options"]:
+            error = (f"invalid provider {requested!r} for function {name!r} "
+                     f"(valid: {', '.join(FUNCTIONS[name]['options'])})")
+        elif requested in WORKER_PROVIDERS:
+            if requested not in allowed(ctx):
+                suffix = f" {ctx['name']}" if isinstance(ctx, dict) and ctx.get("name") else ""
+                error = f"provider {requested!r} is blocked by the active context{suffix}"
+            else:
+                error = check_ready(requested)
+                if not error:
+                    error = assign_function(name, requested)
+        else:
+            error = assign_function(name, requested)
     rows, state_error = _provider_rows(ctx)
     if not error and state_error:
         error = state_error
+    chosen, functions_error = read_functions()
+    if not error and functions_error:
+        error = functions_error
+    functions = _functions_rows(rows, chosen)
     if args.usage:
         from aidw_core.execution.quotas import usage as quota_usage
 
@@ -426,7 +476,7 @@ def providers_command(args) -> int:
             if row["name"] in results:
                 row["usage"] = results[row["name"]]
     if as_json:
-        print(json.dumps({"providers": rows, "error": error}, ensure_ascii=False))
+        print(json.dumps({"providers": rows, "functions": functions, "error": error}, ensure_ascii=False))
     else:
         if error:
             print(f"[error] {error}")
@@ -435,6 +485,9 @@ def providers_command(args) -> int:
             print(f"  {row['name']:<12} {row['label']:<12} {row['state']:<14}{suffix}")
             if args.usage and "usage" in row:
                 _print_usage(row["usage"])
+        print("  functions:")
+        for function in functions:
+            print(f"    {function['name']:<15} {function['provider']}")
     return 1 if error else 0
 
 

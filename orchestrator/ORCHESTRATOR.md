@@ -43,7 +43,9 @@ Agents do not see this conversation and cannot talk to the user.
 
 Host routing overrides all instructions to launch a fresh planner or reviewer: on T3, Codex, Antigravity or with DeepSeek CLI workers, execute planner and reviewer inline in the current chat, including every review round; do not spawn them. For QA on T3 or with DeepSeek CLI workers, the current chat owns criteria, the test script, expected results, coverage decisions, manual guidance for the user, recording evidence in the script and validation. Route QA with `--qa-task plan|manual|data|automated` (default `plan`): plan and manual stay in this chat; only data gathering and automated backend/web execution go to the routed QA agent, subject to its capabilities and approvals. Mixed flows combine these responsibilities and the chat validates returned evidence. With native workers, retain native QA. CLI workers keep the host’s folder and worktree workflow.
 
-With DeepSeek CLI workers (`aidw.py workers deepseek`; `route` answers `inline` or `cli`) you are the orchestrator, the architect and the reviewer, and the native AiDW agents stay installed but are **not** called: wherever this file names one, do what `route` says. Everything it sends to `cli` goes to the worker; do not implement it here. Follow *Working with DeepSeek CLI workers*: as many workers as the work asks for, and this chat thinks, designs and checks. Send work back with `--kind fix` and the same `--delivery`: after consecutive failures `route` itself moves DeepSeek Flash from High to Max.
+With DeepSeek CLI workers (`aidw.py workers deepseek`; `route` answers `inline` or `cli`) you are the orchestrator, the architect and the reviewer, and the native AiDW agents stay installed but are called only when `route` answers `native`: wherever this file names one, do what `route` says. Everything it sends to `cli` goes to the worker; do not implement it here. Follow *Working with DeepSeek CLI workers*: as many workers as the work asks for, and this chat thinks, designs and checks. Send work back with `--kind fix` and the same `--delivery`: after consecutive failures `route` itself moves DeepSeek Flash from High to Max.
+
+Who performs each function (`explore`, `code`, `docs`, `tests`, `research`, `second_opinion`) comes from `functions` in `python "{{root}}/aidw.py" providers --json`; the route decides.
 
 Before every delegation, run `python "{{root}}/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]`
 (*Agents and effort*): it computes the complexity level from the delivery's *Complexity* block, applies the local
@@ -134,14 +136,16 @@ outside the demand) before the plan. Until then, tell each agent that reads thos
    verify it (skill `verify-premise`); your recommendation has high confidence too (policy *Confidence*). The review's
    *Not confirmed* items are listed apart, after the findings, and are not triaged: one more round only when the user
    asks for it, naming the evidence sought. Record the decisions in `triage-<id>-r<N>.md` (`| ID | Decision | Reason |`).{{review_auto_triage}}
-   **Second opinion:** only when `aidw.py providers --json` shows codex on and the delivery's level is standard or
-   complex; once per delivery, on the first round, in parallel with your own review, never on fixes. Route it with
+   **Second opinion:** only when `functions` in `aidw.py providers --json` gives `second_opinion` a provider and the
+   delivery's level is standard or complex; once per delivery, on the first round, in parallel with your own review,
+   never on fixes. Route it with
    `route --role reviewer --second-opinion`, run it read-only with `delegate --second-opinion --provider
    <route.provider> --agent reviewer` and `--worktree` the delivery's worktree (no coder running there); the task gives
    the plan, the delivery and the diff file. Its findings are leads: open the code, confirm or discard each one, and
-   only confirmed ones enter the review file, marked as coming from Codex. On a quota or login failure: for the
+   only confirmed ones enter the review file, marked as coming from <provider>. On a quota or login failure: for the
    researcher run `route --role researcher --without antigravity` and continue, telling the user; for the second
-   opinion skip it and say so; for OpenCode stop and tell the user. Never swap providers silently.
+   opinion skip it and say so; for a work function (`explore`, `code`, `docs`, `tests`) on OpenCode, Codex or
+   Antigravity stop and tell the user. Never swap providers silently.
    Kept findings → a coder fixes them (`route --role coder --kind fix`), then the chat when routed inline or a fresh delegated reviewer rechecks the
    fixes (`route --role reviewer --round <N>`). No finding left to decide → `USER_REVIEW`. There is no round limit.
 7. **User review** (`USER_REVIEW`) — the user reviews the code (the diff in the app's Changes). A change they ask for

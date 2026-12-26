@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { BuiltinToolResults, EngineInterface, Register, SessionContextUsage, SessionRateLimit, Timer, TurnUsage } from 'claude-code'
 
-import type { Pending, ProviderInfo, ProviderUsage, ReviewFilter, RunningAgent, Snapshot, TokenUsage } from '../types'
+import type { Pending, ProviderFunction, ProviderInfo, ProviderUsage, ReviewFilter, RunningAgent, Snapshot, TokenUsage } from '../types'
 import {
   IDLE_MIN,
   IDLE_MS,
@@ -9,7 +9,7 @@ import {
   LIVE_FILE,
   agentSpec,
   demandSetId,
-  goUsageFrom,
+  hoverUsageFrom,
   labelFor,
   parseDelegation,
   parseLive,
@@ -44,6 +44,7 @@ const tick = atom({ plugin: 'aidw-mods', key: 'tick' } as const, 0)
 const reviewRound = atom({ plugin: 'aidw-mods', key: 'reviewRound' } as const, 0)
 const usage = atom({ plugin: 'aidw-mods', key: 'usage' } as const, null)
 const providers = atom({ plugin: 'aidw-mods', key: 'providers' } as const, null)
+const providersFunctions = atom({ plugin: 'aidw-mods', key: 'providersFunctions' } as const, [])
 const providersUsage = atom({ plugin: 'aidw-mods', key: 'providersUsage' } as const, null)
 const providersBusy = atom({ plugin: 'aidw-mods', key: 'providersBusy' } as const, {})
 const providersErrors = atom({ plugin: 'aidw-mods', key: 'providersErrors' } as const, {})
@@ -249,18 +250,30 @@ const providerLock = new Set<string>()
 
 const stripUsage = (list: ProviderInfo[]) => list.map(({ usage: _, ...rest }) => rest)
 
+/** Stores a providers answer (list and functions) and bumps the version so older answers do not overwrite it. */
+async function storeProviders(
+  $: EngineInterface,
+  parsed: { providers: ProviderInfo[]; functions: ProviderFunction[] },
+): Promise<void> {
+  const next = stripUsage(parsed.providers)
+  providersVersion += 1
+  if (JSON.stringify(next) !== JSON.stringify(await read($, providers))) await update($, providers, () => next)
+  if (JSON.stringify(parsed.functions) !== JSON.stringify(await read($, providersFunctions))) {
+    await update($, providersFunctions, () => parsed.functions)
+  }
+}
+
 /** Re-reads the provider list (`providers --json`); concurrent callers share the same call. */
 async function readProviders($: EngineInterface): Promise<void> {
   if (!providersFetch) {
     providersFetch = (async () => {
+      const version = providersVersion
       providersAt = await $.clock.now()
       const ran = await $.process.run([python, `${root}/aidw.py`, 'providers', '--json'], { cwd: root, timeoutMs: 60_000 }).catch(() => null)
       if (!ran) return
       const parsed = parseProviders(ran.stdout)
-      if (!parsed) return
-      const next = stripUsage(parsed.providers)
-      providersVersion += 1
-      if (JSON.stringify(next) !== JSON.stringify(await read($, providers))) await update($, providers, () => next)
+      if (!parsed || version !== providersVersion) return
+      await storeProviders($, parsed)
     })().finally(() => { providersFetch = null })
   }
   return providersFetch
@@ -288,16 +301,27 @@ async function runProviderUsage($: EngineInterface): Promise<void> {
     const next: Record<string, ProviderUsage> = {}
     for (const p of parsed.providers) if (p.usage) next[p.name] = p.usage
     if (JSON.stringify(next) !== JSON.stringify(await read($, providersUsage))) await update($, providersUsage, () => next)
-    // the answer carries the same list: merge it so a provider changed by another chat shows up (unless the list changed meanwhile)
-    const current = await read($, providers)
-    if (current && version === providersVersion) {
+    // the answer carries the same list and functions: merge them so another chat's change shows up (unless something changed meanwhile)
+    if (version === providersVersion) {
+      const current = await read($, providers)
       const fresh = new Map(parsed.providers.map(p => [p.name, p]))
-      const merged = current.map(p => (fresh.has(p.name) ? stripUsage([fresh.get(p.name)!])[0]! : p))
-      for (const p of parsed.providers) if (!current.some(c => c.name === p.name)) merged.push(stripUsage([p])[0]!)
-      if (JSON.stringify(merged) !== JSON.stringify(current)) {
-        providersVersion += 1
-        await update($, providers, () => merged)
+      let merged: ProviderInfo[]
+      if (current) {
+        merged = current.map(p => (fresh.has(p.name) ? stripUsage([fresh.get(p.name)!])[0]! : p))
+        for (const p of parsed.providers) if (!current.some(c => c.name === p.name)) merged.push(stripUsage([p])[0]!)
+      } else {
+        merged = stripUsage(parsed.providers)
       }
+      let changed = false
+      if (parsed.providers.length && JSON.stringify(merged) !== JSON.stringify(current)) {
+        await update($, providers, () => merged)
+        changed = true
+      }
+      if (version === providersVersion && JSON.stringify(parsed.functions) !== JSON.stringify(await read($, providersFunctions))) {
+        await update($, providersFunctions, () => parsed.functions)
+        changed = true
+      }
+      if (changed) providersVersion += 1
     }
   } finally {
     quotaRunning = false
@@ -319,54 +343,78 @@ async function watchProviders($: EngineInterface): Promise<void> {
   if (now - providersUsageAt >= PROVIDERS_USAGE_MS && (open || (await read($, active)))) requestProviderUsage($, now)
 }
 
-/** Turns a provider on or off without going through the chat; one command per provider at a time. */
-async function toggleProvider($: EngineInterface, name: string, enable: boolean): Promise<void> {
-  if (providerLock.has(name)) return
-  providerLock.add(name)
-  await update($, providersBusy, m => ({ ...m, [name]: true }))
+/** Runs a provider command with the shared lock, busy state, error, version and quota rules. */
+async function runProviderAction(
+  $: EngineInterface,
+  key: string,
+  args: string[],
+  onSuccess?: (before: ProviderInfo[] | null, parsed: { providers: ProviderInfo[]; functions: ProviderFunction[] }) => Promise<void> | void,
+): Promise<void> {
+  if (providerLock.size) return
+  providerLock.add(key)
+  await update($, providersBusy, m => ({ ...m, [key]: true }))
   await update($, providersErrors, m => {
-    if (!(name in m)) return m
+    if (!(key in m)) return m
     const rest = { ...m }
-    delete rest[name]
+    delete rest[key]
     return rest
   })
   try {
+    const before = await read($, providers)
     const ran = await $.process.run(
-      [python, `${root}/aidw.py`, 'providers', enable ? 'on' : 'off', name, '--json'],
+      [python, `${root}/aidw.py`, 'providers', ...args, '--json'],
       { cwd: root, timeoutMs: 60_000 },
     ).catch(() => null)
     const parsed = ran ? parseProviders(ran.stdout) : null
-    if (parsed && parsed.providers.length) {
-      const next = stripUsage(parsed.providers)
-      providersVersion += 1
-      if (JSON.stringify(next) !== JSON.stringify(await read($, providers))) await update($, providers, () => next)
-      providersAt = await $.clock.now()
-    }
     const failure = !ran || !parsed
       ? t('providers.actionFailed')
       : (ran.exitCode !== 0 || parsed.error ? (parsed.error || t('providers.actionFailed')) : '')
     if (failure) {
       const message = redact(failure).text
-      await update($, providersErrors, m => ({ ...m, [name]: message }))
-    } else if (enable) {
-      requestProviderUsage($, await $.clock.now(), true)
-    } else {
-      await update($, providersUsage, map => {
-        if (!map || !(name in map)) return map
-        const rest = { ...map }
-        delete rest[name]
-        return rest
-      })
+      await update($, providersErrors, m => ({ ...m, [key]: message }))
+      return
+    }
+    if (parsed && parsed.providers.length) {
+      await storeProviders($, parsed)
+      providersAt = await $.clock.now()
+      await onSuccess?.(before, parsed)
     }
   } finally {
-    providerLock.delete(name)
+    providerLock.delete(key)
     await update($, providersBusy, m => {
-      if (!(name in m)) return m
+      if (!(key in m)) return m
       const rest = { ...m }
-      delete rest[name]
+      delete rest[key]
       return rest
     })
   }
+}
+
+/** Turns a provider on or off without going through the chat; one provider action at a time. */
+async function toggleProvider($: EngineInterface, name: string, enable: boolean): Promise<void> {
+  await runProviderAction($, name, [enable ? 'on' : 'off', name], async () => {
+    if (enable) {
+      requestProviderUsage($, await $.clock.now(), true)
+      return
+    }
+    await update($, providersUsage, map => {
+      if (!map || !(name in map)) return map
+      const rest = { ...map }
+      delete rest[name]
+      return rest
+    })
+  })
+}
+
+/** Routes a function to a provider; a provider turned on along the way gets its quotas asked. */
+async function assignProvider($: EngineInterface, name: string, provider: string): Promise<void> {
+  const current = (await read($, providersFunctions)).find(f => f.name === name)
+  if (current && current.provider === provider) return
+  await runProviderAction($, `function:${name}`, ['assign', name, provider], async (before, parsed) => {
+    const wasOn = new Set((before ?? []).filter(p => p.active && p.state === 'on').map(p => p.name))
+    const turnedOn = parsed.providers.some(p => p.active && p.state === 'on' && !wasOn.has(p.name))
+    if (turnedOn) requestProviderUsage($, await $.clock.now(), true)
+  })
 }
 
 /** The refresh button of the Providers panel: clears the errors, re-reads the list and asks for the quotas. */
@@ -1027,7 +1075,7 @@ export const register: Register = (on, options) => {
       : undefined
     return Band(ui, s, await atWork($), await read($, usage), await $.clock.now(), nav,
       { columns: e.props.bodyColumns ?? 0, rows: e.props.maxRows ?? 0 },
-      goUsageFrom(await read($, providers), await read($, providersUsage)))
+      hoverUsageFrom(await read($, providers), await read($, providersUsage)))
   })
 
   for (const view of Object.keys(PANE) as View[]) on('ui.render', { component: 'Pane', requestId: PANE[view] }, async ($, e) => {
@@ -1052,15 +1100,18 @@ export const register: Register = (on, options) => {
         toggleFilters: () => undefined,
         expand: () => undefined,
         toggleProvider: (name, enable) => void toggleProvider($, name, enable),
+        assignProvider: (name, provider) => void assignProvider($, name, provider),
       }
       return Providers(ui, {
         providers: await read($, providers),
+        functions: await read($, providersFunctions),
         usage: await read($, providersUsage),
         claude: await read($, usage),
         busy: await read($, providersBusy),
         errors: await read($, providersErrors),
         now,
         surface: e.surface,
+        columns: e.props.bodyColumns,
       }, act)
     }
     const s = await read($, snap)
@@ -1080,6 +1131,7 @@ export const register: Register = (on, options) => {
       toggleFilters: () => void update($, reviewFilter, f => ({ ...f, open: !f.open })),
       expand: key => void update($, expanded, x => ({ ...x, [key]: !x[key] })),
       toggleProvider: (name, enable) => void toggleProvider($, name, enable),
+      assignProvider: () => undefined,
     }
     return Panel(
       ui,

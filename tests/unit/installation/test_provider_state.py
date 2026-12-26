@@ -151,6 +151,72 @@ class ProviderStateTest(unittest.TestCase):
             check_provider_config({"name": "ctx", "execution": {"providers": value}}, rep)
             self.assertTrue(rep.errors, value)
 
+    def test_read_functions_validates_like_active_state(self):
+        path = "/root/.aidw/providers-claude.json"
+        self.fs.write("providers-claude.json",
+                      json.dumps({"active": ["codex"], "functions": {"code": "codex"}}))
+        self.assertEqual(provider_state.read_functions(), ({"code": "codex"}, ""))
+        self.assertEqual(provider_state.read_state(), (("codex",), ""))
+        for functions, expected in (({"nope": "codex"}, "unknown function"),
+                                    ({"code": "nope"}, "invalid provider"),
+                                    ({"second_opinion": "claude"}, "invalid provider"),
+                                    ({"code": []}, "invalid provider"),
+                                    ([], "functions")):
+            with self.subTest(functions=functions):
+                self.fs.files.clear()
+                self.fs.write("providers-claude.json",
+                              json.dumps({"active": ["codex"], "functions": functions}))
+                chosen, error = provider_state.read_functions()
+                self.assertEqual(chosen, {})
+                self.assertIn(path, error)
+                self.assertIn(expected, error)
+                active, state_error = provider_state.read_state()
+                self.assertEqual(active, ())
+                self.assertIn(path, state_error)
+
+    def test_set_active_preserves_functions(self):
+        path = "/root/.aidw/providers-claude.json"
+        self.fs.write("providers-claude.json", json.dumps({
+            "active": ["opencode", "codex"], "functions": {"code": "codex", "docs": "claude"}}))
+        self.assertEqual(provider_state.set_active("opencode", False), "")
+        self.assertEqual(self.writes[-1], (path, {
+            "active": ["codex"], "functions": {"code": "codex", "docs": "claude"}}))
+        self.assertEqual(provider_state.set_active("codex", False), "")
+        self.assertEqual(self.writes[-1], (path, {
+            "active": [], "functions": {"code": "codex", "docs": "claude"}}))
+        self.assertEqual(provider_state.read_functions()[0], {"code": "codex", "docs": "claude"})
+
+    def test_assign_function_writes_choice_and_turns_provider_on_once(self):
+        path = "/root/.aidw/providers-claude.json"
+        legacy = self.fs.write("workers-claude.txt", b"deepseek")
+        self.assertEqual(provider_state.assign_function("code", "codex"), "")
+        self.assertEqual(len(self.writes), 1)
+        self.assertEqual(self.writes[-1], (path, {"active": ["opencode", "codex"],
+                                                  "functions": {"code": "codex"}}))
+        self.assertNotIn(legacy, self.fs.files)
+        self.assertEqual(provider_state.assign_function("second_opinion", "none"), "")
+        self.assertEqual(self.writes[-1][1], {"active": ["opencode", "codex"],
+                                              "functions": {"code": "codex", "second_opinion": "none"}})
+        self.assertEqual(provider_state.assign_function("code", "claude"), "")
+        self.assertEqual(self.writes[-1][1], {"active": ["opencode", "codex"],
+                                              "functions": {"code": "claude", "second_opinion": "none"}})
+        writes = list(self.writes)
+        invalid = provider_state.assign_function("code", "antigravity")
+        self.assertIn("valid: claude, opencode, codex", invalid)
+        unknown = provider_state.assign_function("nope", "codex")
+        self.assertIn("valid: explore, code, docs, tests, research, second_opinion", unknown)
+        self.assertEqual(self.writes, writes, "an invalid choice writes nothing")
+
+    def test_active_functions_respects_the_context(self):
+        self.fs.write("providers-claude.json", json.dumps({
+            "active": ["opencode", "codex"], "functions": {"code": "codex"}}))
+        blocked = provider_state.active_functions({"execution": {"providers": ["claude", "opencode"]}})
+        self.assertEqual(blocked[1], "")
+        self.assertEqual(blocked[0]["code"], "claude")
+        visible = provider_state.active_functions(None)
+        self.assertEqual(visible[1], "")
+        self.assertEqual(visible[0]["code"], "codex")
+
     def test_check_ready_missing_cli_and_login(self):
         for name, cli in (("opencode", "opencode"), ("codex", "codex"), ("antigravity", "agy")):
             with self.subTest(name=name):

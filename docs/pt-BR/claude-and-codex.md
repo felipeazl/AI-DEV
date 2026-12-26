@@ -22,6 +22,19 @@ No Claude Code, o chat sempre orquestra. Com o OpenCode ligado, ele também plan
 
 Desligados, esses papéis ficam com os agentes nativos do Claude; sem o OpenCode, o plano e a revisão também vão para eles. A mudança vale para todos os chats do Claude Code da máquina já na próxima delegação, e o que está rodando termina normalmente. As cotas dos ligados ficam em `providers --usage` e no painel Provedores ([commands.md](commands.md#provedores-no-claude-code)).
 
+Cada função escolhe o provedor com `python aidw.py providers assign <função> <provedor>` (um provedor de CLI é ligado junto no mesmo comando); `providers --json` lista o provedor efetivo e as opções de cada função:
+
+| Função | Papel | Opções | Padrão |
+|---|---|---|---|
+| `explore` | explorer | `claude`, `opencode`, `codex`, `antigravity` | `opencode` |
+| `code` | coder | `claude`, `opencode`, `codex` | `opencode` |
+| `docs` | documenter | `claude`, `opencode`, `codex` | `opencode` |
+| `tests` | QA com `--qa-task data\|automated` | `claude`, `opencode`, `codex` | `opencode` |
+| `research` | researcher | `claude`, `antigravity` | `antigravity` |
+| `second_opinion` | reviewer com `--second-opinion` | `none`, `codex`, `antigravity` | `codex` |
+
+A escolha salva cai para `claude` (`none` em `second_opinion`) enquanto o provedor estiver desligado, bloqueado ou fora por `--without`, e volta a valer ao religar. O texto dos prompts e os detalhes estão em [commands.md](commands.md#provedores-no-claude-code).
+
 
 ## Comparação
 

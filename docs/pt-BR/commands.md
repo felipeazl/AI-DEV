@@ -27,7 +27,7 @@ Tudo passa por **uma entrada**, o `/aidw` (Codex: `$aidw`), mais dois comandos p
 | `/aidw context [list]` | `$aidw context` | Contextos, qual está ativo, repositório, sistemas, situação do plugin |
 | `/aidw context use <nome>` | `$aidw context use <nome>` | Valida e ativa um contexto e regenera o ambiente |
 | `/aidw context create` | `$aidw context create` | Cria um contexto novo (análise dos repositórios + no mínimo 10 perguntas) |
-| `/aidw providers [list \| on <nome> \| off <nome>]` | `$aidw providers` | Lista, liga ou desliga os provedores de CLI do Claude Code (`opencode`, `codex`, `antigravity`) e mostra as cotas dos planos; nunca liga outro por conta própria ([Provedores no Claude Code](#provedores-no-claude-code)) |
+| `/aidw providers [list \| on <nome> \| off <nome> \| assign <função> <provedor>]` | `$aidw providers` | Lista, liga ou desliga os provedores de CLI do Claude Code (`opencode`, `codex`, `antigravity`) ou atribui uma função a um provedor, e mostra as cotas dos planos; nunca liga outro por conta própria ([Provedores no Claude Code](#provedores-no-claude-code)) |
 | `/aidw <modo do contexto> …` | `$aidw <modo do contexto> …` | Um modo que o contexto ativo acrescenta: uma skill dele com `user-invocable: true` (ex.: um modo de chamado de suporte); o roteador lista junto com os outros ([skills.md](skills.md)) |
 | `/aidw:list [all\|<dias>\|drop <id>…]` | `$aidw-list` | As demandas abertas do contexto ativo (não fechadas pelo `/aidw:done` nem `dropped`), em grupos: sua vez, esperando fora do AiDW (code review, QA, UX), pausadas, paradas há mais de 14 dias; com as PRs e como retomar. Oferece fechar as abandonadas e os testes como `dropped`, só com o seu OK. Não entra no modo orquestrador |
 | `/aidw:done` | `$aidw-done` | Fecha a tarefa: grava no contexto o que ela ensinou (a nota da demanda e as notas da base que ela tocou; build e ambiente no `context.toml`), valida, reinstala, faz commit e push só do repositório do contexto e marca a demanda como `done` |
@@ -62,6 +62,7 @@ No Claude Code, o chat sempre orquestra; com o OpenCode ligado, também planeja 
 | `providers [--usage] [--json]` | Lista o Claude e os três provedores com estado: ligado, desligado, bloqueado pelo contexto ou não instalado. `--usage` acrescenta as janelas do plano de cada um ligado (`5h`, `7d`, `30d`, em % usada e quando renovam); `--json` devolve os mesmos dados |
 | `providers on <nome>` | Liga um provedor depois de conferir se a CLI está no PATH e se tem login; recusa sem gravar quando não está pronto ou o contexto o bloqueia |
 | `providers off <nome>` | Desliga, mantendo os outros |
+| `providers assign <função> <provedor>` | Escolhe quem faz cada função; um provedor de CLI é ligado junto no mesmo comando (mesma checagem de CLI e login do `on`; na falha, nada muda) |
 | `workers [native\|deepseek]` | Interruptor legado para chats antigos: `deepseek` liga o `opencode` e `native` o desliga (`--usage` devolve o JSON da cota do OpenCode) |
 
 Uma mudança vale para todos os chats do Claude Code da máquina já na próxima delegação: não precisa de `install` nem de chat novo, e o que já está rodando termina normalmente. O `/aidw providers` (skill) e o painel Provedores (`/providers`) fazem o mesmo; o painel não gasta tokens. O estado fica em `.aidw/providers-claude.json`; o contexto ativo pode restringir os provedores com `[execution] providers` no `context.toml` ([configuration.md](configuration.md#execution-providers-no-contexto)), e o `doctor` confere a CLI e o login de cada um ligado.
@@ -72,6 +73,21 @@ Uma mudança vale para todos os chats do Claude Code da máquina já na próxima
 | OpenCode | explorer, coder, documenter, massa de testes e testes automáticos, no DeepSeek Flash High (Max depois de 2 falhas seguidas do papel na mesma entrega) | agentes nativos do Claude |
 | Codex | segunda opinião do revisor em entregas de nível padrão e complexo: uma vez por entrega, na 1ª rodada, só leitura, em paralelo com a revisão; o revisor confirma cada achado antes de entrar na revisão | sem segunda opinião |
 | Antigravity | pesquisa na web: o papel `researcher` roda no `agy`, só leitura | pesquisador nativo do Claude num modelo mais barato (Haiku ou Sonnet) |
+
+Cada função escolhe o provedor com `providers assign <função> <provedor>`; `providers --json` lista o provedor efetivo e as opções de cada função (sem os bloqueados pelo contexto ou não instalados). A escolha salva cai para `claude` (`none` em `second_opinion`) enquanto o provedor estiver desligado, bloqueado ou fora por `--without`, e volta a valer ao religar.
+
+| Função | Papel | Opções | Padrão |
+|---|---|---|---|
+| `explore` | explorer | `claude`, `opencode`, `codex`, `antigravity` | `opencode` |
+| `code` | coder | `claude`, `opencode`, `codex` | `opencode` |
+| `docs` | documenter | `claude`, `opencode`, `codex` | `opencode` |
+| `tests` | QA com `--qa-task data\|automated` | `claude`, `opencode`, `codex` | `opencode` |
+| `research` | researcher | `claude`, `antigravity` | `antigravity` |
+| `second_opinion` | reviewer com `--second-opinion` | `none`, `codex`, `antigravity` | `codex` |
+
+Sem `functions` no estado, todas as funções usam o padrão. Planner, reviewer e planejamento de QA ficam inline quando alguma de `explore`, `code`, `docs` ou `tests` roda num provedor de CLI; senão, usam agentes nativos do Claude. Codex ou Antigravity numa função de trabalho usa a matriz do papel para tier e effort; a segunda opinião no Codex e a pesquisa no Antigravity mantêm `[routing.providers.*]`, e a segunda opinião no Antigravity usa a matriz do reviewer.
+
+**Codex como executor:** ele só grava na worktree da entrega e na pasta da demanda (o documentador, só na demanda), o `git push` é bloqueado nas execuções dele, e o Dev e o QA exigem `--worktree`. No Windows, execuções abertas juntas passam uma de cada vez até o primeiro comando de cada uma terminar, porque o isolamento dele falha quando várias o preparam ao mesmo tempo; depois disso, rodam em paralelo.
 
 O `route` lê o conjunto ligado em cada delegação. Falha é uma execução que termina em erro, estoura o tempo ou não traz resultado válido, ou um trabalho devolvido (`--kind fix` depois de uma execução que tinha terminado bem). Uma tarefa nova que termina bem zera a contagem; a entrega que chegou ao Max continua nele. O limite é o `[routing.workers] escalate_after` do `orchestrator/config/routing.toml` (o contexto pode trocar). As execuções ficam em `<demanda>/worker-runs.jsonl`. O `route` usa o `deepseek-v*-flash` estável mais novo do `opencode models`; se ele não estiver disponível, ele para e diz o motivo, sem trocar de modelo. Os workers do T3 seguem a mesma subida de High para Max por entrega; quando o catálogo não oferece Max, ficam em High com aviso.
 

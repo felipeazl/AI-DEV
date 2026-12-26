@@ -6,6 +6,7 @@ import json
 import shutil
 import subprocess
 
+from aidw_core.config.functions import FUNCTION_NAMES, FUNCTIONS, effective_functions
 from aidw_core.config.paths import GEN_DIR
 from aidw_core.infra.filesystem import is_link, write_json_atomic
 
@@ -32,69 +33,137 @@ def _error(path, detail: str) -> str:
     return f"{path}: {detail}"
 
 
-def read_state() -> tuple[tuple[str, ...], str]:
-    """(active providers, error). Missing file falls back to the legacy workers-claude.txt."""
+def _read_state() -> tuple[tuple[str, ...], dict[str, str], str]:
+    """(active providers, chosen functions, error). Missing file falls back to the legacy workers-claude.txt."""
     path = state_path()
     legacy = legacy_path()
     try:
         if is_link(GEN_DIR):
-            return (), _error(GEN_DIR, "provider state directory is a link")
+            return (), {}, _error(GEN_DIR, "provider state directory is a link")
         if is_link(path):
-            return (), _error(path, "provider state is a link")
+            return (), {}, _error(path, "provider state is a link")
         if path.exists():
             if not path.is_file():
-                return (), _error(path, "provider state is not a file")
+                return (), {}, _error(path, "provider state is not a file")
             data = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(data, dict) or "active" not in data or not isinstance(data["active"], list):
-                return (), _error(path, 'invalid provider state (expected {"active": [...]})')
+                return (), {}, _error(path, 'invalid provider state (expected {"active": [...]})')
             names = data["active"]
             for name in names:
                 if not isinstance(name, str) or name not in WORKER_PROVIDERS:
-                    return (), _error(path, f"unknown provider {name!r}")
-            return tuple(n for n in WORKER_PROVIDERS if n in names), ""
+                    return (), {}, _error(path, f"unknown provider {name!r}")
+            chosen = data.get("functions", {})
+            if not isinstance(chosen, dict):
+                return (), {}, _error(path, 'invalid provider state (expected "functions": {...})')
+            for function, provider in chosen.items():
+                if not isinstance(function, str) or function not in FUNCTIONS:
+                    return (), {}, _error(path, f"unknown function {function!r}")
+                options = FUNCTIONS[function]["options"]
+                if not isinstance(provider, str) or provider not in options:
+                    return (), {}, _error(
+                        path, f"invalid provider {provider!r} for function {function!r} "
+                              f"(valid: {', '.join(options)})")
+            functions = {name: chosen[name] for name in FUNCTION_NAMES if name in chosen}
+            return tuple(n for n in WORKER_PROVIDERS if n in names), functions, ""
         if is_link(legacy):
-            return (), _error(legacy, "legacy worker selection is a link")
+            return (), {}, _error(legacy, "legacy worker selection is a link")
         if not legacy.exists():
-            return (), ""
+            return (), {}, ""
         if not legacy.is_file():
-            return (), _error(legacy, "legacy worker selection is not a file")
-        return (("opencode",) if legacy.read_bytes() == b"deepseek" else ()), ""
+            return (), {}, _error(legacy, "legacy worker selection is not a file")
+        return (("opencode",) if legacy.read_bytes() == b"deepseek" else ()), {}, ""
     except (OSError, UnicodeError, ValueError, TypeError) as exc:
-        return (), _error(path, f"could not read provider state ({type(exc).__name__})")
+        return (), {}, _error(path, f"could not read provider state ({type(exc).__name__})")
+
+
+def read_state() -> tuple[tuple[str, ...], str]:
+    """(active providers, error). Missing file falls back to the legacy workers-claude.txt."""
+    active, _, error = _read_state()
+    return active, error
+
+
+def read_functions() -> tuple[dict[str, str], str]:
+    """(chosen functions, error). Absent `functions` means every function uses its default."""
+    _, chosen, error = _read_state()
+    return chosen, error
+
+
+def active_functions(ctx: dict | None = None) -> tuple[dict[str, str], str]:
+    """(effective provider per function, error), with the context's restrictions applied."""
+    active, chosen, error = _read_state()
+    if error:
+        return effective_functions((), None), error
+    allowed_names = allowed(ctx)
+    visible = tuple(name for name in active if name in allowed_names)
+    return effective_functions(visible, chosen), ""
+
+
+def _prepare_legacy() -> tuple[bool, str]:
+    legacy = legacy_path()
+    if is_link(legacy):
+        return False, _error(legacy, "legacy worker selection is a link")
+    if legacy.exists() and not legacy.is_file():
+        return False, _error(legacy, "legacy worker selection is not a file")
+    try:
+        return (legacy.is_file() and legacy.read_bytes() == b"deepseek"), ""
+    except OSError as exc:
+        return False, _error(legacy, f"could not read legacy worker selection ({type(exc).__name__})")
+
+
+def _write_state(names: set[str], functions: dict[str, str], legacy_deepseek: bool) -> str:
+    path = state_path()
+    ordered = [n for n in WORKER_PROVIDERS if n in names]
+    chosen = {name: functions[name] for name in FUNCTION_NAMES if name in functions}
+    payload: dict = {"active": ordered}
+    if chosen:
+        payload["functions"] = chosen
+    try:
+        write_json_atomic(path, payload)
+        if legacy_deepseek:
+            legacy_path().unlink()
+    except OSError as exc:
+        return _error(path, f"could not write provider state ({type(exc).__name__})")
+    return ""
 
 
 def set_active(name: str, on: bool) -> str:
-    """Turns one provider on or off, preserving the others; returns "" or the error."""
+    """Turns one provider on or off, preserving the others and the chosen functions; returns "" or the error."""
     if name not in WORKER_PROVIDERS:
         return _error(state_path(), f"unknown provider {name!r}")
-    active, error = read_state()
+    active, functions, error = _read_state()
     if error:
         return error
-    path = state_path()
-    legacy = legacy_path()
-    if is_link(legacy):
-        return _error(legacy, "legacy worker selection is a link")
-    if legacy.exists() and not legacy.is_file():
-        return _error(legacy, "legacy worker selection is not a file")
-    legacy_deepseek = False
-    try:
-        if legacy.is_file():
-            legacy_deepseek = legacy.read_bytes() == b"deepseek"
-    except OSError as exc:
-        return _error(legacy, f"could not read legacy worker selection ({type(exc).__name__})")
+    legacy_deepseek, error = _prepare_legacy()
+    if error:
+        return error
     names = set(active)
     if on:
         names.add(name)
     else:
         names.discard(name)
-    ordered = [n for n in WORKER_PROVIDERS if n in names]
-    try:
-        write_json_atomic(path, {"active": ordered})
-        if legacy_deepseek:
-            legacy.unlink()
-    except OSError as exc:
-        return _error(path, f"could not write provider state ({type(exc).__name__})")
-    return ""
+    return _write_state(names, functions, legacy_deepseek)
+
+
+def assign_function(function: str, provider: str) -> str:
+    """Saves one function's provider and turns a CLI provider on in the same write; returns "" or the error."""
+    if function not in FUNCTIONS:
+        return _error(state_path(), f"unknown function {function!r} "
+                                    f"(valid: {', '.join(FUNCTION_NAMES)})")
+    options = FUNCTIONS[function]["options"]
+    if provider not in options:
+        return _error(state_path(), f"invalid provider {provider!r} for function {function!r} "
+                                    f"(valid: {', '.join(options)})")
+    active, functions, error = _read_state()
+    if error:
+        return error
+    legacy_deepseek, error = _prepare_legacy()
+    if error:
+        return error
+    names = set(active)
+    if provider in WORKER_PROVIDERS:
+        names.add(provider)
+    updated = {**functions, function: provider}
+    return _write_state(names, updated, legacy_deepseek)
 
 
 def clear_state(dry: bool = False) -> str:

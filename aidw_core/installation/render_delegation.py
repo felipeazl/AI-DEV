@@ -144,6 +144,8 @@ def cross_provider_delegation_section(global_mode: bool = False) -> str:
     cmd = aidw_command(global_mode)
     return "\n".join([
         "### Host routing", "",
+        "Who performs each function (`explore`, `code`, `docs`, `tests`, `research`, `second_opinion`) comes from "
+        "`functions` in `aidw.py providers --json`; the route decides. "
         "Always run route before delegation. Its method overrides native instructions. For inline, execute the role "
         "in this chat. For cli, use the native host folder workflow and run "
         f"`{cmd} delegate --provider <route.provider> --agent <role> --task <task.md> --demand <dir> --worktree <path> "
@@ -153,18 +155,19 @@ def cross_provider_delegation_section(global_mode: bool = False) -> str:
         "CLI workers have the documentation and browser servers of their role (Context7; Playwright and Chrome DevTools "
         "for the coder and the qa, headless and with nobody signed in): the coder checks its own screen and the qa runs "
         "the automated UI steps. The board, Figma and screens that need the user's login stay in this chat: put in the "
-        "task what the worker needs from them. They have no web search: when Antigravity is on, `route --role "
-        "researcher` uses it (`cli`, `--provider <route.provider>`) and you check that each source is the original "
-        "page; off, it answers `native`, a Claude agent on a cheaper model, so call it as a subagent. Commit, "
+        "task what the worker needs from them. They have no web search: `route --role researcher` answers `cli` "
+        "with its `--provider <route.provider>` (check that each source is the original page) or `native`, a Claude "
+        "agent on a cheaper model, so call it as a subagent. Commit, "
         "push and whatever the policies ask or deny are blocked for them (`denials` in the result): take the "
         "proposal to the user. "
-        "Second opinion: only when `aidw.py providers --json` shows codex on and the delivery's level is standard or "
-        "complex; once per delivery, on the first round, in parallel with your own review, never on fixes. Route it "
+        "Second opinion: only when `functions` in `aidw.py providers --json` gives `second_opinion` a provider and the "
+        "delivery's level is standard or complex; once per delivery, on the first round, in parallel with your own "
+        "review, never on fixes. Route it "
         "with `route --role reviewer --second-opinion`, run it read-only with `delegate --second-opinion --provider "
         "<route.provider> --agent reviewer --task <task.md> --demand <dir> --worktree <the delivery's worktree>` (no "
         "coder running there); the task gives the plan, the delivery and the diff file. Its findings are leads: open "
         "the code, confirm or discard each one, and only confirmed ones enter the review file, marked as coming from "
-        "Codex. "
+        "<provider>. "
         "Workers start on DeepSeek Flash High; after consecutive failures on the same delivery (a run in error or "
         "without a valid result, or work you sent back) `route` moves to DeepSeek Flash Max by itself. So route again "
         "before every run, with the same `--delivery`, and use `--kind fix` whenever you send work back. When `route` "
@@ -182,8 +185,8 @@ def cross_provider_delegation_section(global_mode: bool = False) -> str:
         "", DEEPSEEK_WORK, "",
         "When capabilities or DeepSeek Flash High are unavailable, stop and report the error. On a quota or login "
         "failure: for the researcher run `route --role researcher --without antigravity` and continue, telling the "
-        "user; for the second opinion skip it and say so; for OpenCode stop and tell the user. Never swap providers "
-        "silently.",
+        "user; for the second opinion skip it and say so; for a work function (`explore`, `code`, `docs`, `tests`) on "
+        "OpenCode, Codex or Antigravity stop and tell the user. Never swap providers silently.",
         f"For read-only roles run `{cmd} guard snapshot --worktree <wt> --demand <demand dir>` before and "
         f"`{cmd} guard check --worktree <wt> --demand <demand dir>` after delegation. If changed, stop for "
         "HUMAN_APPROVAL and show the diff.",

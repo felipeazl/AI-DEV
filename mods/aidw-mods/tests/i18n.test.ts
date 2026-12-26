@@ -80,6 +80,21 @@ describe('English UI strings', () => {
     expect(viewTitle('providers', 'survey')).toBe('Providers')
     expect(t('providers.on')).toBe('Turn on')
     expect(t('providers.off')).toBe('Turn off')
+    expect(t('providers.functionsTitle')).toBe('Who does what')
+    expect(t('providers.fn.second_opinion')).toBe('Second opinion in review')
+    expect(t('providers.none')).toBe('Nobody')
+    expect(t('providers.noFunction')).toBe('no function')
+    setLang('pt-BR')
+    expect(t('providers.functionsTitle')).toBe('Quem faz o quê')
+    expect(t('providers.fn.explore')).toBe('Explorar o código')
+    expect(t('providers.fn.code')).toBe('Escrever o código')
+    expect(t('providers.fn.docs')).toBe('Documentar')
+    expect(t('providers.fn.tests')).toBe('Massa e testes automáticos')
+    expect(t('providers.fn.research')).toBe('Pesquisar na web')
+    expect(t('providers.fn.second_opinion')).toBe('Segunda opinião na revisão')
+    expect(t('providers.none')).toBe('Ninguém')
+    expect(t('providers.noFunction')).toBe('sem função')
+    setLang('en')
     const cli = checkDelegation({
       subagentType: 'aidw:coder',
       prompt: 'Task: a.md. Demand folder: C:/d/us-1.',
