@@ -45,6 +45,12 @@ class Templater:
                 f"{self.render(read_frontmatter(path)[1].strip(), path)}")
 
 
+# Codex writes its reports through the shell, and Windows PowerShell's default encoding breaks the accents.
+CODEX_ENCODING_LINE = (
+    "- Files are UTF-8. In PowerShell, write with `[IO.File]::WriteAllText('<absolute path>', $text)` and read with "
+    "`Get-Content -Encoding utf8`; never write with `>`, `Out-File` or a `Set-Content` without `-Encoding utf8`.")
+
+
 def runtime_lines(cfg: dict, ctx: dict | None, orchestrator: bool = False) -> list[str]:
     ctx_label = f"`{ctx['name']}` — {ctx['description']}" if ctx else "none"
     dirs = ", ".join(f"`{d}`" for d in project_dirs(cfg, ctx)) or "none configured"
@@ -61,6 +67,7 @@ def runtime_lines(cfg: dict, ctx: dict | None, orchestrator: bool = False) -> li
           ["- Session folders (add them to the session in the desktop app, *Workspace*): "
            + ", ".join(f"`{d.as_posix()}`" for d in session_dirs(ctx))]),
         f"- AiDW root: `{ROOT.as_posix()}`",
+        *([CODEX_ENCODING_LINE] if prompt_host(cfg) == "codex" else []),
         *language_lines(cfg, ctx, orchestrator),
     ]
 

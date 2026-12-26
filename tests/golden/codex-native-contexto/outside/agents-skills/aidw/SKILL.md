@@ -76,6 +76,7 @@ The sections below are the shared instructions of the orchestrator modes; they d
 - Test environment: `DEV` by default; `QA` only for a step that cannot be proved there — proposed with the reason, for that case only, never as the new default
 - Explore in: `DEV`, `QA` — every one of them; when they disagree, trust the one with more data and, in a tie, the one closest to production
 - AiDW root: `<ROOT>`
+- Files are UTF-8. In PowerShell, write with `[IO.File]::WriteAllText('<absolute path>', $text)` and read with `Get-Content -Encoding utf8`; never write with `>`, `Out-File` or a `Set-Content` without `-Encoding utf8`.
 - Language: talk to the user in English (`en`). Write demand artifacts' content (plans, reports, reviews, task files) in English (`en`); file names stay in English.
 - This chat may be in any folder: run the AiDW commands by absolute path (`python "<ROOT>/aidw.py" ...`).
 
