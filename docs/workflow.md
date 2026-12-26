@@ -80,6 +80,15 @@ important finding, the orchestrator verifies the premise (skill `verify-premise`
 `triage-<id>-r<N>.md`; kept findings go to the coder, and a fresh reviewer checks only the fixes. With nothing left to
 decide, the demand goes to your code review.
 
+**Automatic triage (optional):** with `[review] auto_triage = "suggestions"` in `aidw.config.toml` (default `off`), a
+`SUGESTAO` the reviewer recommends and the orchestrator agrees with is decided without asking, recorded in
+`triage-<id>-r<N>.md` with a reason ending in `Decided by: auto`, and listed in `USER_REVIEW` for you to reverse (a
+reversal goes back to `CODER_FIX`). `CRITICO` and `IMPORTANTE` always go to you, any doubt (`DUVIDA`) always goes to
+you, and a disagreement between reviewer and orchestrator goes to you. When the chat is the reviewer (inline route),
+the recommendation is the chat's: only `discard`, or a `keep` that changes no behavior, is decided automatically; the
+rest goes to you. Set `auto_triage = "off"` (and run `install`, new chat) to stop automatic decisions
+([configuration.md](configuration.md#review-auto_triage)).
+
 ## Tests
 
 - **Script and data, in parallel with the code:** right after you approve the plan, qa writes `test-script-<id>.md` —
@@ -213,6 +222,16 @@ estimated**.
 repository finds the demand and continues from the recorded step; `python aidw.py open --demand <id>` does the same
 from the terminal. For long waits (the team's review, QA), close the chat and resume in a new one: the demand folder has
 everything.
+
+On resume, `demand show <id>` shows the dead ends and open questions recorded with `demand set --dead-end`,
+`--open-question` and `--answered`, and the `interruption` record when the last Claude Code session stopped by quota,
+billing or server error. The orchestrator says in one line that the previous session was cut and why, with those items,
+and never redoes a dead end without a new fact. The Claude Code plugin's hooks make both records: `StopFailure` in an
+orchestrator-mode session with a demand writes `interruption.json` (time, session prefix, provider, error, step — never
+error details or the last message); `PreCompact`, also only in orchestrator mode, prints a plain-text instruction (at
+most 1500 characters) telling the compaction summary to preserve the demand id and folder, the step, your decisions,
+the dead ends, the open questions and the delegations in progress. A successful `demand set` clears the interruption
+record ([demands-and-worktrees.md](demands-and-worktrees.md#demand-state)).
 
 ### Close
 

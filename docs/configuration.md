@@ -32,6 +32,7 @@ has only these keys:
 |---|---|
 | `[ui] language` | `"en"` |
 | `[workspace] project_dirs` | `[]` |
+| `[review] auto_triage` | `"off"` |
 | `[agents.<role>] name` (optional) | the role |
 
 Every other setting has its default in code. The sections below marked **advanced** are still read, so an older
@@ -43,7 +44,7 @@ which can go. The **active context** is not in this file: `python aidw.py contex
 
 In T3 the chat plans, reviews, defines QA criteria and guides manual testing. Search, research, documentation, implementation, test data and automation use DeepSeek Flash through OpenCode Go with `variant=high`. Missing support stops delegation. In Codex and Antigravity the host chat plans and reviews. Codex routes implementation to Luna, Terra or Sol by increasing complexity. Antigravity uses Helium at medium or high.
 
-On Claude Code the chat always orchestrates, plans and reviews. Three CLI providers can be turned on for the machine with `python aidw.py providers on <name>` (or `/aidw providers`, or the Providers panel): **OpenCode** for exploration, code, documentation and automated tests; **Codex** for the reviewer's second opinion; **Antigravity** for web research. Off, those roles stay with native Claude agents. Turning a provider on applies to every Claude Code chat on the machine at the next delegation; running work finishes normally ([commands.md](commands.md#providers-in-claude-code)).
+On Claude Code the chat orchestrates. Three CLI providers can be turned on for the machine with `python aidw.py providers on <name>` (or `/aidw providers`, or the Providers panel): **OpenCode** for exploration, code, documentation and automated tests (with it on, planning, review and QA planning stay in the chat); **Codex** for the reviewer's second opinion; **Antigravity** for web research. With OpenCode off, the planner, reviewer and the other roles run as native Claude agents; Codex and Antigravity keep their roles when on. Turning a provider on applies to every Claude Code chat on the machine at the next delegation; running work finishes normally ([commands.md](commands.md#providers-in-claude-code)).
 
 ### `[execution] providers` in the context
 
@@ -124,7 +125,8 @@ ask = ["Bash(npm publish *)"]                           # always asks for OK (be
 
 They add up with the context's rules. The default `deny` list blocks force push, `reset --hard`, `clean -f` and
 reading `.env` files, in Bash and PowerShell. Setting `deny` **replaces** that list: keep the default entries (they are
-in `aidw.config.example.toml`) and add yours.
+in `aidw.config.example.toml`) and add yours. The routine `aidw.py` commands `install` allows without asking, including
+`delegate`, and what still asks or is blocked: [security.md](security.md#permissions-install-adds-without-asking).
 
 ### `[agents.<role>]`
 
@@ -157,6 +159,16 @@ These come from `[routing.matrix]` in `orchestrator/config/routing.toml` and the
   removes it once.
 - Old core skill names (`verificar-premissa`, `preparar-worktree`) are no longer read: `python aidw.py migrate --apply` rewrites them once.
 - Names that collide with the CLI's agents (`plan`, `explore`, `default`…) are refused.
+
+### `[review] auto_triage`
+
+```toml
+[review]
+auto_triage = "suggestions"        # default "off": every finding goes to you
+```
+
+`off` sends every finding to you. `suggestions` lets the orchestrator decide some `SUGESTAO` findings without asking;
+the rules, what always goes to you and how to reverse an automatic decision: [workflow.md](workflow.md#review-and-triage).
 
 ### Save the session (smaller plan)
 

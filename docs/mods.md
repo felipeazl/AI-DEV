@@ -117,7 +117,8 @@ finishes. The mod runs `aidw.py record` with the numbers Claude Code measured: t
   conversation. The pending agent is kept in the session state, so a `/reload-plugins` or an `install` in the middle
   does not lose it.
 - **Cost:** the mod adds up the usage of all the subagent's responses (input, cache written, cache read, output) and
-  `record` writes the API-price equivalent in the *Cost (USD)* column.
+  `record` writes the API-price equivalent in the *Cost (USD)* column; cache writes cost 2× the input price and an
+  unknown model shows no cost. The price table is `aidw_core/execution/metrics.py` and also feeds `route --report`.
 - **The orchestrator:** at the end of each main-chat turn, the mod adds the turn's usage to the demand's
   `orchestrator-metrics.md` through `aidw.py record --orchestrator`: one line per session and model, with the equivalent
   cost, and a *By step* section. It is what `metrics.md` does not show and is usually most of the spending.

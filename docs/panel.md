@@ -99,10 +99,11 @@ Outside steps the context adds (`[[workflows.external_steps]]`) appear only in a
 The CLI providers of this machine; it needs no demand and opens outside orchestrator mode too, unless the context sets
 `[mods] panel = false`.
 
-- **One section per provider:** **Claude** (always on: orchestrates, plans and reviews), **OpenCode** (code,
-  exploration, documentation and automated tests), **Codex** (second opinion in review) and **Antigravity** (web
-  research), each with its role, state (on, off, not installed or blocked by the context) and the reason when there is
-  one.
+- **One section per provider:** **Claude** (always on: with OpenCode on the chat orchestrates, plans and reviews;
+  with OpenCode off the planner, reviewer and the other roles run as native Claude agents), **OpenCode** (code,
+  exploration, documentation and automated tests; with it on, planning and review stay in the chat), **Codex** (second
+  opinion in review) and **Antigravity** (web research), each with its role, state (on, off, not installed or blocked
+  by the context) and the reason when there is one.
 - **On/off button** for each provider except Claude: runs `aidw.py providers on|off <name>`; while it runs the button
   shows `…`, and an error stays in red under the provider. The change applies to every Claude Code chat on the machine
   at the next delegation; what is running finishes normally.

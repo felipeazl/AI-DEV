@@ -54,12 +54,17 @@ the criteria it covers, the code tests it needs, the repository docs it makes st
 applies the adjustments you asked for. If it needs code it does not know, it returns `plan_needs_exploration`.
 A premise it could not confirm and that can change what a user can do (a limit, a configuration value) comes to you as a
 question before the approval, with the effect if the real value is lower and if it is higher.
+When the task cites `PRODUCT.md`, `DESIGN.md` or `SECURITY.md`, it reads them before designing and the plan points to the
+line that limits the solution ([contexts.md](contexts.md#product-design-and-security-models)).
 
 **Coder** — implements **one delivery at a time** in the worktree, follows the project's conventions, runs only the
 plan's build and test commands, reviews its own diff and saves the patch. On an environment block it reports the exact
 command and error and stops. It never commits: the work stays in the worktree until the PR step. Code tests only where
 end-to-end testing cannot see (a calculation, a mapping, a state transition…). **Test adjustment** (asked by qa): a
-temporary change marked `AIDW-TEST`, in its own patch; the review and the commit never see it.
+temporary change marked `AIDW-TEST`, in its own patch; the review and the commit never see it. When the system declares
+`Verify`, it runs it after build and tests before `implementation_complete`, fixes a failure and never weakens the
+reference it compares against (a wrong reference goes back as an open question), reporting `validation.verify`
+([contexts.md](contexts.md#systems)).
 
 **Reviewer** — reviews each delivery's **diff** against the plan in one pass (skill `code-review`, preloaded):
 quality (the team's guide and the repository's conventions), **bugs** (each with a failure scenario) and **security**
@@ -67,7 +72,11 @@ quality (the team's guide and the repository's conventions), **bugs** (each with
 after, and a **recommendation** (keep or discard, and why). When the context has a review checklist, it runs only the items
 whose trigger appears in the diff. Reviewing the fix of an **escape** (a bug QA returned, a change the team's review
 asked for), it also drafts a *checklist candidate* for `/aidw:done`. In **PR mode** (someone else's PR) each finding worth telling
-the author comes with a draft comment; it never comments, approves or completes a PR.
+the author comes with a draft comment; it never comments, approves or completes a PR. It checks `validation.verify`
+(`skipped` without an acceptable reason is a finding) and flags changes to the reference `Verify` compares against.
+When the task cites `SECURITY.md`, it is the threat model: a `CRITICO` security finding cites the `S<n>` line that makes
+the threat real, or says `not in the threat model` / `no threat model`
+([contexts.md](contexts.md#product-design-and-security-models)).
 
 **QA** — the chat defines criteria, plans tests, and conducts manual steps with you, collecting evidence. In T3 Code,
 `--role qa` defaults to `--qa-task plan`; `plan` and `manual` run in chat. With OpenCode on (T3 or Claude Code),
@@ -86,7 +95,16 @@ fields.
 
 In T3 the chat plans, reviews, defines QA criteria and guides manual testing. Search, research, documentation, implementation, test data and automation use DeepSeek Flash through OpenCode Go with `variant=high`. Missing support stops delegation. In Codex and Antigravity the host chat plans and reviews. Codex routes implementation to Luna, Terra or Sol by increasing complexity. Antigravity uses Helium at medium or high.
 
-On Claude Code the chat always orchestrates, plans and reviews. Providers turned on in Claude Code take their roles: **OpenCode** runs the explorer, the coder, the documenter and the QA's test data and automated tests (DeepSeek Flash High; Max after 2 consecutive failures of the role on the same delivery), **Codex** gives the reviewer a second opinion on standard and complex deliveries (once per delivery, first round, read-only, in parallel with the review) and **Antigravity** does the researcher's web research (read-only). Off providers leave those roles with native Claude agents; the researcher then runs on a cheaper Claude model. With OpenCode on, the orchestrator uses as many workers as the work asks for (parallel explorers, one coder per worktree), reads every diff itself and only calls a demand done when each criterion has evidence. See [commands.md](commands.md#providers-in-claude-code).
+On Claude Code the chat orchestrates. The providers are turned on in Claude Code for the machine with `/aidw providers`
+(or the Providers panel). With **OpenCode** on, the chat also keeps planning, review and QA planning inline; **Codex**
+gives the reviewer a second opinion on standard and complex deliveries (once per delivery, first round, read-only, in
+parallel with the review) and **Antigravity** does the researcher's web research (read-only). OpenCode runs the
+explorer, the coder, the documenter and the QA's test data and automated tests (DeepSeek Flash High; Max after 2
+consecutive failures of the role on the same delivery). With OpenCode off, the planner, reviewer and the other roles run
+as native Claude agents; Codex and Antigravity still take their roles when on, and without Antigravity the researcher
+runs on a cheaper Claude model. With OpenCode on, the orchestrator uses as many workers as the work asks for (parallel
+explorers, one coder per worktree), reads every diff itself and only calls a demand done when each criterion has
+evidence. See [commands.md](commands.md#providers-in-claude-code).
 
 Native hosts use the chat provider and the matrix below. In Claude, the `aidw-mods` lock checks `routes.json` and rejects a `model` you did not ask for.
 
