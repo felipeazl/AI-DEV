@@ -168,6 +168,10 @@ def systems_section(ctx: dict | None, detailed: bool) -> str:
             lines.append(f"- Build: `{s['build']}`")
         if s.get("test"):
             lines.append(f"- Test: `{s['test']}`")
+        if s.get("run"):
+            lines.append(f"- Run: `{s['run']}`")
+        if s.get("verify"):
+            lines.append(f"- Verify: `{s['verify']}`")
         if detailed and s.get("notes"):
             lines += ["- Notes:", *[f"  - {n}" for n in s["notes"]]]
         lines.append("")

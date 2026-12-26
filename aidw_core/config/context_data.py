@@ -61,6 +61,9 @@ def load_context(cfg: dict, rep: Report) -> dict | None:
                 rep.error(f"context {name}: [agents.{agent}] missing reference {ref.get('path')!r}")
     systems = ctx.get("systems", {})
     for key, sysdef in systems.items():
+        for field in ("run", "verify"):
+            if field in sysdef and (not isinstance(sysdef[field], str) or not sysdef[field].strip()):
+                rep.error(f"context {name}: system {key!r} `{field}` must be a non-empty string")
         for dep in sysdef.get("depends_on", []):
             if dep not in systems:
                 rep.warn(f"context {name}: system {key!r} depends on {dep!r}, which is not in [systems]")

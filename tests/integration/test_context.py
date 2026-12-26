@@ -117,6 +117,51 @@ class ContextTest(WorktreeSupport, unittest.TestCase):
             aidw.check_votes({"name": "x", "mods": {"votes": [{"value": "10", "label": "Approve"}]}}, rep)
             self.assertEqual((len(rep.errors), len(rep.warnings)), (0, 1))
 
+    def test_systems_run_and_verify_fields(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
+            aidw = load_aidw(root)
+            ctx = aidw.load_context(aidw.load_config(), aidw.Report(quiet=True))
+
+            simple = {"systems": {"app": {"name": "App", "build": "b", "test": "t"}}}
+            section = aidw.systems_section(simple, detailed=True)
+            self.assertTrue(section.endswith("### App (`app`)\n- Build: `b`\n- Test: `t`"), section)
+            self.assertNotIn("- Run:", section)
+            self.assertNotIn("- Verify:", section)
+
+            simple["systems"]["app"].update(run="python app.py", verify="python -m verify")
+            section = aidw.systems_section(simple, detailed=True)
+            self.assertTrue(section.endswith(
+                "### App (`app`)\n- Build: `b`\n- Test: `t`\n- Run: `python app.py`\n"
+                "- Verify: `python -m verify`"), section)
+
+            ctx["systems"]["sistema-a"].update(run="dotnet run", verify="dotnet verify")
+            section = aidw.systems_section(ctx, detailed=True)
+            self.assertIn(
+                "- Test: `dotnet test '<repo>' -v q`\n- Run: `dotnet run`\n- Verify: `dotnet verify`\n"
+                "- Notes:\n  - Nota do sistema A.", section)
+
+            toml = root / "contexts" / "exemplo" / "context.toml"
+            original = toml.read_text(encoding="utf-8")
+            for field, bad in (("run", "42"), ("run", '""'), ("verify", '"   "'), ("verify", '["x"]')):
+                with self.subTest(field=field, bad=bad):
+                    toml.write_text(original + f"\n[systems.bad]\n{field} = {bad}\n", encoding="utf-8")
+                    rep = aidw.Report(quiet=True)
+                    aidw.load_context(aidw.load_config(), rep)
+                    self.assertTrue(any("system 'bad'" in e and f"`{field}`" in e for e in rep.errors), rep.errors)
+            toml.write_text(original + '\n[systems.bad]\nrun = "make run"\nverify = "make verify"\n',
+                            encoding="utf-8")
+            rep = aidw.Report(quiet=True)
+            ctx = aidw.load_context(aidw.load_config(), rep)
+            self.assertEqual([], rep.errors)
+            self.assertIn("- Run: `make run`\n- Verify: `make verify`",
+                          aidw.systems_section(ctx, detailed=True))
+
+            toml.write_text(original + '\n[systems.bad]\nverify = 1\n', encoding="utf-8")
+            code, chk = self.aidw_json(root, "context", "check", "exemplo", "--no-fetch", "--json")
+            self.assertEqual(code, 1, chk)
+            self.assertTrue(any("`verify`" in e for e in chk["errors"]), chk)
+
     def test_demand_folder_excludes_the_root_claude_md(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
             root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
