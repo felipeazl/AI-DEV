@@ -9,7 +9,7 @@ from aidw_core.installation.install_codex import (
     is_aidw_hook_group, remove_codex_hooks, remove_empty_codex_dirs, uninstall_codex,
 )
 from aidw_core.installation.install_gemini import (
-    build_gemini_install, check_gemini_install, gemini_mcp_servers, install_gemini,
-    remove_empty_gemini_dirs, render_gemini_subagent, uninstall_gemini,
+    build_gemini_install, check_gemini_install, antigravity_mcp_servers, install_gemini,
+    remove_empty_gemini_dirs, render_antigravity_subagent, uninstall_gemini,
 )
 from aidw_core.installation.install_manifest import load_manifest

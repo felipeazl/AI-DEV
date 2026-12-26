@@ -110,7 +110,8 @@ EXPLORER = "explorer"
 
 PROVIDERS = ("claude", "codex")
 
-PROVIDER_LABEL = {"claude": "Claude (Claude Code)", "codex": "Codex (Codex CLI)", "gemini": "Gemini"}
+PROVIDER_LABEL = {"claude": "Claude (Claude Code)", "codex": "Codex (Codex CLI)", "gemini": "Gemini",
+                  "antigravity": "Gemini (Antigravity)"}
 
 # native   = the provider's native subagents (Claude: Agent tool; Codex: spawn_agent)
 # headless = one CLI process per task, via `aidw.py delegate`

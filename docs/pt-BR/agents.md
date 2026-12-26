@@ -12,7 +12,7 @@ São oito papéis ao todo: orchestrator, explorer, researcher, planner, coder, r
 
 O **papel** é fixo e é o que o AiDW usa internamente (`coder`, `reviewer`…). O **nome** é o que aparece para você e
 pode ser trocado no `aidw.config.toml` (por padrão é igual ao papel). No Claude Code os 7 agentes se chamam
-`aidw:<nome>`; no Codex, `aidw-<nome>`; no Gemini CLI, `aidw-<nome>`.
+`aidw:<nome>`; no Codex, `aidw-<nome>`; no Antigravity, `aidw-<nome>`.
 
 | Papel | Ferramentas | Escreve código? |
 |---|---|---|

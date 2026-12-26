@@ -1,4 +1,4 @@
-﻿import json
+import json
 import unittest
 from unittest.mock import patch
 from aidw_core.execution.providers import parse_codex_output, parse_gemini_output

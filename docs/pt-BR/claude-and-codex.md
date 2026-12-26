@@ -1,14 +1,14 @@
 # Provedores e T3 Code (T3 Code, Claude Code, Codex, Gemini, Antigravity)
 
 O AiDW é um fluxo multi-provedor com suporte para **T3 Code** (orquestração entre provedores e painel de diff por
-demanda), **Claude Code**, **Codex CLI**, **Gemini CLI** e **Antigravity** (além de adaptadores CLI fora do T3).
+demanda), **Claude Code**, **Codex CLI** e **Antigravity** (além de adaptadores CLI fora do T3).
 
 > **O que cada ambiente entrega.** O **Claude Code** roda o plugin `aidw` com hooks nativos, regras de permissão
 > (`~/.claude/settings.json`) e `/aidw diff`. O **T3 Code** adiciona roteamento entre provedores (`delegate_task`) para
 > Claude, Codex e Gemini/Antigravity, com uma thread e painel de diff dedicados por demanda. No **Codex CLI** (`install
-> --provider codex`) e no **Gemini CLI** (`install --provider gemini`), o AiDW instala agentes, skills/modos e extensão
-> — permissões e sandbox continuam com cada CLI. O **Antigravity** descobre automaticamente as skills instaladas em
-> `~/.agents/skills/aidw-*` e é mapeado para o provedor `gemini` (`provider_instance_id: "antigravity"`) dentro do T3 Code.
+> --provider codex`) e no **Antigravity** (`install --provider antigravity`, um plugin lido pelo app e pelo `agy`), o AiDW
+> instala seus agentes e skills — permissões e sandbox continuam com cada ferramenta. Dentro do T3 Code, o Antigravity é
+> o provedor `gemini` (`provider_instance_id: "antigravity"`).
 
 ## Roteamento por host
 
@@ -25,37 +25,39 @@ Desligados, esses papéis ficam com os agentes nativos do Claude; sem o OpenCode
 
 ## Comparação
 
-| | Claude Code | Gemini CLI / Antigravity | Codex |
+| | Claude Code | Antigravity | Codex |
 |---|---|---|---|
-| O que o `install` entrega | plugin `aidw` (7 agentes base, skills, modos, hooks) e regras no `~/.claude/settings.json` | extensão `~/.gemini/extensions/aidw/` (Gemini CLI: `gemini-extension.json`, `GEMINI.md`, 7 subagentes, modos, skills, referências); Antigravity lê `~/.agents/skills/aidw-*` | **só** os 7 agentes `aidw-*` (`~/.codex/agents/aidw-<nome>.toml`) e as skills `aidw-*` (`~/.agents/skills`) |
-| Chamar o orquestrador | `/aidw <modo ou texto>`, `/aidw:list`, `/aidw:done` | `GEMINI.md` + instruções dos modos `/aidw` (Gemini CLI) / skills `aidw*` (Antigravity) | `$aidw <modo ou texto>`, `$aidw-list`, `$aidw-done` |
-| Comandos do usuário | só os 3 acima no menu `/` (`knowledge`, `context` e skills dos agentes ficam ocultos) | modos e skills da extensão | toda skill `$aidw-*` aparece (o Codex não esconde skill) |
-| Agentes | 7 agentes base `aidw:<nome>` (modelo e effort roteados por delegação) | 7 agentes base `aidw-<nome>` | 7 agentes base `aidw-<nome>` (`model` e `model_reasoning_effort` em cada TOML) |
-| Modelos | apelidos `opus`, `sonnet`, `haiku` (sempre o mais novo da família) | régua `carbon`, `neon`, `hydrogen` do cache/T3 | `sol`, `terra`, `luna` via `~/.codex/models_cache.json` / T3 |
+| O que o `install` entrega | plugin `aidw` (7 agentes base, skills, modos, hooks) e regras no `~/.claude/settings.json` | o plugin `aidw` em `~/.gemini/config/plugins/aidw/`: 5 subagentes, a skill `aidw` (modos, referências e as instruções de plano e revisão para o chat), as skills `aidw-*` e os servidores MCP | **só** os 7 agentes `aidw-*` (`~/.codex/agents/aidw-<nome>.toml`) e as skills `aidw-*` (`~/.agents/skills`) |
+| Chamar o orquestrador | `/aidw <modo ou texto>`, `/aidw:list`, `/aidw:done` | `/aidw <modo ou texto>`, `/aidw-list`, `/aidw-done` | `$aidw <modo ou texto>`, `$aidw-list`, `$aidw-done` |
+| Comandos do usuário | só os 3 acima no menu `/` (`knowledge`, `context` e skills dos agentes ficam ocultos) | as skills `aidw*` do plugin | toda skill `$aidw-*` aparece (o Codex não esconde skill) |
+| Agentes | 7 agentes base `aidw:<nome>` (modelo e effort roteados por delegação) | 5 subagentes `aidw-<nome>`; o chat planeja e revisa | 7 agentes base `aidw-<nome>` (`model` e `model_reasoning_effort` em cada TOML) |
+| Modelos | apelidos `opus`, `sonnet`, `haiku` (sempre o mais novo da família) | famílias do Gemini pelo `agy models`; o modelo exato vai em cada `invoke_subagent` | `sol`, `terra`, `luna` via `~/.codex/models_cache.json` / T3 |
 | Workflows (`development`, `pr-review`, `survey`), QA, revisão | ✅ | ✅ (pelos modos e skills) | ✅ (pelas skills) |
 | Abrir e retomar demanda | ✅ | ✅ | ✅ |
 | Worktree por demanda (inclusive `--pr`) | ✅ | ✅ | ✅ (o sandbox pede aprovação no `worktree create`) |
 | Regras de permissão do AiDW (`~/.claude/settings.json`) | ✅ | — (`--settings` nega `write_file(*)` e `command(*)` para papéis de leitura) | — (sandbox e aprovações do seu Codex) |
 | Guard: agente só-leitura e `AIDW-TEST` | ✅ hooks do plugin + `aidw.py guard` | ✅ `aidw.py guard` em execução entre provedores | ✅ `aidw.py guard` em execução entre provedores |
 | MCP e ferramentas limitados por agente | ✅ `tools`/`disallowedTools` do subagente | — (config do `~/.gemini`) | — (config do `~/.codex/config.toml`) |
-| Métricas (`metrics.md`) | ✅ `aidw.py record` | ✅ `aidw.py record` (via T3) | ✅ `aidw.py record --codex-task` |
+| Métricas (`metrics.md`) | ✅ `aidw.py record` | ✅ `aidw.py record` (sem tokens: o Antigravity não informa) | ✅ `aidw.py record --codex-task` |
 | Mods: faixa e painéis, métricas sozinhas, travas pelo `routes.json`, filtro de segredos | ✅ `aidw-mods` ([mods.md](mods.md)) | — | — |
 | Levar o chat ao worktree (`/aidw diff`) | ✅ | — (painel de diff do T3 Code quando no T3) | — (`python aidw.py open --provider codex --demand <id>`, ou painel de diff do T3) |
 
-### Usar no Gemini CLI e no Antigravity
+### Usar no Antigravity
 
 ```powershell
-python aidw.py install --provider gemini
+python aidw.py install --provider antigravity
 ```
 
-Instala a extensão do AiDW para o Gemini CLI em `~/.gemini/extensions/aidw/` (`gemini-extension.json`, `GEMINI.md`, os
-7 agentes base, modos, skills e referências). `aidw.py uninstall --provider gemini` remove só o que o `install` acrescentou.
+Instala o plugin do AiDW em `~/.gemini/config/plugins/aidw/`, lido pelo app do Antigravity e pelo `agy`. A antiga
+extensão do Gemini CLI (`~/.gemini/extensions/aidw/`), que o Antigravity nunca leu, deixou de ser gerada e é removida
+por essa instalação. `aidw.py uninstall --provider antigravity` remove só o que o `install` acrescentou.
 
-Para o **Antigravity**:
-- Dentro do **T3 Code**, o Antigravity aparece como `provider_instance_id: "antigravity"` e é roteado pelo `aidw.py route`
-  sob o provedor `gemini` (régua `carbon` / `neon` / `hydrogen`).
-- No **Antigravity** direto, as skills em `~/.agents/skills/aidw-*` instaladas por `python aidw.py install --provider codex`
-  são descobertas automaticamente (todas geradas com frontmatter YAML válido entre aspas).
+- Dentro do **T3 Code**, o Antigravity pode ser o chat; o trabalho delegado vai para o DeepSeek Flash, como em
+  qualquer outro chat do T3.
+- Fora do T3, tudo roda nos modelos e subagentes do próprio Antigravity, a não ser que você ligue o DeepSeek nele
+  (`python aidw.py workers --profile antigravity deepseek`; o Codex tem a própria chave, `--profile codex`).
+- O Antigravity também lista as skills instaladas para o Codex em `~/.agents/skills/aidw-*`. A skill `aidw` do Codex
+  manda um chat do Antigravity para o plugin.
 - Ligado como provedor no Claude Code, o **Antigravity** roda o pesquisador no `agy` só leitura: escrita e terminal
   são negados.
 
@@ -115,7 +117,8 @@ três (no `hooks.json`, só os grupos do AiDW), e o `doctor` avisa se sobrou alg
     orquestrador roda `aidw.py record` após cada delegação.
   - **Codex:** `spawn_agent` com o papel base (`aidw-<nome>`), exigindo `multi_agent_v2`; o orquestrador roda
     `aidw.py record --codex-task`.
-  - **Gemini CLI:** subagente nativo definido em `~/.gemini/extensions/aidw/agents/`.
+  - **Antigravity:** `invoke_subagent` com `TypeName` = `route.subagent_type` (`aidw-<nome>`) e `Model` =
+    `route.subagent_model`; o orquestrador roda `aidw.py record` sem tokens.
 
 ## Navegador
 
@@ -146,7 +149,7 @@ Nada disso é versionado.
 | `.aidw/marketplace/plugins/aidw/` | `install` | O plugin: 7 agentes base, skills, a entrada `skills/aidw` (roteador + `modes/`) e o `list`, referências, hooks (incluindo o hook `SessionStart` de host T3) |
 | `.aidw/install-manifest.json` | `install` | O que o install acrescentou no Claude, Codex e Gemini (para o `uninstall` remover só isso) |
 | `~/.claude/settings.json` (merge) | `install` | Regras `deny`/`ask`/`allow`, pastas liberadas e `env`, só os itens do AiDW |
-| `~/.gemini/extensions/aidw/` | `install --provider gemini` | Extensão Gemini CLI (`gemini-extension.json`, `GEMINI.md`, 7 agentes, modos, skills, referências) |
+| `~/.gemini/config/plugins/aidw/` | `install --provider antigravity` | Plugin do Antigravity (`plugin.json`, `mcp_config.json`, 5 agentes, skills; modos, referências e as instruções de plano e revisão dentro de `skills/aidw`) |
 | `~/.codex/agents/aidw-*.toml`, `~/.agents/skills/aidw-*` | `install --provider codex` | 7 agentes base e skills — e só isso |
 | `state/worktrees.json`, `state/sessions.json`, `state/t3-capabilities.json`, `<demanda>/routes.json` | comandos e hooks | Registro de worktrees, sessões no modo orquestrador, cache de capabilities T3 e decisões de roteamento |
 

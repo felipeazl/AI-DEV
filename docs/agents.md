@@ -12,7 +12,7 @@ There are eight roles in all: orchestrator, explorer, researcher, planner, coder
 
 The **role** is fixed and is what AiDW uses internally (`coder`, `reviewer`…). The **name** is what you see and can be
 changed in `aidw.config.toml` (by default it equals the role). In Claude Code the 7 agents are called `aidw:<name>`; on
-Codex, `aidw-<name>`; on Gemini CLI, `aidw-<name>`.
+Codex, `aidw-<name>`; on Antigravity, `aidw-<name>`.
 
 | Role | Tools | Writes code? |
 |---|---|---|

@@ -1,4 +1,4 @@
-﻿"""Git query contracts against real temporary repositories."""
+"""Git query contracts against real temporary repositories."""
 import subprocess
 import tempfile
 import unittest

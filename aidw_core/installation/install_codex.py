@@ -157,7 +157,7 @@ def install_codex(cfg: dict, catalog: dict, dry: bool, force: bool) -> bool:
     """Global install in Codex: only the agents (`~/.codex/agents/aidw-*.toml`) and the skills
     (`~/.agents/skills/aidw-*`). Rules, hooks, profile and MCPs stay with the user's Codex; the rest of AiDW belongs
     to Claude Code."""
-    heading("Global install in Codex â€” agents and skills" + (" (dry-run)" if dry else ""))
+    heading("Global install in Codex — agents and skills" + (" (dry-run)" if dry else ""))
     rep = Report()
     built = build_codex_install(cfg, catalog, rep)
     if built is None:
@@ -233,7 +233,7 @@ def uninstall_codex(dry: bool) -> bool:
 
 
 def check_codex_install(rep: Report, cfg: dict, catalog: dict) -> None:
-    heading("Global install (Codex â€” agents and skills)")
+    heading("Global install (Codex — agents and skills)")
     old = load_manifest().get("codex")
     if not old:
         rep.info("not installed (optional): `python aidw.py install --provider codex`")
@@ -242,7 +242,7 @@ def check_codex_install(rep: Report, cfg: dict, catalog: dict) -> None:
     built = build_codex_install(cfg, catalog, Report(quiet=True))
     stale = [] if built is None else [p for p, c in built["files"].items() if not p.is_file() or p.read_bytes() != c]
     if missing:
-        rep.warn(f"{len(missing)} AiDW file(s) disappeared from Codex (e.g. {missing[0]}) â€” run install")
+        rep.warn(f"{len(missing)} AiDW file(s) disappeared from Codex (e.g. {missing[0]}) — run install")
     elif stale:
         rep.warn(f"Codex is out of date ({len(stale)} file(s), e.g. {stale[0].name}): run "
                  "`python aidw.py install` (updates Claude and Codex)")

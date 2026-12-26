@@ -95,6 +95,18 @@ def _gemini_group_models(entries: list[tuple[str, list[str]]]) -> list[dict]:
     return models
 
 
+def antigravity_model_label(model_id: str, effort: str = "") -> str:
+    """The name `invoke_subagent` takes for a model ID: `gemini-4-neon-medium` -> `Gemini Neon (Medium)`."""
+    base = model_id
+    for candidate in EFFORTS:
+        if model_id.endswith(f"-{candidate}"):
+            base, effort = model_id[:-len(candidate) - 1], candidate
+            break
+    family = " ".join(w.capitalize() for w in base.split("-")[1:] if not w[:1].isdigit())
+    level = "XHigh" if effort == "xhigh" else effort.capitalize()
+    return f"Gemini {family}" + (f" ({level})" if level else "")
+
+
 def parse_agy_models(output: str) -> list[dict]:
     """Read the tab-separated Gemini IDs, excluding status messages and other providers."""
     entries = []

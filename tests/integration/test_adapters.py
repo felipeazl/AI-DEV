@@ -327,16 +327,25 @@ class Phase5AdaptersAndT3Test(WorktreeSupport, unittest.TestCase):
                 "models": ["gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen"]
             }), encoding="utf-8")
 
-            # Install Gemini CLI extension
+            # Install the Antigravity plugin
             inst = run_aidw(root, "install", "--provider", "gemini")
             self.assertEqual(inst.returncode, 0, inst.stdout + inst.stderr)
-            ext = root.parent / "gemini-extensions" / "aidw"
-            ext_json = json.loads((ext / "gemini-extension.json").read_text(encoding="utf-8"))
-            self.assertEqual((ext_json["name"], ext_json["contextFileName"]), ("aidw", "GEMINI.md"))
-            self.assertIn("playwright", ext_json["mcpServers"])
-            self.assertTrue((ext / "GEMINI.md").is_file())
+            ext = root.parent / "antigravity-plugins" / "aidw"
+            self.assertEqual(json.loads((ext / "plugin.json").read_text(encoding="utf-8"))["name"], "aidw")
+            mcp = json.loads((ext / "mcp_config.json").read_text(encoding="utf-8"))["mcpServers"]
+            self.assertIn("playwright", mcp)
+            self.assertFalse([k for k, s in mcp.items() if "command" not in s and "serverUrl" not in s])
+            entry = (ext / "skills" / "aidw" / "SKILL.md").read_text(encoding="utf-8")
+            for own in ("invoke_subagent", "route.subagent_model", "`method` `cli`", "Gemini (Antigravity)", "/aidw-done"):
+                self.assertIn(own, entry)
+            for foreign in ("native Claude Code subagents", "spawn_agent", "AskUserQuestion", "Skill tool", "$aidw"):
+                self.assertNotIn(foreign, entry)
+            coder = (ext / "agents" / "aidw-coder.md").read_text(encoding="utf-8")
+            self.assertIn("name: aidw-coder\n", coder)
+            self.assertIn("  - edit_file\n", coder)
+            self.assertNotIn("  - edit_file\n", (ext / "agents" / "aidw-explorer.md").read_text(encoding="utf-8"))
             self.assertEqual(len(list((ext / "agents").glob("*.md"))), 5, "planner and reviewer stay in chat")
-            self.assertTrue((ext / "roles" / "reviewer.md").is_file())
+            self.assertTrue((ext / "skills" / "aidw" / "roles" / "reviewer.md").is_file())
 
             # Outside T3, the reviewer runs as a native Claude subagent.
             (root / "aidw.config.toml").write_text(

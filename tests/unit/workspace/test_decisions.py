@@ -1,4 +1,4 @@
-﻿import os
+import os
 import unittest
 from unittest.mock import patch
 from aidw_core.workspace import worktree_launch as launch
@@ -12,8 +12,11 @@ from aidw_core.workspace.worktree_layout import find_worktree
 class WorkspaceDecisionsTest(unittest.TestCase):
     def test_native_sessions_keep_their_host_alongside_t3(self):
         for env, host in [({"CLAUDECODE": "1"}, "claude-code"), ({"CODEX_THREAD_ID": "session"}, "codex"),
-                          ({"TERM_PROGRAM": "antigravity"}, "antigravity")]:
-            with self.subTest(host=host), patch.dict(os.environ, env, clear=True):
+                          ({"TERM_PROGRAM": "antigravity"}, "antigravity"),
+                          ({"ANTIGRAVITY_AGENT": "1"}, "antigravity"),
+                          ({"CLAUDECODE": "1", "TERM_PROGRAM": "antigravity"}, "claude-code"),
+                          ({"CODEX_THREAD_ID": "session", "TERM_PROGRAM": "antigravity"}, "codex")]:
+            with self.subTest(env=env), patch.dict(os.environ, env, clear=True):
                 self.assertEqual(launch.detect_host({})[0], host)
                 os.environ["T3CODE_THREAD_ID"] = "thread"
                 self.assertEqual(launch.detect_host({})[0], "t3-code")

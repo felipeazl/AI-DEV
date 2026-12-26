@@ -1,4 +1,4 @@
-﻿import unittest
+import unittest
 from aidw_core.knowledge.markdown import kb_frontmatter, kb_norm, md_table
 
 

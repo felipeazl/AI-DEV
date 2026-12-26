@@ -105,9 +105,13 @@ CODEX_HOOKS_FILE = CODEX_HOME / "hooks.json"
 
 CODEX_PROFILE = CODEX_HOME / "aidw.config.toml"
 
-# Global install in Gemini CLI (aidw.py install --provider gemini): Gemini CLI extension.
+# Global install in Antigravity (aidw.py install --provider antigravity): a plugin, read by the app and by `agy`.
 GEMINI_HOME = Path(os.environ.get("GEMINI_HOME") or Path.home() / ".gemini")
 
+ANTIGRAVITY_PLUGIN_DIR = Path(os.environ.get("AIDW_ANTIGRAVITY_PLUGINS_DIR")
+                              or GEMINI_HOME / "config" / "plugins") / "aidw"
+
+# Only to clean up old installs: Antigravity does not read this folder.
 GEMINI_EXT_DIR = Path(os.environ.get("AIDW_GEMINI_EXTENSIONS_DIR") or GEMINI_HOME / "extensions") / "aidw"
 
 IS_WINDOWS = os.name == "nt"

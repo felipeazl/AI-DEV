@@ -9,7 +9,7 @@ from aidw_core.config.defaults import (
     ACTIONS, EXTERNAL_BEFORE, EXTERNAL_STEP_RE, PLACEHOLDER_RE, PROVIDER_LABEL,
 )
 from aidw_core.config.paths import ROOT, WORKFLOWS_DIR
-from aidw_core.config.base import context_language, language_label, ui_language
+from aidw_core.config.base import context_language, language_label, prompt_host, ui_language
 from aidw_core.config.context_data import (
     context_external_steps, environment_lines, expand_vars, path_vars, project_dirs, read_frontmatter,
     session_dirs, state_dir,
@@ -49,7 +49,7 @@ def runtime_lines(cfg: dict, ctx: dict | None, orchestrator: bool = False) -> li
     ctx_label = f"`{ctx['name']}` — {ctx['description']}" if ctx else "none"
     dirs = ", ".join(f"`{d}`" for d in project_dirs(cfg, ctx)) or "none configured"
     return [
-        f"- Provider: **{PROVIDER_LABEL[cfg['provider']['name']]}** — every agent runs on it",
+        f"- Provider: **{PROVIDER_LABEL[prompt_host(cfg)]}** — every agent runs on it",
         f"- Project dirs (search here for repositories): {dirs}",
         f"- State dir: `{state_dir(ctx).as_posix()}`",
         f"- Context: {ctx_label}",
@@ -57,7 +57,7 @@ def runtime_lines(cfg: dict, ctx: dict | None, orchestrator: bool = False) -> li
            f"`{aidw_command(True)} kb show <system|note>` prints a note with its links and backlinks; "
            f"`{aidw_command(True)} kb search <words>` finds notes"] if kb_dir(ctx) else []),
         *environment_lines(ctx),
-        *([] if not orchestrator or cfg["provider"]["name"] == "codex" else
+        *([] if not orchestrator or prompt_host(cfg) != "claude" else
           ["- Session folders (add them to the session in the desktop app, *Workspace*): "
            + ", ".join(f"`{d.as_posix()}`" for d in session_dirs(ctx))]),
         f"- AiDW root: `{ROOT.as_posix()}`",
@@ -196,7 +196,8 @@ def skills_section(names: list[str], skills: dict[str, Path], provider: str,
     preload = preload or []
     how = ("Invoke one with the `Skill` tool when the step needs it; those marked *loaded* are already "
            "in your context — do not invoke them again." if provider == "claude" else
-           "Codex may list them as skills; if not, read the `SKILL.md` below and follow it.")
+           ("Codex" if provider == "codex" else "Antigravity") +
+           " may list them as skills; if not, read the `SKILL.md` below and follow it.")
     rows = ["## Skills", "", f"Procedures you use in your process. {how}", ""]
     rows += [f"- `{ns}{n}` — `{(skills[n] / 'SKILL.md').as_posix()}`" + (" (*loaded*)" if n in preload else "")
              for n in names if n in skills]

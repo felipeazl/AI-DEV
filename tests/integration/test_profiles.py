@@ -55,7 +55,7 @@ class ProfilesIntegrationTest(unittest.TestCase):
             self.assertTrue((root / ".aidw" / "t3" / "AGENTS.md").is_file())
             self.assertFalse((root / ".aidw" / "marketplace").exists(),
                              "selecting antigravity+t3 must not implicitly install Claude")
-            self.assertTrue((Path(tmp) / "gemini-extensions" / "aidw").is_dir())
+            self.assertTrue((Path(tmp) / "antigravity-plugins" / "aidw").is_dir())
 
     def test_t3_isolated_refresh_is_discoverable_from_a_new_session(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-profiles-") as tmp:

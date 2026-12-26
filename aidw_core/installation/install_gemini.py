@@ -1,53 +1,53 @@
-"""Manage the Gemini CLI extension and its agents."""
+"""Manage the Antigravity plugin and its agents."""
 
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from aidw_core.config.base import ui_language
 from aidw_core.config.catalog import resolve_provider_models
 from aidw_core.config.context_data import plugin_name
 from aidw_core.config.defaults import (
-    GENERATED_MARK, PLUGIN_GUARD, PLUGIN_VERSION_BASE, READ_ONLY_ROLES,
+    CODEX_NS, PLUGIN_GUARD, PLUGIN_VERSION_BASE, READ_ONLY_ROLES,
 )
-from aidw_core.config.paths import GEMINI_EXT_DIR, GEMINI_HOME, INSTALL_MANIFEST, MODE_SOURCES, ROOT
+from aidw_core.config.paths import (
+    ANTIGRAVITY_PLUGIN_DIR, GEMINI_EXT_DIR, GEMINI_HOME, INSTALL_MANIFEST, MODE_SOURCES, ROOT,
+)
 from aidw_core.infra.report import Report, heading
 from aidw_core.routing.policy import evaluate_route
 from aidw_core.installation.install_manifest import checked_manifest, load_manifest, preflight_files
 from aidw_core.installation.render import build
-from aidw_core.installation.render_agents import claude_agent_entry
-from aidw_core.installation.render_mcp import mcp_for_role
 from aidw_core.installation.render_runtime import write_if_changed
-from aidw_core.installation.render_skills import aidw_skill, mode_file, sha, shipped_skills
+from aidw_core.installation.render_skills import (
+    aidw_skill, guard_skill, list_skill, mode_file, sha, shipped_skills,
+)
 
 
-def render_gemini_subagent(role: str, a: dict, meta: dict, prompt: str, model_id: str,
-                           ctx: dict | None, servers: dict) -> str:
-    """Gemini CLI subagent definition (.md with frontmatter: name, description, model, tools, mcpServers)."""
-    entry = claude_agent_entry(role, meta, prompt, ctx, servers)
-    tools = [t for t in entry.get("tools", []) if not t.startswith("mcp__")]
-    if role in READ_ONLY_ROLES:
-        tools = [t for t in tools if t not in ("Edit", "Write", "MultiEdit", "NotebookEdit")]
-    mcps = sorted(mcp_for_role(servers, role))
+def antigravity_skill_copy(text: str, name: str) -> str:
+    """SKILL.md for Antigravity: name `aidw-<name>`, the AiDW notice and {{root}} resolved."""
+    text = re.sub(r"(?m)^(disable-model-invocation|user-invocable):.*\n", "", guard_skill(text))
+    return re.sub(r"(?m)^name:\s*.*$", f"name: {CODEX_NS}{name}", text, count=1)
+
+
+def render_antigravity_subagent(role: str, a: dict, meta: dict, prompt: str, tier: str) -> str:
+    """Antigravity subagent (.md with frontmatter). `model` only takes a tier there: the exact model of the route goes
+    in the `Model` of `invoke_subagent`. A wrong tool name can hang the subagent: only the documented ones."""
+    tools = ["read_file", "write_file", "run_command", "manage_task"]
+    if role not in READ_ONLY_ROLES:
+        tools.append("edit_file")
+    if role == "researcher":
+        tools.append("search_web")
     desc = f"{PLUGIN_GUARD} {meta['description']}"
-    front = [
-        "---",
-        f"name: {a['name']}",
-        f"description: {json.dumps(desc, ensure_ascii=False)}",
-    ]
-    if model_id:
-        front.append(f"model: {model_id}")
-    if tools:
-        front.append("tools: " + ", ".join(tools))
-    if mcps:
-        front.append("mcpServers: " + ", ".join(mcps))
-    front.append("---")
-    return "\n".join(front) + "\n\n" + prompt
+    return "\n".join([
+        "---", f"name: {CODEX_NS}{a['name']}", f"description: {json.dumps(desc, ensure_ascii=False)}",
+        "mainAgent: false", "subagent: true", f"model: {'pro' if tier == 'top' else 'flash'}",
+        "tools:", *[f"  - {t}" for t in tools], "---"]) + "\n\n" + prompt
 
 
-def gemini_mcp_servers(servers: dict) -> dict:
-    """Renders enabled MCP servers for gemini-extension.json (`mcpServers`)."""
+def antigravity_mcp_servers(servers: dict) -> dict:
+    """Enabled MCP servers for the plugin's mcp_config.json (`mcpServers`)."""
     out: dict[str, dict] = {}
     for key, s in servers.items():
         if s.get("type") == "stdio":
@@ -56,14 +56,19 @@ def gemini_mcp_servers(servers: dict) -> dict:
                 entry["env"] = dict(s["env"])
             out[key] = entry
         elif s.get("type") == "http":
-            out[key] = {"httpUrl": s["url"]}
+            out[key] = {"serverUrl": s["url"]}
     return out
 
 
 def build_gemini_install(cfg: dict, catalog: dict, rep: Report, capabilities: dict | None = None) -> dict | None:
-    """Renders the Gemini CLI extension (`~/.gemini/extensions/aidw/`): gemini-extension.json (with contextFileName
-    and mcpServers), GEMINI.md, subagents, modes, references and skills."""
-    b = build(cfg, catalog, rep, ns="", ref_dir=GEMINI_EXT_DIR / "reference")
+    """Renders the Antigravity plugin (`~/.gemini/config/plugins/aidw/`): plugin.json, mcp_config.json, subagents and
+    skills, with the orchestrator's modes, roles and references inside the `aidw` skill."""
+    acfg = json.loads(json.dumps(cfg))
+    acfg["provider"].update(name="claude", host="antigravity")  # models come from the route, not from this catalog
+    acfg["delegation"]["mode"] = "native"
+    skills_dir = ANTIGRAVITY_PLUGIN_DIR / "skills"
+    entry = skills_dir / "aidw"
+    b = build(acfg, catalog, rep, ns=CODEX_NS, ref_dir=entry / "reference")
     if b is None:
         return None
     resolved, ctx, servers = b["resolved"], b["ctx"], b["servers"]
@@ -80,51 +85,49 @@ def build_gemini_install(cfg: dict, catalog: dict, rep: Report, capabilities: di
             rep.error(f"Gemini agent {role}: {route['error']}")
             return None
         if route["method"] == "inline":
-            files[GEMINI_EXT_DIR / "roles" / f"{a['name']}.md"] = g["prompt"].encode("utf-8")
+            files[entry / "roles" / f"{a['name']}.md"] = g["prompt"].encode("utf-8")
             continue
-        model_id = route["model_id"]
-        files[GEMINI_EXT_DIR / "agents" / f"{a['name']}.md"] = render_gemini_subagent(
-            role, a, g["meta"], g["prompt"], model_id, ctx, servers).encode("utf-8")
+        files[ANTIGRAVITY_PLUGIN_DIR / "agents" / f"{CODEX_NS}{a['name']}.md"] = render_antigravity_subagent(
+            role, a, g["meta"], g["prompt"], route["effective_tier"]).encode("utf-8")
     for name, src in shipped_skills(b).items():
         for f in sorted(src.rglob("*")):
             if f.is_file():
                 data = f.read_bytes()
-                if f.suffix == ".md":
+                if f.name == "SKILL.md":
+                    data = antigravity_skill_copy(data.decode("utf-8"), name).encode("utf-8")
+                elif f.suffix == ".md":
                     data = data.replace(b"{{root}}", ROOT.as_posix().encode("utf-8"))
-                files[GEMINI_EXT_DIR / "skills" / name / f.relative_to(src)] = data
+                files[skills_dir / f"{CODEX_NS}{name}" / f.relative_to(src)] = data
+    language = ui_language(cfg)
     for mode in MODE_SOURCES:
         if mode not in ("pr-review", "diff"):
-            files[GEMINI_EXT_DIR / "modes" / f"{mode}.md"] = mode_file(
-                mode, plugin_name(), b, GEMINI_EXT_DIR, provider="claude",
-                language=ui_language(cfg)).encode("utf-8")
+            files[entry / "modes" / f"{mode}.md"] = mode_file(
+                mode, plugin_name(), b, entry, provider="antigravity", language=language).encode("utf-8")
     for name, r in b["orchestrator_refs"].items():
-        files[GEMINI_EXT_DIR / "reference" / f"{name}.md"] = r["content"].encode("utf-8")
-    files[GEMINI_EXT_DIR / "GEMINI.md"] = (
-        f"<!-- {GENERATED_MARK} install --provider gemini; do not edit. -->\n\n"
-        + aidw_skill(plugin_name(), b, GEMINI_EXT_DIR, provider="claude")
-    ).encode("utf-8")
+        files[entry / "reference" / f"{name}.md"] = r["content"].encode("utf-8")
+    files[entry / "SKILL.md"] = aidw_skill(plugin_name(), b, entry, provider="antigravity").encode("utf-8")
+    files[skills_dir / f"{CODEX_NS}list" / "SKILL.md"] = list_skill(
+        plugin_name(), provider="antigravity", language=language).encode("utf-8")
+    files[ANTIGRAVITY_PLUGIN_DIR / "mcp_config.json"] = (
+        json.dumps({"mcpServers": antigravity_mcp_servers(servers)}, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     version = f"{PLUGIN_VERSION_BASE}-{sha(b''.join(str(k).encode() + v for k, v in sorted(files.items())))[:10]}"
-    ext_manifest = {
-        "name": "aidw",
-        "version": version,
-        "description": "AiDW — orchestrator and specialized agents",
-        "contextFileName": "GEMINI.md",
-        "mcpServers": gemini_mcp_servers(servers),
-    }
-    files[GEMINI_EXT_DIR / "gemini-extension.json"] = (json.dumps(ext_manifest, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    files[ANTIGRAVITY_PLUGIN_DIR / "plugin.json"] = (json.dumps({
+        "name": "aidw", "version": version, "description": "AiDW: orchestrator and specialized agents",
+    }, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     return {"files": files, "version": version, "ctx": ctx, "resolved": resolved, "servers": servers}
 
 
 def remove_empty_gemini_dirs(paths) -> None:
     for d in sorted({Path(k).parent for k in paths}, key=lambda x: -len(x.parts)):
-        while d not in (GEMINI_EXT_DIR.parent, GEMINI_HOME) and d.is_dir() and not any(d.iterdir()):
+        while d not in (ANTIGRAVITY_PLUGIN_DIR.parent, GEMINI_EXT_DIR.parent, GEMINI_HOME) and d.is_dir() and not any(d.iterdir()):
             d.rmdir()
             d = d.parent
 
 
 def install_gemini(cfg: dict, catalog: dict, dry: bool, force: bool) -> bool:
-    """Global install in Gemini CLI: generates the `aidw` extension under ~/.gemini/extensions/aidw/."""
-    heading("Global install in Gemini CLI — extension" + (" (dry-run)" if dry else ""))
+    """Global install in Antigravity: the `aidw` plugin under ~/.gemini/config/plugins/aidw/. The files of the old Gemini
+    CLI extension, which Antigravity never read, are removed through the manifest."""
+    heading("Global install in Antigravity — plugin" + (" (dry-run)" if dry else ""))
     rep = Report()
     built = build_gemini_install(cfg, catalog, rep)
     if built is None:
@@ -135,7 +138,7 @@ def install_gemini(cfg: dict, catalog: dict, dry: bool, force: bool) -> bool:
         return False
     old = manifest.get("gemini", {})
     files = built["files"]
-    if not preflight_files(files, old.get("files", {}), force, rep, roots=(GEMINI_EXT_DIR,)):
+    if not preflight_files(files, old.get("files", {}), force, rep, roots=(ANTIGRAVITY_PLUGIN_DIR, GEMINI_EXT_DIR)):
         return False
     changed = 0
     for path, content in files.items():
@@ -152,27 +155,27 @@ def install_gemini(cfg: dict, catalog: dict, dry: bool, force: bool) -> bool:
                 Path(k).unlink()
     if not dry:
         remove_empty_gemini_dirs(old.get("files", {}))
-    agents = sum(1 for k in files if k.parent == GEMINI_EXT_DIR / "agents")
-    rep.ok(f"extension aidw {built['version']} in {GEMINI_EXT_DIR}: {agents} agents "
+    agents = sum(1 for k in files if k.parent == ANTIGRAVITY_PLUGIN_DIR / "agents")
+    rep.ok(f"plugin aidw {built['version']} in {ANTIGRAVITY_PLUGIN_DIR}: {agents} agents "
            f"({changed} file(s) {'to change' if dry else 'changed'})")
     if not dry:
         manifest["gemini"] = {"version": built["version"], "files": {str(k): sha(v) for k, v in files.items()}}
         write_if_changed(INSTALL_MANIFEST, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", dry, Report(quiet=True))
-    print(f"\nDone{' (nothing was changed: dry-run)' if dry else ''}. In Gemini CLI, open a new session with the aidw extension.")
+    print(f"\nDone{' (nothing was changed: dry-run)' if dry else ''}. In Antigravity, open a new chat and call /aidw <demand or text>.")
     return not rep.errors
 
 
 def uninstall_gemini(dry: bool) -> bool:
-    heading("Global uninstall from Gemini CLI" + (" (dry-run)" if dry else ""))
+    heading("Global uninstall from Antigravity" + (" (dry-run)" if dry else ""))
     rep = Report()
     manifest = checked_manifest(rep)
     if manifest is None:
         return False
     old = manifest.get("gemini")
-    if not preflight_files({}, (old or {}).get("files", {}), True, rep, roots=(GEMINI_EXT_DIR,)):
+    if not preflight_files({}, (old or {}).get("files", {}), True, rep, roots=(ANTIGRAVITY_PLUGIN_DIR, GEMINI_EXT_DIR)):
         return False
     if not old:
-        rep.info("nothing installed by AiDW in Gemini CLI")
+        rep.info("nothing installed by AiDW in Antigravity")
         return True
     for k, h in old.get("files", {}).items():
         path = Path(k)
@@ -194,22 +197,22 @@ def uninstall_gemini(dry: bool) -> bool:
 
 
 def check_gemini_install(rep: Report, cfg: dict, catalog: dict) -> None:
-    heading("Global install (Gemini CLI — extension)")
+    heading("Global install (Antigravity — plugin)")
     old = load_manifest().get("gemini")
     if not old:
-        rep.info("not installed (optional): `python aidw.py install --provider gemini`")
+        rep.info("not installed (optional): `python aidw.py install --provider antigravity`")
         return
     missing = [k for k in old.get("files", {}) if not Path(k).is_file()]
     check = Report(quiet=True)
     built = build_gemini_install(cfg, catalog, check)
     if built is None:
-        rep.warn("Cannot verify Gemini extension: " + "; ".join(check.errors))
+        rep.warn("Cannot verify the Antigravity plugin: " + "; ".join(check.errors))
         return
     stale = [p for p, c in built["files"].items() if not p.is_file() or p.read_bytes() != c]
     if missing:
-        rep.warn(f"{len(missing)} AiDW file(s) disappeared from Gemini extension (e.g. {missing[0]}) — run install")
+        rep.warn(f"{len(missing)} AiDW file(s) disappeared from the Antigravity plugin (e.g. {missing[0]}) — run install")
     elif stale:
-        rep.warn(f"Gemini extension is out of date ({len(stale)} file(s), e.g. {stale[0].name}): run "
-                 "`python aidw.py install --provider gemini`")
+        rep.warn(f"the Antigravity plugin is out of date ({len(stale)} file(s), e.g. {stale[0].name}): run "
+                 "`python aidw.py install --provider antigravity`")
     else:
-        rep.ok(f"Gemini extension aidw {old.get('version', '?')} ({len(old.get('files', {}))} files), up to date")
+        rep.ok(f"Antigravity plugin aidw {old.get('version', '?')} ({len(old.get('files', {}))} files), up to date")

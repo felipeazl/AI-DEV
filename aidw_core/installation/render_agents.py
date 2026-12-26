@@ -7,6 +7,7 @@ import re
 
 from aidw_core.config.defaults import GENERATED_MARK, ORCHESTRATOR, PLUGIN_GUARD
 from aidw_core.config.paths import AGENTS_DIR
+from aidw_core.config.base import prompt_host
 from aidw_core.config.context_data import context_files, csv_field, policy_files, read_frontmatter, systems_mode
 from aidw_core.config.serialization import toml_value
 from aidw_core.infra.report import model_tag, rel
@@ -32,7 +33,7 @@ def render_agent(role: str, a: dict, cfg: dict, ctx: dict | None, tpl: Templater
     """(frontmatter, markdown) of the agent's definition — the same for Claude and Codex."""
     source = AGENTS_DIR / role / "AGENT.md"
     meta, body = read_frontmatter(source)
-    provider = cfg["provider"]["name"]
+    provider = prompt_host(cfg)
     orch = tpl.names[ORCHESTRATOR]
     sources = [source, *policy_files(ctx, role), *context_files(ctx, role)]
     cmd = "install" if ns else "apply"
@@ -45,8 +46,10 @@ def render_agent(role: str, a: dict, cfg: dict, ctx: dict | None, tpl: Templater
                    f"- You are `{a['name']}` — {a['display']} (role `{role}`), a sub-agent of "
                    f"`{orch}`: one task per run, and you cannot talk to the user. Questions and approvals "
                    "go back to the orchestrator in your final JSON.",
-                   f"- Model: {a['model']['name']} (`{model_tag(a['model'])}`). The orchestrator chose "
-                   "the effort of this task.",
+                   ("- Model and effort: the ones the orchestrator chose for this task."
+                    if provider == "antigravity" else
+                    f"- Model: {a['model']['name']} (`{model_tag(a['model'])}`). The orchestrator chose "
+                    "the effort of this task."),
                    *(["- Max retries: 3 attempts at the same failing step (a build, a test); then stop and report "
                       "the failure `state` of your OUTPUT"] if role in ("coder", "qa") else []),
                    "- Your final message is the JSON block of your OUTPUT and nothing else: the orchestrator "

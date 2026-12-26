@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from aidw_core.config.base import slugify
-from aidw_core.config.catalog import resolve_provider_models
+from aidw_core.config.catalog import antigravity_model_label, resolve_provider_models
 from aidw_core.config.context_data import plugin_name
 from aidw_core.routing.config import escalate_after, provider_routing, routing_matrix
 from aidw_core.routing.models import CLI_EFFORTS, T3_FLASH_PROVIDER, T3_FLASH_VARIANT, resolve_t3_flash_capability
@@ -157,7 +157,7 @@ def evaluate_route(*, cfg: dict, routing: dict, role: str, host: str, chat_provi
     cli = deepseek and role != "researcher" and not second_opinion and not antigravity_route
     if deepseek and not cli and tier == "top" and not second_opinion and not antigravity_route:
         tier = "mid"
-    native_chat_role = host in ("codex", "antigravity") and role in ("planner", "reviewer")
+    native_chat_role = host in ("codex", "antigravity", "gemini") and role in ("planner", "reviewer")
     t3_chat_role = (cli or host == "t3-code") and (role in ("planner", "reviewer") or
                                             (role == "qa" and qa_task in ("plan", "manual")))
     inline = native_chat_role or t3_chat_role
@@ -222,7 +222,7 @@ def evaluate_route(*, cfg: dict, routing: dict, role: str, host: str, chat_provi
 
     agent_info = (resolved or {}).get(role) or {"name": DEFAULT_NAMES.get(role, role),
                                                 "display": DEFAULT_NAMES.get(role, role).capitalize()}
-    ns = f"{plugin_name()}:" if chosen_provider == "claude" else (CODEX_NS if chosen_provider == "codex" else "")
+    ns = f"{plugin_name()}:" if chosen_provider == "claude" else (CODEX_NS if chosen_provider in ("codex", "gemini") else "")
     reason_parts = [f"level={level}" + (f" ({', '.join(signals)})" if signals else "")]
     if raised:
         reason_parts.append(f"raised from {computed_level}: {reason.strip()}")
@@ -262,6 +262,8 @@ def evaluate_route(*, cfg: dict, routing: dict, role: str, host: str, chat_provi
         "model_name": chosen_model["name"],
         "method": method,
         "subagent_type": (f"{ns}{agent_info['name']}" if method == "native" else agent_info["name"] if method == "t3" else ""),
+        **({"subagent_model": antigravity_model_label(model_id, eff_final)}
+           if method == "native" and chosen_provider == "gemini" else {}),
         "skipped": skipped,
         "warnings": warnings,
         **({"worker_failures": worker_failures, "escalated": escalated} if flash else {}),

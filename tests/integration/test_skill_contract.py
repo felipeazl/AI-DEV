@@ -61,8 +61,8 @@ class SkillContractTest(unittest.TestCase):
 
         claude = root / ".aidw" / "marketplace" / "plugins" / "aidw"
         codex = tmp / "agents-skills"
-        gemini = tmp / "gemini-extensions" / "aidw"
-        for base, prefix in ((claude / "skills", ""), (codex, "aidw-"), (gemini / "skills", "")):
+        gemini = tmp / "antigravity-plugins" / "aidw"
+        for base, prefix in ((claude / "skills", ""), (codex, "aidw-"), (gemini / "skills", "aidw-")):
             for name in EXPECTED_SKILLS:
                 skill = base / f"{prefix}{name}" / "SKILL.md"
                 self.assertTrue(skill.is_file(), f"{skill} was not installed")
@@ -71,17 +71,17 @@ class SkillContractTest(unittest.TestCase):
         for ref in (
             claude / "reference" / "etapa.md",
             codex / "aidw" / "reference" / "etapa.md",
-            gemini / "reference" / "etapa.md",
+            gemini / "skills" / "aidw" / "reference" / "etapa.md",
         ):
             self.assertTrue(ref.is_file(), ref)
             self.assertIn("TEXTO-REFERENCIA-ORQUESTRADOR", ref.read_text(encoding="utf-8"))
 
         # Check invocation policy on the same installation.
         claude_done = (claude / "skills" / "done" / "SKILL.md").read_text(encoding="utf-8")
-        gemini_done = (gemini / "skills" / "done" / "SKILL.md").read_text(encoding="utf-8")
+        gemini_done = (gemini / "skills" / "aidw-done" / "SKILL.md").read_text(encoding="utf-8")
         codex_done = (codex / "aidw-done" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("disable-model-invocation: true", claude_done)
-        self.assertIn("disable-model-invocation: true", gemini_done)
+        self.assertNotIn("disable-model-invocation:", gemini_done)
         self.assertNotIn("disable-model-invocation:", codex_done)
         policy = codex / "aidw-done" / "agents" / "openai.yaml"
         self.assertTrue(policy.is_file())

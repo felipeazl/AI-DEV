@@ -50,10 +50,10 @@ else:
     from aidw_core.cli.guard_commands import guard_check, guard_command, guard_snapshot, worktree_fingerprint
     from aidw_core.installation.install import (
         build_codex_install, build_gemini_install, check_codex_install, check_gemini_install,
-        check_global_install, claude_cli, codex_multi_agent_enabled, codex_skill_copy, gemini_mcp_servers,
+        check_global_install, claude_cli, codex_multi_agent_enabled, codex_skill_copy, antigravity_mcp_servers,
         global_managed_settings, install, install_codex, install_gemini, installed_plugins,
         is_aidw_hook_group, known_marketplaces, load_manifest, mcp_add_args, merge_owned, merge_user_settings,
-        remove_codex_hooks, remove_empty_codex_dirs, remove_empty_gemini_dirs, render_gemini_subagent,
+        remove_codex_hooks, remove_empty_codex_dirs, remove_empty_gemini_dirs, render_antigravity_subagent,
         uninstall, uninstall_codex, uninstall_gemini, user_mcp_servers,
     )
     from aidw_core.knowledge.commands import (
@@ -210,7 +210,7 @@ else:
     from aidw_core.workspace.registry import load_registry, save_registry
     from aidw_core.installation.render import (
         GEN_REF_DIR, Templater, agent_tool_policy, aidw_command, aidw_skill, apply, build, build_plugin,
-        check_external_steps, check_votes, check_workflows, claude_agent_entry, codex_commands,
+        check_external_steps, check_votes, check_workflows, claude_agent_entry, host_commands,
         codex_mcp_table, cross_provider_delegation_section, delegation_section, diff_mode, effort_table,
         entry_commands, expand_git_ask, explore_line, final_message_reminder, guard_skill,
         headless_delegation_section, is_admin_skill, language_lines, list_skill, mcp_agent_section,

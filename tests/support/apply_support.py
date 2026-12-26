@@ -88,10 +88,11 @@ def run_aidw(root: Path, *args: str, env_extra: dict | None = None) -> subproces
            "CLAUDE_CONFIG_DIR": str(root.parent / "claude-home"),  # never the real ~/.claude
            "AIDW_CODEX_SKILLS_DIR": str(root.parent / "agents-skills"),
            "GEMINI_HOME": str(root.parent / "gemini-home"),
-           "AIDW_GEMINI_EXTENSIONS_DIR": str(root.parent / "gemini-extensions")}
+           "AIDW_ANTIGRAVITY_PLUGINS_DIR": str(root.parent / "antigravity-plugins")}
     for k in ("T3_ACP_MCP_CALL", "T3_ACP_MCP_NODE", "T3_ACP_MCP_ENTRYPOINT", "T3_ACP_MCP_ENDPOINT",
               "T3_ACP_MCP_AUTHORIZATION", "T3CODE_THREAD_ID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDECODE",
-              "CODEX_THREAD_ID", "GEMINI_CLI", "GEMINI_SESSION_ID", "AIDW_GEMINI_MODELS", "TERM_PROGRAM"):
+              "CODEX_THREAD_ID", "GEMINI_CLI", "GEMINI_SESSION_ID", "AIDW_GEMINI_MODELS", "TERM_PROGRAM",
+              "ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID"):
         env.pop(k, None)
     for k, v in (env_extra or {}).items():
         if v is None:

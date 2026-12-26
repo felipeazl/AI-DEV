@@ -1,4 +1,4 @@
-﻿import unittest
+import unittest
 from unittest.mock import patch
 import aidw_guard
 from aidw_core.installation.install_claude import mcp_add_args, merge_owned

@@ -1,4 +1,4 @@
-﻿import unittest
+import unittest
 from pathlib import Path
 from unittest.mock import patch
 from aidw_core.knowledge.notes import kb_load, kb_search

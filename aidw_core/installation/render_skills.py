@@ -9,7 +9,7 @@ from pathlib import Path
 from aidw_core.config.defaults import (
     ADMIN_GUARD, CODEX_NS, GENERATED_MARK, GENERATED_MODES, ORCHESTRATOR, PLUGIN_GUARD, ROUTER_RULES,
 )
-from aidw_core.config.paths import CODEX_SKILLS_HOME, MODE_SOURCES, ROOT
+from aidw_core.config.paths import ANTIGRAVITY_PLUGIN_DIR, MODE_SOURCES, ROOT
 from aidw_core.config.base import DEFAULT_LANGUAGE, language_label
 from aidw_core.config.context_data import read_frontmatter
 from aidw_core.installation.render_delegation import t3_demand_steps
@@ -80,22 +80,28 @@ def guard_skill(text: str) -> str:
     return "\n".join([lines[0], *front, *lines[end:]]).replace("{{root}}", ROOT.as_posix())
 
 
-def entry_commands(plugin: str, codex: bool) -> dict[str, str]:
+def entry_commands(plugin: str, provider: str) -> dict[str, str]:
     """How the user calls AiDW in the chat: the entry and the two commands of their own."""
-    return ({"aidw": "$aidw", "done": "$aidw-done", "list": "$aidw-list"} if codex else
+    if provider == "antigravity":
+        return {"aidw": "/aidw", "done": "/aidw-done", "list": "/aidw-list"}
+    return ({"aidw": "$aidw", "done": "$aidw-done", "list": "$aidw-list"} if provider == "codex" else
             {"aidw": f"/{plugin}", "done": f"/{plugin}:done", "list": f"/{plugin}:list"})
 
 
-def codex_commands(text: str) -> str:
-    """The Claude command names of the sources (`/aidw go`, `/aidw:done`) in Codex's form (`$aidw go`)."""
+def host_commands(text: str, provider: str) -> str:
+    """The Claude command names of the sources (`/aidw go`, `/aidw:done`) in the host's form (Codex: `$aidw go`)."""
+    if provider == "claude":
+        return text
+    if provider == "antigravity":
+        return re.sub(r"/aidw:(done|list)\b", r"/aidw-\1", text)
     return re.sub(r"/aidw:(done|list)\b", r"$aidw-\1", re.sub(r"(?<![\w/])/aidw(?=[\s`])", "$aidw", text))
 
 
-def mode_rows(b: dict, cmd: str, codex: bool = False) -> list[tuple[str, str, str]]:
+def mode_rows(b: dict, cmd: str, claude: bool = True) -> list[tuple[str, str, str]]:
     """(mode, usage, summary) of every mode, in the router's order: AiDW's, then the skills'."""
     rows = []
     for m in MODE_SOURCES:
-        if codex and m == "diff":  # Claude only
+        if not claude and m == "diff":  # Claude only
             continue
         args, summary = (GENERATED_MODES[m] if m in GENERATED_MODES else
                          (b["modes"][m].get("args", ""), b["modes"][m].get("summary", "")))
@@ -127,30 +133,34 @@ def suggest_mode(text: str, modes: tuple[str, ...] | list[str] = ()) -> tuple[st
 
 def aidw_skill(plugin: str, b: dict, skill_dir: Path, provider: str = "claude") -> str:
     """The single entry `/aidw <text>` (Codex: `$aidw`): the router, then the orchestrator's shared instructions."""
-    codex = provider == "codex"
-    c = entry_commands(plugin, codex)
+    claude, codex = provider == "claude", provider == "codex"
+    c = entry_commands(plugin, provider)
     aidw = aidw_command(True)
-    rows = mode_rows(b, c["aidw"], codex)
+    rows = mode_rows(b, c["aidw"], claude)
     skills = [m for m, *_ in rows if m not in MODE_SOURCES]
     description = (f"{PLUGIN_GUARD} The AiDW entry: `{c['aidw']} <mode> <request>` starts that mode (go, fix, "
                    "survey, pr-review, ask, investigate, card, refine, explain…); `" + c["aidw"] + " <text>` "
                    "suggests the mode and asks.")
     rules = [f"   {i}. {why} → `{mode}`" for i, (mode, _, why) in enumerate(ROUTER_RULES, 2)
              if mode in MODE_SOURCES or mode in skills]
-    ask = ("a question in the chat with numbered options" if codex else
+    ask = ("a question in the chat with numbered options" if codex else "`ask_question`" if not claude else
            "AskUserQuestion (if it is deferred, load it with ToolSearch `select:AskUserQuestion`)")
-    skill_call = (f"read `{CODEX_SKILLS_HOME.as_posix()}/{CODEX_NS}<name>/SKILL.md` and follow it, with the request"
-                  if codex else f"call the skill `{plugin}:<name>` with the Skill tool, the request as its `args`")
-    bind = ("" if codex else
+    skill_call = (f"read `{skill_dir.parent.as_posix()}/{CODEX_NS}<name>/SKILL.md` and follow it, with the request"
+                  if not claude else f"call the skill `{plugin}:<name>` with the Skill tool, the request as its `args`")
+    bind = ("" if not claude else
             f"`{aidw} session bind --mode <mode> --request \"<the request, up to 200 characters, without quotes>\"`, "
             "which turns on orchestrator mode in this session; then ")
     text = "\n".join([
         "---", "name: aidw", f"description: {json.dumps(description, ensure_ascii=False)}",
-        *([] if codex else ['argument-hint: "[mode] <request>"', "disable-model-invocation: true"]), "---", "",
+        *(['argument-hint: "[mode] <request>"', "disable-model-invocation: true"] if claude else []), "---", "",
         f"<!-- {GENERATED_MARK} install; do not edit: change the sources and run `python aidw.py install`. -->", "",
         "# AiDW", "",
-        "User request (may be empty): " + ("the text of the message that called this skill, after `$aidw`."
-                                           if codex else "$ARGUMENTS"), "",
+        *(["> **In Antigravity** (your tools are `invoke_subagent` and `run_command`): this copy is Codex's. Use the "
+           "`aidw` skill of the AiDW plugin instead, at `" + (ANTIGRAVITY_PLUGIN_DIR / "skills/aidw/SKILL.md").as_posix()
+           + "`; if that file does not exist, tell the user to run "
+           "`python aidw.py install --profile antigravity` and stop.", ""] if codex else []),
+        "User request (may be empty): " + ("$ARGUMENTS" if claude else "the text of the message that called this skill, "
+                                           f"after `{c['aidw']}`."), "",
         "## 1. Choose the mode", "",
         "| Mode | Call | What it does |", "|---|---|---|",
         *["| `{}` | `{}` | {} |".format(m, usage.replace("|", "\\|"), summary.replace("|", "\\|"))
@@ -167,24 +177,24 @@ def aidw_skill(plugin: str, b: dict, skill_dir: Path, provider: str = "claude") 
         "## 2. Start the mode", "",
         f"- **Orchestrator modes** (the ones with a file): {bind}read the mode's file, "
         f"`{(skill_dir / 'modes').as_posix()}/<mode>.md`, and follow it with the request. "
-        f"`pr-review` is `go` with the request `pr <request>`{'' if codex else ' (`--mode go`)'}.",
-        ("- **`exit`:** read its file the same way and follow it; it does not enter orchestrator mode." if codex else
+        f"`pr-review` is `go` with the request `pr <request>`{' (`--mode go`)' if claude else ''}.",
+        ("- **`exit`:** read its file the same way and follow it; it does not enter orchestrator mode." if not claude else
          "- **`exit` and `diff`:** read the file the same way and follow it; they do not enter orchestrator mode."),
         f"- **Skill modes** ({', '.join(f'`{s}`' for s in skills) or 'none in this install'}): {skill_call}. "
         "No orchestrator mode.",
         f"- `{c['list']}` and `{c['done']}` are commands of their own, not modes.", "",
         "The sections below are the shared instructions of the orchestrator modes; they do not apply to `exit`, "
-        + ("" if codex else "`diff`, ") + "a skill mode or the commands of their own.", "",
+        + ("`diff`, " if claude else "") + "a skill mode or the commands of their own.", "",
         b["common_md"].strip(), "",
     ])
-    return codex_commands(text) if codex else text
+    return host_commands(text, provider)
 
 
 def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = "claude",
               language: str = DEFAULT_LANGUAGE) -> str:
     """`modes/<mode>.md` of the `aidw` skill: what the mode adds to the shared instructions."""
-    codex = provider == "codex"
-    c = entry_commands(plugin, codex)
+    claude, codex = provider == "claude", provider == "codex"
+    c = entry_commands(plugin, provider)
     aidw = aidw_command(True)
     path = skill_dir / "modes" / f"{mode}.md"
     head = f"<!-- {GENERATED_MARK} install; do not edit: change the sources and run `python aidw.py install`. -->"
@@ -194,11 +204,11 @@ def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = 
             "Leave AiDW orchestrator mode. If a demand is open in this session, record where it stopped: "
             f"`{aidw} demand set <id> --status paused --note \"<next step>\"` and, if it helps, a short `state.md` "
             "in its folder. "
-            + ("" if codex else f"Finally, `{aidw} session unbind`, which takes the session out of the mode (in the "
+            + ("" if not claude else f"Finally, `{aidw} session unbind`, which takes the session out of the mode (in the "
                "terminal, the hook does not receive the slash command). ")
             + f"Then answer normally, without the orchestrator rules, until `{c['aidw']}` is called again "
             f"(`{c['aidw']} go` resumes from the recorded step). Answer the user in {language_label(language)}.", ""])
-        return codex_commands(text) if codex else text
+        return host_commands(text, provider)
     if mode == "diff":
         return diff_mode(plugin, language)
     m = b["modes"][mode]
@@ -219,7 +229,7 @@ def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = 
             "text above replaces what it says otherwise.", "",
             f"After a conversation compaction, reread `{skill_md}`, this file (`{path.as_posix()}`) and "
             f"`{base.as_posix()}` before continuing.", ""]
-        return codex_commands("\n".join(lines)) if codex else "\n".join(lines)
+        return host_commands("\n".join(lines), provider)
     workspace = "" if lean else (
         "6. **Code:** the demand's worktree (section *Workspace*). Codex has no "
         "`EnterWorktree`: every task takes the worktree's absolute path. `worktree create` writes to the "
@@ -227,6 +237,9 @@ def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = 
         "that command and for any write outside the session folder (in Codex, AiDW installs no profile or "
         "rules). " + t3_demand_steps(aidw) + " Outside T3 Code, after "
         f"creating the worktree, ask the user to reopen with `{aidw} open --provider codex --demand <id>`." if codex else
+        "6. **Code:** the demand's worktree (section *Workspace*). Every task takes the worktree's absolute path, and "
+        "so do your own commands and file tools; `run_command` may ask the user before writing outside this chat's "
+        "folder. " + t3_demand_steps(aidw) if not claude else
         "6. **Code:** the demand's worktree (section *Workspace*); all of them live in the demand folder "
         "(`<worktree root>/<id>/<repository>`). " + t3_demand_steps(aidw) + " "
         "Outside T3 Code, if the session opened in that folder or in one of its "
@@ -244,7 +257,7 @@ def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = 
         "continuing.", "",
         "## When called: open or resume the demand", "",
         f"1. Run `{aidw} project detect --json` (current folder) and `{aidw} demand list --active --json`"
-        + ("." if codex else
+        + ("." if not claude else
            ". Once the demand is chosen, `session bind --demand <id>` (`demand set` already binds the demand it "
            "writes)."),
         ("2. **Which demand:** the id this call gives (above). An active demand of this mode that matches the "
@@ -284,25 +297,26 @@ def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = 
         m["md"].strip(), "",
     ]
     text = "\n".join(lines)
-    return codex_commands(text) if codex else text
+    return host_commands(text, provider)
 
 
 def list_skill(plugin: str, provider: str = "claude", language: str = DEFAULT_LANGUAGE) -> str:
     """`/aidw:list`: the unfinished demands of the active context, grouped, and closing the abandoned ones (dropped).
     Outside orchestrator mode: no agent, no flow; it only reads demand.json and, with the user's OK, sets a status."""
-    codex = provider == "codex"
+    claude = provider == "claude"
+    c = entry_commands(plugin, provider)
     aidw = aidw_command(True)
-    go = "$aidw go" if codex else f"/{plugin} go"
-    done = "$aidw-done" if codex else f"/{plugin}:done"
+    go = f"{c['aidw']} go"
+    done = c["done"]
     description = (f"{PLUGIN_GUARD} Lists the unfinished demands of the active context (not closed by done or "
                    "dropped), grouped by whose turn it is, and closes the abandoned ones as dropped with the user's OK.")
     return "\n".join([
-        "---", f"name: {CODEX_NS + 'list' if codex else 'list'}",
+        "---", f"name: {'list' if claude else CODEX_NS + 'list'}",
         f"description: {json.dumps(description, ensure_ascii=False)}",
-        *([] if codex else ["disable-model-invocation: true"]), "---", "",
+        *(["disable-model-invocation: true"] if claude else []), "---", "",
         f"<!-- {GENERATED_MARK} install; do not edit: change the sources and run `python aidw.py install`. -->", "",
         "# Open demands", "",
-        "Request (may be empty): $ARGUMENTS", "",
+        "Request (may be empty): " + ("$ARGUMENTS" if claude else f"the text after `{c['list']}`."), "",
         "This command does not enter orchestrator mode and delegates to no agent: it reads the demands and, only "
         "with the user's OK, closes some of them.", "",
         f"1. **List.** Empty request: `{aidw} demand list --active` (already grouped: your turn, waiting outside "

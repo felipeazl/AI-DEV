@@ -17,6 +17,11 @@ class PureRoutingPolicyTest(unittest.TestCase):
             self.assertEqual((route["method"], route["provider"], route["model_id"]),
                              ("inline", "claude", "current-chat"))
 
+        # The extension gives Gemini CLI and Antigravity the planner and the reviewer as chat instructions, not agents.
+        for host, chat in (("codex", "codex"), ("antigravity", "gemini"), ("gemini", "gemini")):
+            for role in ("planner", "reviewer"):
+                self.assertEqual(evaluate_route(**common, role=role, host=host, chat_provider=chat)["method"], "inline")
+
         codex = {"available": True, "reason": "", "tiers": {
             "fast": {"family": "luna", "model_id": "gpt-6-luna", "label": "luna", "name": "Luna",
                       "efforts": ["medium", "high"]},

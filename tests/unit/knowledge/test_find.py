@@ -1,4 +1,4 @@
-﻿import unittest
+import unittest
 from aidw_core.knowledge.notes import kb_find
 
 

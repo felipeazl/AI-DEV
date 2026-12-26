@@ -1,4 +1,4 @@
-﻿"""Installation ownership contracts with isolated provider homes."""
+"""Installation ownership contracts with isolated provider homes."""
 import json
 import tempfile
 import unittest
@@ -21,7 +21,7 @@ class InstallOwnershipTest(unittest.TestCase):
         args = ("--skip-cli",) if provider == "claude" else ("--provider", provider)
         target = {"claude": root / ".aidw" / "marketplace" / "plugins" / "aidw" / "agents" / "coder.md",
                   "codex": base / "codex-home" / "agents" / "aidw-coder.toml",
-                  "gemini": base / "gemini-extensions" / "aidw" / "GEMINI.md"}[provider]
+                  "gemini": base / "antigravity-plugins" / "aidw" / "skills" / "aidw" / "SKILL.md"}[provider]
         return root, args, target
 
     def test_manual_file_requires_force_without_partial_writes(self):

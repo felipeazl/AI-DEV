@@ -3,7 +3,7 @@
 [Português (Brasil)](README.pt-BR.md)
 
 **AiDW** (AI Development Workflow) is a **multi-provider agentic development** workflow for **T3 Code**, **Claude Code**,
-**Codex**, **Gemini CLI** and **Antigravity**: a workflow, a team of agents and a set of skills. You talk to **one chat**,
+**Codex** and **Antigravity**: a workflow, a team of agents and a set of skills. You talk to **one chat**,
 the **orchestrator**, the way you would talk to a tech lead. It understands the request, sends a cheap agent to read the
 code, orders a short self-contained plan, brings the plan to you for approval, delegates the code, the review and the
 tests, and calls you at the points that are yours: the plan, the review findings, your code review, the manual test
@@ -28,8 +28,8 @@ steps and the OK for the PR.
 > **Multi-provider by design.** Works inside **T3 Code** (cross-provider `delegate_task` + diff panel per demand
 > thread), **Claude Code** (`aidw` plugin with hooks, permission rules, `/aidw diff` and optional CLI providers
 > OpenCode, Codex and Antigravity), **Codex CLI** (`install
-> --provider codex`, agents and `~/.agents/skills/aidw-*` skills — also discovered by **Antigravity**), and
-> **Gemini CLI** (`install --provider gemini` extension). Outside T3 Code, `aidw.py delegate --provider` bridges
+> --provider codex`, agents and `~/.agents/skills/aidw-*` skills), and
+> **Antigravity** (`install --provider antigravity`, a plugin). Outside T3 Code, `aidw.py delegate --provider` bridges
 > providers. See [docs/claude-and-codex.md](docs/claude-and-codex.md).
 
 ## Why
@@ -63,7 +63,7 @@ steps and the OK for the PR.
 | **Node.js LTS** | local MCP servers through `npx` | `winget install OpenJS.NodeJS.LTS` |
 | **Claude Code** | orchestrator, native subagents, hooks, mods, `/aidw diff` and permission rules | `irm https://claude.ai/install.ps1 \| iex` |
 | **T3 Code** (optional) | multi-provider desktop UI (Claude, Codex, Gemini/Antigravity) with per-demand threads and diff panel | — |
-| **Gemini CLI / Antigravity** (optional) | CLI provider in Claude Code (web research) or skills via `~/.agents/skills`; Gemini CLI extension | provider: the Antigravity CLI (`agy`), signed in; extension: `npm i -g @google/gemini-cli` |
+| **Antigravity** (optional) | CLI provider in Claude Code (web research), or the whole flow in its app and CLI | the Antigravity CLI (`agy`), signed in |
 | **Codex CLI** (optional) | standalone provider, second opinion in Claude Code, agents (`~/.codex/agents`) and skills (`~/.agents/skills`) | `npm i -g @openai/codex` |
 
 No API key is needed: everything runs on the CLI login (Claude subscription, OpenCode, Google/Antigravity or ChatGPT account).
@@ -85,7 +85,7 @@ python aidw.py install                          # makes /aidw available in any f
 |---|---|
 | `setup` | Makes sure Python is there, runs the **wizard** and writes `aidw.config.toml`. Checks Git, Node, the CLIs and the login (offers to install what is missing), creates missing folders, installs the plugin, offers to register the context's MCPs and ends with `doctor`. |
 | `install` | Builds the **`aidw`** plugin (7 base agents, skills, commands, hooks) and the **`aidw-mods`** plugin ([mods](docs/mods.md)) and installs both in Claude Code (CLI and desktop app). Adds AiDW's own rules to `~/.claude/settings.json`, only its items. Also updates Codex and Gemini when previously installed (or with `--provider gemini\|codex\|all`). |
-| `install --provider codex \| gemini` | Optional. Installs the `aidw-*` agents and skills for Codex and Antigravity (`~/.codex/agents`, `~/.agents/skills`) or the Gemini CLI extension (`~/.gemini/extensions/aidw/`). |
+| `install --provider codex \| antigravity` | Optional. Installs the `aidw-*` agents and skills for Codex (`~/.codex/agents`, `~/.agents/skills`) or the Antigravity plugin (`~/.gemini/config/plugins/aidw/`). |
 | `doctor` | Checks core, CLIs, login, the active CLI providers, context, environment variables, MCPs, folders and install. Changes nothing. |
 | `providers [on\|off <name>]` | Optional. Turns OpenCode, Codex or Antigravity on or off in Claude Code for this machine (checks CLI and login); `providers --usage` shows the active plan quotas. |
 
@@ -277,7 +277,7 @@ On Codex as the host, AiDW installs none of this: only Codex's own approvals app
 | [docs/security.md](docs/security.md) | The protection layers, cross-provider guard, privacy guard, and core policies |
 | [docs/mods.md](docs/mods.md) | The Claude Code mods (`aidw-mods`): strip, metrics, `routes.json` delegation locks, secret filter |
 | [docs/panel.md](docs/panel.md) | What each panel shows and where its data comes from |
-| [docs/claude-and-codex.md](docs/claude-and-codex.md) | T3 Code, Claude Code, Codex CLI, Gemini CLI, Antigravity, cross-provider delegation, and generated files |
+| [docs/claude-and-codex.md](docs/claude-and-codex.md) | T3 Code, Claude Code, Codex CLI, Antigravity, cross-provider delegation, and generated files |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Common symptoms and fixes |
 
 ## Development and tests

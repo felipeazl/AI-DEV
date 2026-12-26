@@ -41,7 +41,7 @@ from aidw_core.installation.render_sections import (
     workflows_section,
 )
 from aidw_core.installation.render_skills import (
-    aidw_skill, codex_commands, diff_mode, entry_commands, guard_skill, is_admin_skill, list_skill,
+    aidw_skill, diff_mode, entry_commands, guard_skill, host_commands, is_admin_skill, list_skill,
     mode_file, mode_rows, sha, shipped_skills, skill_modes, suggest_mode,
 )
 

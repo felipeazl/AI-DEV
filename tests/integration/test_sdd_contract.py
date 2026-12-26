@@ -60,14 +60,14 @@ class SddContractIntegrationTest(unittest.TestCase):
             installed = run_aidw(root, "install", "--provider", "all", "--skip-cli")
             self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
             plugin = root / ".aidw" / "marketplace" / "plugins" / "aidw"
-            gemini = base / "gemini-extensions" / "aidw"
+            gemini = base / "antigravity-plugins" / "aidw"
             for common, template, coder, planner in (
                 (plugin / "skills/aidw/SKILL.md", plugin / "skills/to-spec/SKILL.md",
                  plugin / "agents/coder.md", plugin / "agents/planner.md"),
                 (base / "agents-skills/aidw/SKILL.md", base / "agents-skills/aidw-to-spec/SKILL.md",
                  base / "codex-home/agents/aidw-coder.toml", base / "codex-home/agents/aidw-planner.toml"),
-                (gemini / "GEMINI.md", gemini / "skills/to-spec/SKILL.md",
-                 gemini / "agents/coder.md", gemini / "roles/planner.md"),
+                (gemini / "skills/aidw/SKILL.md", gemini / "skills/aidw-to-spec/SKILL.md",
+                 gemini / "agents/aidw-coder.md", gemini / "skills/aidw/roles/planner.md"),
             ):
                 with self.subTest(provider=common):
                     self.assertIn(STABLE, common.read_text(encoding="utf-8"))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 
 
+from aidw_core.config.base import prompt_host
 from aidw_core.config.defaults import CODEX_NS, EXPLORER, ORCHESTRATOR
 from aidw_core.config.paths import ROOT
 from aidw_core.routing.config import routing_matrix
@@ -168,7 +169,7 @@ def cross_provider_delegation_section(global_mode: bool = False) -> str:
         "without a valid result, or work you sent back) `route` moves to DeepSeek Flash Max by itself. So route again "
         "before every run, with the same `--delivery`, and use `--kind fix` whenever you send work back. When `route` "
         "warns that Max keeps failing, stop and take it to the user. "
-        "For Antigravity inline roles read roles/<agent-name>.md in the installed extension. For Codex implementation use a worker with fork_turns=none and the routed model and effort when the installed agent pins a different model. Include its generated role contract and task file.",
+        "For Antigravity inline roles read roles/<agent-name>.md in the installed aidw skill. For Codex implementation use a worker with fork_turns=none and the routed model and effort when the installed agent pins a different model. Include its generated role contract and task file.",
         "On Claude Code with native workers keep native agents. On Codex, Antigravity and T3, planner and reviewer run inline in the current chat, "
         "including review rounds; do not spawn them. Read the installed role contract (portable T3: .aidw/t3/agents/<route.agent>.md) and follow "
         "its role instructions and output contract.",
@@ -198,12 +199,52 @@ def cross_provider_delegation_section(global_mode: bool = False) -> str:
     ])
 
 
+def antigravity_delegation_section(resolved: dict) -> str:
+    cmd = aidw_command(True)
+    return "\n".join([
+        "## How to delegate", "",
+        "The agents are **native Antigravity subagents** that this plugin brings (`aidw-<name>`, one per role): call "
+        "them with `invoke_subagent`. Never create one with `define_subagent` for a role of the *Team* table.", "",
+        f"- First, run `{cmd} route --role <role> --demand <demand dir> [--delivery E1] [--round N]` to resolve the "
+        "model, effort and delegation method for this task (saved to `routes.json` in the demand folder).",
+        "- `method` `inline` (the planner and the reviewer): do it yourself in this chat, following "
+        "`roles/<agent>.md` of the `aidw` skill. Do not call a subagent for it.",
+        "- `method` `native`: `TypeName` = `route.subagent_type`; `Model` = `route.subagent_model`, exactly as "
+        "returned (it carries the effort; without it the subagent uses another model); `Role` = the display name; "
+        "`Workspace` = `inherit`.",
+        "- `Prompt`: `Task: <task file>. Demand folder: <demand dir>. Worktree: <path>. Finish by sending the JSON of "
+        "your OUTPUT section.` plus the MCP choice (see *MCP tools*). Use absolute paths.",
+        "- Parallel tasks: one `invoke_subagent` per task; the result comes back as a message. Wait for it, do not "
+        "guess it.",
+        "- After **every** subagent returns, record it — this appends `metrics.md` (with level and signals) and "
+        "prints the `header` and `summary` you must show (*SHOWING RESULTS*):", "",
+        "```",
+        f"{cmd} record --agent <name> --provider gemini --host antigravity --model <route.model_id> "
+        "--effort <route.effort> --label <label> --demand <demand dir> --state <state>",
+        "```", "",
+        "  Antigravity does not report the subagent's tokens: leave them out, never estimate.",
+        "- `method` `cli`: only when the user turned on the DeepSeek workers of Antigravity (`workers --profile "
+        f"antigravity deepseek`). Run `{cmd} delegate --provider <route.provider> --agent <role> --task <task.md> "
+        "--demand <dir> --worktree <path> [--delivery E1]`, wait for it to end (it takes minutes) and do not run "
+        "`record`: it records itself. Never swap it for a subagent on a failure: tell the user.",
+        "- Otherwise everything runs on the models of Antigravity. `providers` and the second opinion belong to Claude "
+        "Code: never call another provider's CLI on your own.",
+        "- For read-only roles run "
+        f"`{cmd} guard snapshot --worktree <wt> --demand <demand dir>` before and "
+        f"`{cmd} guard check --worktree <wt> --demand <demand dir>` after delegation. If changed, stop for "
+        "HUMAN_APPROVAL and show the diff.",
+        explore_line(resolved),
+    ])
+
+
 def delegation_section(cfg: dict, resolved: dict, global_mode: bool = False) -> str:
-    provider, mode = cfg["provider"]["name"], cfg["delegation"]["mode"]
+    provider, mode = prompt_host(cfg), cfg["delegation"]["mode"]
     agents = [a for r, a in resolved.items() if r != ORCHESTRATOR and a["enabled"]]
     example = agents[0]["name"] if agents else "coder"
     if mode == "headless":
         return headless_delegation_section(provider, example)
+    if provider == "antigravity":
+        return antigravity_delegation_section(resolved)
     if provider == "claude":
         route_cmd = f"{aidw_command(global_mode)} route --role <role> --demand <demand dir> [--delivery E1] [--round N]"
         lines = [

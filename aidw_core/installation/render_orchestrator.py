@@ -7,6 +7,7 @@ from pathlib import Path
 
 from aidw_core.config.defaults import CODEX_SUBAGENT_GUARD, GENERATED_MARK, ORCHESTRATOR
 from aidw_core.config.paths import GEN_AGENTS_DIR, MODE_SOURCES, ORCH_REF_DIR
+from aidw_core.config.base import prompt_host
 from aidw_core.config.context_data import (
     context_files, csv_field, orchestrator_policy_refs, policy_files, read_frontmatter,
 )
@@ -71,7 +72,14 @@ def mode_source(path: Path) -> tuple[dict[str, str], str, str]:
 
 
 def team_section(resolved: dict, cfg: dict, ns: str) -> str:
-    provider, mode = cfg["provider"]["name"], cfg["delegation"]["mode"]
+    provider, mode = prompt_host(cfg), cfg["delegation"]["mode"]
+    if provider == "antigravity":  # the model comes from `route`; planner and reviewer are this chat's
+        rows = [f"| `{ns}{a['name']}` | {a['display']} | {role} | "
+                + ("this chat" if role in ("planner", "reviewer") else "chosen by `route`")
+                + f" | {'enabled' if a['enabled'] else 'disabled — do not delegate'} |"
+                for role, a in resolved.items() if role != ORCHESTRATOR]
+        return "\n".join(["## Team", "", "| Agent | Display name | Role | Model | Status |", "|---|---|---|---|---|",
+                          *rows])
     first_col = {"headless": "Agent (`--agent`)", "native": "Agent"}[mode]
     with_definition = not (provider == "claude" and mode == "native")
     team = [f"| {first_col} | Display name | Role | Model | Default effort |"
@@ -94,12 +102,13 @@ def render_orchestrator_common(resolved: dict, cfg: dict, ctx: dict | None, tpl:
     """What every orchestrator mode shares, written once in the `aidw` skill (and, without a plugin, at the end of
     `orchestrator_md`): runtime, how to delegate, skills, systems, policies and the context's own text."""
     orch = resolved[ORCHESTRATOR]
-    provider, mode = cfg["provider"]["name"], cfg["delegation"]["mode"]
+    provider, mode = prompt_host(cfg), cfg["delegation"]["mode"]
     parts = [
         CODEX_SUBAGENT_GUARD if provider == "codex" and mode == "native" else "",
         "\n".join(["## Runtime", "",
                    f"- You are `{orch['name']}` — {orch['display']} (role `orchestrator`), the main chat.",
-                   (f"- Your model: the one selected in this chat (recommended: {model_label(orch)})"
+                   ("- Your model: the one selected in this chat" if provider == "antigravity" else
+                    f"- Your model: the one selected in this chat (recommended: {model_label(orch)})"
                     if provider == "claude" else f"- Your model: {model_label(orch)}"),
                    f"- Delegation mode: **{mode}**",
                    *runtime_lines(cfg, ctx, orchestrator=True),

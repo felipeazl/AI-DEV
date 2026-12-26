@@ -1,4 +1,4 @@
-﻿"""Codex installation must not follow redirected destination directories."""
+"""Codex installation must not follow redirected destination directories."""
 import json
 import os
 import tempfile

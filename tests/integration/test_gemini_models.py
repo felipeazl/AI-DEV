@@ -15,7 +15,7 @@ class GeminiNativeModelsTest(unittest.TestCase):
             result = run_aidw(root, "install", "--provider", "gemini", env_extra={"AIDW_GEMINI_MODELS": None})
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("Gemini catalog unavailable", result.stdout)
-            self.assertFalse((root.parent / "gemini-extensions" / "aidw").exists())
+            self.assertFalse((root.parent / "antigravity-plugins" / "aidw").exists())
 
     def test_partial_gemini_cache_missing_family_fails_without_writing_extension(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-gemini-models-") as tmp:
@@ -28,7 +28,7 @@ class GeminiNativeModelsTest(unittest.TestCase):
             result = run_aidw(root, "install", "--provider", "gemini")
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("Gemini agent explorer", result.stdout)
-            self.assertFalse((root.parent / "gemini-extensions" / "aidw").exists())
+            self.assertFalse((root.parent / "antigravity-plugins" / "aidw").exists())
 
     def test_complete_simple_cache_installs_and_suffixed_models_route_exactly(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-gemini-models-") as tmp:
@@ -40,12 +40,12 @@ class GeminiNativeModelsTest(unittest.TestCase):
             ]}), encoding="utf-8")
             result = run_aidw(root, "install", "--provider", "gemini")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertTrue((root.parent / "gemini-extensions" / "aidw" / "gemini-extension.json").is_file())
+            self.assertTrue((root.parent / "antigravity-plugins" / "aidw" / "plugin.json").is_file())
 
             # A stale extension is not "up to date" when the authenticated catalog disappeared.
             (home / "models_cache.json").unlink()
             doctor = run_aidw(root, "doctor", env_extra={"AIDW_GEMINI_MODELS": None})
-            self.assertIn("Cannot verify Gemini extension", doctor.stdout + doctor.stderr)
+            self.assertIn("Cannot verify the Antigravity plugin", doctor.stdout + doctor.stderr)
 
             # AGY's effort IDs are exact model IDs; a medium route must keep the suffix after clamping.
             (home / "models_cache.json").write_text(json.dumps({"models": [
@@ -63,5 +63,8 @@ class GeminiNativeModelsTest(unittest.TestCase):
             self.assertIn(decision["model_id"], decision["reason"])
             updated = run_aidw(root, "install", "--provider", "gemini")
             self.assertEqual(updated.returncode, 0, updated.stdout + updated.stderr)
-            agent = root.parent / "gemini-extensions" / "aidw" / "agents" / "coder.md"
-            self.assertIn("model: gemini-helium-medium", agent.read_text(encoding="utf-8"))
+            agent = root.parent / "antigravity-plugins" / "aidw" / "agents" / "aidw-coder.md"
+            # the file only takes a tier; the exact model goes in the call
+            self.assertIn("model: flash\n", agent.read_text(encoding="utf-8"))
+            self.assertEqual((decision["subagent_type"], decision["subagent_model"]),
+                             ("aidw-coder", "Gemini Helium (Medium)"))

@@ -1,4 +1,4 @@
-﻿"""Contracts of configuration assembly, independent of filesystem I/O."""
+"""Contracts of configuration assembly, independent of filesystem I/O."""
 import unittest
 from unittest.mock import Mock, patch
 

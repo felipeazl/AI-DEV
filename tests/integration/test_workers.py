@@ -271,11 +271,12 @@ class WorkersTest(unittest.TestCase):
                "CLAUDE_CONFIG_DIR": str(self.tmp / "claude-home"),
                "AIDW_CODEX_SKILLS_DIR": str(self.tmp / "agents-skills"),
                "GEMINI_HOME": str(self.tmp / "gemini-home"),
-               "AIDW_GEMINI_EXTENSIONS_DIR": str(self.tmp / "gemini-extensions"),
+               "AIDW_ANTIGRAVITY_PLUGINS_DIR": str(self.tmp / "antigravity-plugins"),
                "PYTHONIOENCODING": "utf-8"}
         for key in ("T3_ACP_MCP_CALL", "T3_ACP_MCP_NODE", "T3_ACP_MCP_ENTRYPOINT", "T3_ACP_MCP_ENDPOINT",
                     "T3_ACP_MCP_AUTHORIZATION", "T3CODE_THREAD_ID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDECODE",
-                    "CODEX_THREAD_ID", "GEMINI_CLI", "GEMINI_SESSION_ID", "AIDW_GEMINI_MODELS", "TERM_PROGRAM"):
+                    "CODEX_THREAD_ID", "GEMINI_CLI", "GEMINI_SESSION_ID", "AIDW_GEMINI_MODELS", "TERM_PROGRAM",
+              "ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID"):
             env.pop(key, None)
         env.update(self.env)
         env.update(extra or {})

@@ -203,13 +203,18 @@ def clamp_effort(effort: str, supported: list[str]) -> str:
 
 def detect_host(cfg: dict | None = None, host_override: str = "", chat_override: str = "") -> tuple[str, str]:
     """Detects (host, chat_provider): `t3-code` when T3CODE_THREAD_ID or CLAUDE_CODE_ENTRYPOINT=t3-code is set,
-    otherwise the chat provider's native surface."""
+    otherwise the native surface of the agent that is running. The agent's own marks come before the editor's
+    (TERM_PROGRAM): Claude Code or Codex in an Antigravity terminal keep their own rules."""
     host = (host_override or "").strip().lower()
     t3_active = bool(os.environ.get("T3CODE_THREAD_ID") or os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "t3-code")
-    antigravity = (os.environ.get("TERM_PROGRAM") or "").strip().lower() == "antigravity"
+    other_agent = os.environ.get("CLAUDECODE") == "1" or bool(os.environ.get("CODEX_THREAD_ID"))
+    # `agy` marks the commands it runs, in or out of the editor's terminal.
+    antigravity = not other_agent and (
+        bool(os.environ.get("ANTIGRAVITY_AGENT") or os.environ.get("ANTIGRAVITY_CONVERSATION_ID"))
+        or (os.environ.get("TERM_PROGRAM") or "").strip().lower() == "antigravity")
     chat = (chat_override or "").strip().lower()
     if not chat:
-        if host == "antigravity" or (not host and not t3_active and antigravity):
+        if host == "antigravity" or (not host and antigravity):
             chat = "gemini"
         elif host in ("claude-code", "codex", "gemini"):
             chat = "claude" if host == "claude-code" else host
