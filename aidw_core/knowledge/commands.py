@@ -19,6 +19,7 @@ from aidw_core.execution.metrics import ORCH_METRICS
 from aidw_core.config.defaults import (
     artifact_kind,
 )
+from aidw_core.infra.redact import redact
 from aidw_core.infra.report import Report, rel
 
 
@@ -276,6 +277,7 @@ def kb_collect(ctx: dict | None, demand: str, out) -> int:
     files = sorted(f for f in folder.glob("*.md") if not f.name.startswith(skip))
     parts: list[str] = []
     sources: list[str] = []
+    redacted: dict[str, int] = {}
     for f in files:
         text = f.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
         kind = artifact_kind(f.name)
@@ -298,6 +300,9 @@ def kb_collect(ctx: dict | None, demand: str, out) -> int:
                     found.append(f"(questions answered by product, the Tech Lead or another team — decisions)\n{answered}")
             body = "\n\n".join(x for x in found if x)
         if body:
+            body, masked = redact(body)
+            if masked:
+                redacted[f.name] = masked
             parts += [f"## {f.name}", "", body, ""]
             sources.append(f.name)
     effort = demand_effort(folder)
@@ -312,8 +317,14 @@ def kb_collect(ctx: dict | None, demand: str, out) -> int:
               "needs more context.", ""]
     target.write_text("\n".join(header + (parts or ["Nothing recorded in the demand's artifacts.", ""])),
                       encoding="utf-8", newline="\n")
-    return out({"ok": True, "path": target.as_posix(), "sources": sources, "effort": effort},
-               [f"[ok]    {target.as_posix()} — {len(sources)} source(s): {', '.join(sources) or 'none'}"])
+    lines = [f"[ok]    {target.as_posix()} — {len(sources)} source(s): {', '.join(sources) or 'none'}"]
+    result = {"ok": True, "path": target.as_posix(), "sources": sources, "effort": effort}
+    if redacted:
+        total = sum(redacted.values())
+        detail = ", ".join(f"{name} ({n})" for name, n in redacted.items())
+        lines.append(f"[warn]  masked {total} secret(s) in the collected text: {detail}")
+        result["redacted"] = redacted
+    return out(result, lines)
 
 
 def kb_command(cfg: dict, args: argparse.Namespace) -> int:
