@@ -26,6 +26,7 @@ STATES = {"current", "available", "waiting", "updated", "major", "self", "unknow
 CODEX_PACKAGE = "@openai/codex"
 TASK = "AiDW provider updates"
 LEGACY_TASK = opencode_update.TASK
+WINDOWS = os.name == "nt"
 EVERY_HOURS = 4
 NEW_MODELS_DAYS = 7
 LOCK_STALE_S = 600
@@ -290,7 +291,7 @@ def _from_npm() -> bool:
 
 def _processes(image: str) -> list[str]:
     """Executable paths of the running programs (Windows; elsewhere a running program can be replaced)."""
-    if os.name != "nt":
+    if not WINDOWS:
         return []
     command = ("powershell", "-NoProfile", "-Command",
                "ConvertTo-Json -Compress @(Get-CimInstance Win32_Process -Filter "
@@ -550,7 +551,7 @@ def _schtasks_error(ran) -> str:
 
 
 def is_scheduled() -> bool:
-    if os.name != "nt":
+    if not WINDOWS:
         return False
     try:
         return _run("schtasks", "/Query", "/TN", TASK).returncode == 0
@@ -559,7 +560,7 @@ def is_scheduled() -> bool:
 
 
 def _schedule(on: bool) -> str:
-    if os.name != "nt":
+    if not WINDOWS:
         return ("scheduling is only for Windows: add `aidw.py updates run` to cron every 4 hours" if on
                 else "scheduling is only for Windows: remove the cron entry for `aidw.py updates run`")
     if on:

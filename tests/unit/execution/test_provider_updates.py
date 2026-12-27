@@ -98,6 +98,7 @@ class ProviderUpdatesTest(unittest.TestCase):
             patch.object(pu, "UPDATES_FILE", Path("/fake/state/provider-updates.json")),
             patch.object(pu, "AGY_PREVIOUS", Path("/fake/state/agy-previous.exe")),
             patch.object(pu, "STATE_DIR", Path("/fake/state")),
+            patch.object(pu, "WINDOWS", True),
             patch.object(pu, "file_lock", self.store.file_lock),
             patch.object(pu, "_read_text", self.store.read_text),
             patch.object(pu, "write_json_atomic", self.store.write_json),
@@ -627,7 +628,7 @@ class ProviderUpdatesTest(unittest.TestCase):
             return result(command)
 
         self.respond = respond
-        with patch.object(pu.os, "name", "nt"):
+        with patch.object(pu, "WINDOWS", True):
             self.assertEqual(pu.updates_command("schedule"), 0)
         self.assertEqual(calls[0][:6], ("schtasks", "/Create", "/F", "/TN", "AiDW provider updates", "/SC"))
         self.assertIn("HOURLY", calls[0])
@@ -638,7 +639,7 @@ class ProviderUpdatesTest(unittest.TestCase):
         self.assertEqual(calls[1], ("schtasks", "/Delete", "/F", "/TN", "AiDW OpenCode update"))
 
         calls.clear()
-        with patch.object(pu.os, "name", "nt"):
+        with patch.object(pu, "WINDOWS", True):
             self.assertEqual(pu.updates_command("unschedule"), 0)
         self.assertEqual(calls, [
             ("schtasks", "/Delete", "/F", "/TN", "AiDW provider updates"),
@@ -653,14 +654,14 @@ class ProviderUpdatesTest(unittest.TestCase):
             return result(command, "", 1, "ACCESS DENIED")
 
         self.respond = fail
-        with patch.object(pu.os, "name", "nt"):
+        with patch.object(pu, "WINDOWS", True):
             self.assertEqual(pu.updates_command("schedule"), 1)
         self.assertEqual(len(calls), 1)
         self.assertNotIn("OpenCode update", calls[0])
         self.assertIn("ACCESS DENIED", self.text())
 
         calls.clear()
-        with patch.object(pu.os, "name", "posix"):
+        with patch.object(pu, "WINDOWS", False):
             self.assertEqual(pu.updates_command("schedule"), 1)
             self.assertIn("cron", self.text())
             self.assertEqual(calls, [])
@@ -673,10 +674,10 @@ class ProviderUpdatesTest(unittest.TestCase):
             return result(command, "", 0)
 
         self.respond = respond
-        with patch.object(pu.os, "name", "nt"):
+        with patch.object(pu, "WINDOWS", True):
             self.assertTrue(pu.is_scheduled())
         self.assertEqual(calls, [("schtasks", "/Query", "/TN", "AiDW provider updates")])
-        with patch.object(pu.os, "name", "posix"):
+        with patch.object(pu, "WINDOWS", False):
             self.assertFalse(pu.is_scheduled())
 
 
