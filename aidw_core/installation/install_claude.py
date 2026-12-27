@@ -19,9 +19,12 @@ from aidw_core.installation.render_runtime import expand_git_ask, write_if_chang
 from aidw_core.installation.render_skills import sha
 
 
-def global_managed_settings(cfg: dict, ctx: dict | None, servers: dict) -> dict:
-    """What AiDW adds to ~/.claude/settings.json."""
+def global_managed_settings(cfg: dict, ctx: dict | None, servers: dict, others: list[dict] = ()) -> dict:
+    """What AiDW adds to ~/.claude/settings.json. The file is of the machine, not of a demand: what runs without a
+    prompt is only the default context's; what asks or is refused, and the folders, are every context's (`others`),
+    so a demand on another context never runs with fewer blocks than its own."""
     perms = ctx.get("permissions", {}) if ctx else {}
+    rest = [c.get("permissions", {}) for c in others]
     # The common spellings of the same path (models vary): with/without quotes, / or \, and /c/... in Git Bash.
     posix, windows = (ROOT / "aidw.py").as_posix(), win(ROOT / "aidw.py")
     drive = re.match(r"^([A-Za-z]):/(.*)$", posix)
@@ -38,10 +41,13 @@ def global_managed_settings(cfg: dict, ctx: dict | None, servers: dict) -> dict:
         "allow": list(dict.fromkeys([*perms.get("allow", []), *aidw_rules,
                                      *[f"mcp__{k}" for k, s in servers.items() if s.get("allow")]])),
         "ask": list(dict.fromkeys([*cfg["policies"]["ask"], *perms.get("ask", []),
-                                   *expand_git_ask(perms.get("git_ask", []))])),
-        "deny": list(dict.fromkeys([*cfg["policies"]["deny"], *perms.get("deny", [])])),
+                                   *expand_git_ask(perms.get("git_ask", [])),
+                                   *[x for p in rest for x in (*p.get("ask", []), *expand_git_ask(p.get("git_ask", [])))]])),
+        "deny": list(dict.fromkeys([*cfg["policies"]["deny"], *perms.get("deny", []),
+                                    *[x for p in rest for x in p.get("deny", [])]])),
         # the session may be in any folder: AiDW (demand state), the projects and the worktrees
         "additionalDirectories": list(dict.fromkeys([ROOT.as_posix(), *project_dirs(cfg, ctx),
+                                                     *[d for c in others for d in project_dirs(cfg, c)],
                                                      worktree_root(cfg).as_posix()])),
         "env": {k: str(v) for k, v in ctx.get("env", {}).items()} if ctx else {},
     }
@@ -189,7 +195,9 @@ def install(cfg: dict, catalog: dict, dry: bool, force: bool, skip_cli: bool, wi
     if not dry:
         prune_marketplace(old_hashes)
     heading(f"User settings ({USER_SETTINGS})")
-    owned = merge_user_settings(global_managed_settings(cfg, plug["ctx"], plug["build"]["servers"]),
+    owned = merge_user_settings(global_managed_settings(cfg, plug["ctx"], plug["build"]["servers"],
+                                                        [c for c in plug["contexts"].values()
+                                                         if c and c["name"] != (plug["ctx"] or {}).get("name")]),
                                 manifest.get("settings", {}), dry, rep)
     if owned is None:
         return False

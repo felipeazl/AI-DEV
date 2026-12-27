@@ -8,11 +8,13 @@ from datetime import datetime
 import argparse
 from pathlib import Path
 
-from aidw_core.config.context_data import context_external_steps, load_context, plugin_name, state_dir
+from aidw_core.config.context_data import context_external_steps, list_contexts, load_context, plugin_name, state_dir
 from aidw_core.infra.filesystem import norm_path, write_json_atomic
 from aidw_core.config.paths import (
+    CONTEXT_RULES_DIR,
     GUARD_SCRIPT,
     MODE_SOURCES,
+    NO_CONTEXT,
     ROOT,
     ROOT_CLAUDE_MD_EXCLUDE,
 )
@@ -28,6 +30,7 @@ from aidw_core.config.defaults import (
 from aidw_core.workspace.registry import load_registry
 from aidw_core.infra.report import Report
 from aidw_core.routing.complexity import detect_host
+from aidw_core.workspace.context_selection import requested_demand, with_context
 from aidw_core.workspace.t3 import t3_here
 from aidw_core.workspace.host_adaptation import demand_workspace_plan
 
@@ -197,7 +200,7 @@ def demand_list(cfg: dict, active_only: bool = False, stale_days: int = STALE_DA
         except (TypeError, ValueError):
             idle = None
         repos = d.get("repos", [])
-        item = {"id": d.get("id", f.parent.name), "status": d.get("status"), "step": d.get("step"),
+        item = {"id": d.get("id", f.parent.name), "context": ctx["name"] if ctx else None, "status": d.get("status"), "step": d.get("step"),
                 "title": d.get("title", ""), "note": d.get("note", ""),
                 "updated": d.get("updated"), "idle_days": idle,
                 "folder": f.parent.as_posix(), "repos": [r.get("repo") for r in repos],
@@ -218,6 +221,7 @@ def short(text: str, size: int) -> str:
 
 def print_demand_groups(demands: list[dict], stale_days: int) -> None:
     """`demand list --active` as text: one block per group, with the idle days, the PRs and the note."""
+    several = len({d["context"] for d in demands}) > 1
     for key, label in DEMAND_GROUPS:
         rows = [d for d in demands if d.get("group") == key]
         if not rows:
@@ -228,7 +232,8 @@ def print_demand_groups(demands: list[dict], stale_days: int) -> None:
             extra = "  ".join(x for x in ("PR " + ", ".join(d["prs"]) if d["prs"] else "",
                                           f"note: {short(d['note'], 80)}" if d.get("note") else "",
                                           f"continue in {d['t3_link']}" if d.get("t3_link") and detect_host()[0] == "t3-code" else "") if x)
-            print(f"  {d['id']:<18} {d['step'] or '—':<15} {idle:>4}  {d['title']}" + (f"  [{extra}]" if extra else ""))
+            print(f"  {d['id']:<18} {d['step'] or '—':<15} {idle:>4}  {d['title']}" + (f"  [{extra}]" if extra else "")
+                  + (f"  ({d['context'] or NO_CONTEXT})" if several else ""))
         print()
 
 
@@ -268,8 +273,51 @@ def session_follow(ctx: dict | None, demand: str, folder: Path) -> None:
         pass
 
 
+def context_rules(name: str | None, mode: str = "") -> dict:
+    """What the orchestrator reads for a context (`.aidw/contexts/<name>/`, written by install): the shared rules, the
+    mode's file and the context's own modes. Empty before the first install."""
+    folder = CONTEXT_RULES_DIR / (name or NO_CONTEXT)
+    rules = [folder / "orchestrator.md", *([folder / "modes" / f"{mode}.md"] if mode else [])]
+    if not all(f.is_file() for f in rules):
+        return {}
+    try:
+        modes = json.loads((folder / "runtime.json").read_text(encoding="utf-8")).get("modes") or {}
+    except (OSError, json.JSONDecodeError):
+        modes = {}
+    return {"rules": [f.as_posix() for f in rules], **({"modes": modes} if modes else {})}
+
+
+def session_rules_command(cfg: dict, args: argparse.Namespace, session: str) -> int:
+    """`session rules`: what the context gives, without entering orchestrator mode."""
+    name = cfg["context"]["active"]
+    folder = CONTEXT_RULES_DIR / (name or NO_CONTEXT)
+    result: dict = {"ok": True, "context": name or None}
+    if not (folder / "runtime.json").is_file():
+        result = {"ok": False, "error": f"no rules generated for {name or NO_CONTEXT}: run `aidw.py install`"}
+    elif args.role:
+        if not (folder / "agents" / f"{args.role}.md").is_file():
+            result = {"ok": False, "error": f"unknown role {args.role!r}"}
+        else:
+            guard = guard_module()
+            entry = guard.read_json(guard.SESSIONS, {}).get(session) or {}
+            result["rules"] = [guard.composed_rules(folder, args.role, entry.get("folder") or "")[1].as_posix()]
+    else:
+        result["modes"] = context_rules(name).get("modes", {})
+    if args.json or not result["ok"]:
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result["ok"] else 1
+    print(f"context: {name or NO_CONTEXT}")
+    if args.role:
+        print(f"read now, whole: {result['rules'][0]}")
+    for mode, info in result.get("modes", {}).items():
+        print(f"mode `{mode}`: {info['summary']} — {info['path']}")
+    return 0
+
+
 def session_command(cfg: dict, args: argparse.Namespace) -> int:
     session = (args.session or os.environ.get(SESSION_ENV) or "").strip()
+    if args.ss_action == "rules":
+        return session_rules_command(cfg, args, session)
     if not session:
         result = {"ok": False, "error": f"no session id: pass --session or run inside Claude Code "
                                         f"({SESSION_ENV})"}
@@ -278,7 +326,10 @@ def session_command(cfg: dict, args: argparse.Namespace) -> int:
         result = {"ok": True, "session": session, "bound": False}
     else:
         ctx = load_context(cfg, Report(quiet=True))
-        fields: dict = {}
+        name = ctx["name"] if ctx else None
+        fields: dict = {"context": name}
+        if getattr(args, "context", None) is not None:
+            fields["context_asked"] = True
         if args.mode:  # the mode the session resumes with after a compaction (the `aidw` skill's modes/<mode>.md)
             mode = args.mode.strip().lower()
             if not MODE_SOURCES.get(mode):
@@ -295,16 +346,21 @@ def session_command(cfg: dict, args: argparse.Namespace) -> int:
                 print(json.dumps({"ok": False, "error": f"demand {demand!r} has no demand.json in "
                                   f"{state_dir(ctx).as_posix()} (create it with `demand set`)"}, ensure_ascii=False))
                 return 1
-            fields |= {"context": ctx["name"] if ctx else None, "demand": demand, "folder": path.parent.as_posix()}
+            fields |= {"demand": demand, "folder": path.parent.as_posix()}
 
         def change(sessions: dict) -> None:
             entry = sessions.get(session) or {
                 "plugin": plugin_name(ctx), "provider": "claude", "argument": "", "cwd": os.getcwd(),
                 "since": datetime.now().isoformat(timespec="seconds")}
+            if entry.get("context", name) != name:  # another context: its demand and choice do not come along
+                entry = {k: v for k, v in entry.items() if k not in ("demand", "folder", "context_asked")}
             sessions[session] = {**entry, **fields}
 
         entry = guard_module().update_sessions(change)[session]
-        result = {"ok": True, "session": session, **entry}
+        result = {"ok": True, "session": session, **entry, **context_rules(name, entry.get("mode") or "")}
+        others = [(d, c) for d, c in requested_demand(args.request or "") if c != (name or "")]
+        if others and not args.demand:
+            result["other_context_demands"] = [{"demand": d, "context": c or NO_CONTEXT} for d, c in others]
         if args.demand:  # T3 Code: the demand's own thread (launched by `worktree t3-launch`) and whether this is it
             data, _, _ = load_demand(ctx, demand)
             workspace = demand_workspace_plan(cfg, demand, data, path.parent.as_posix())
@@ -320,8 +376,15 @@ def session_command(cfg: dict, args: argparse.Namespace) -> int:
     elif args.ss_action == "unbind":
         print(f"session {session[:8]}: out of orchestrator mode")
     else:
-        print(f"session {session[:8]}: orchestrator mode" + (f", demand {result['demand']} ({result['context']})"
+        print(f"session {session[:8]}: orchestrator mode" + (f", demand {result['demand']} ({result['context'] or NO_CONTEXT})"
                                                              if result.get("demand") else ", no demand yet"))
+        print(f"context: {result['context'] or NO_CONTEXT}")
+        if result.get("rules"):
+            print("read now, whole: " + ", ".join(result["rules"]))
+        if result.get("modes"):
+            print("context modes: " + "; ".join(f"{k} ({v['summary']}) — {v['path']}" for k, v in result["modes"].items()))
+        for other in result.get("other_context_demands", []):
+            print(f"ask the user: the request names demand {other['demand']}, of context {other['context']}")
         link = (result.get("t3_thread") or {}).get("link")
         is_t3 = (result.get("workspace") or {}).get("host") == "t3-code"
         if is_t3 and link and not result.get("in_workspace"):
@@ -364,7 +427,9 @@ def demand_command(cfg: dict, args: argparse.Namespace) -> int:
             result = {"ok": False, "error": warning or f"demand {args.id!r} has no demand.json in "
                                                          f"{state_dir(ctx).as_posix()}"}
     else:
-        result = {"ok": True, "demands": demand_list(cfg, args.active, args.stale_days)}
+        contexts = ["", *list_contexts()] if args.all_contexts else [cfg["context"]["active"]]
+        demands = [d for name in contexts for d in demand_list(with_context(cfg, name), args.active, args.stale_days)]
+        result = {"ok": True, "demands": sorted(demands, key=lambda d: d.get("updated") or "", reverse=True)}
     if args.json or args.dm_action != "list":
         print(json.dumps(result, ensure_ascii=False, indent=2))
     elif not result["demands"]:

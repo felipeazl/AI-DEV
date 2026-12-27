@@ -64,7 +64,7 @@ Worktrees created before the per-demand folder, in `<root>/<repo>/<demand>`, kee
 If the main working copy has local changes, `worktree create` warns and the orchestrator asks you once.
 
 In the desktop app, after moving (or when the chat already opened in the demand folder), the orchestrator also adds the
-**active context's folder** to the session (and the state folder, when it lives outside the context) with the app's
+**folder of the demand's context** to the session (and the state folder, when it lives outside the context) with the app's
 `request_directory`, once per session, so the plan, the test script and the reports open in the app. `aidw open
 --demand` does the same with `--add-dir`.
 

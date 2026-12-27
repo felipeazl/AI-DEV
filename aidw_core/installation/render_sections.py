@@ -8,7 +8,7 @@ from pathlib import Path
 from aidw_core.config.defaults import (
     ACTIONS, EXTERNAL_BEFORE, EXTERNAL_STEP_RE, PLACEHOLDER_RE, PROVIDER_LABEL,
 )
-from aidw_core.config.paths import ROOT, WORKFLOWS_DIR
+from aidw_core.config.paths import ROOT, SKILLS_DIR, WORKFLOWS_DIR
 from aidw_core.config.base import context_language, language_label, prompt_host, ui_language
 from aidw_core.config.context_data import (
     context_external_steps, environment_lines, expand_vars, path_vars, project_dirs, read_frontmatter,
@@ -52,10 +52,19 @@ CODEX_ENCODING_LINE = (
 
 
 def runtime_lines(cfg: dict, ctx: dict | None, orchestrator: bool = False) -> list[str]:
-    ctx_label = f"`{ctx['name']}` — {ctx['description']}" if ctx else "none"
+    return [f"- Provider: **{PROVIDER_LABEL[prompt_host(cfg)]}** — every agent runs on it",
+            *context_runtime_lines(cfg, ctx, orchestrator),
+            f"- AiDW root: `{ROOT.as_posix()}`",
+            *([CODEX_ENCODING_LINE] if prompt_host(cfg) == "codex" else []),
+            *language_lines(cfg, ctx, orchestrator)]
+
+
+def context_runtime_lines(cfg: dict, ctx: dict | None, orchestrator: bool = False) -> list[str]:
+    """The run-time lines that depend on the context: folders, demand state, knowledge base and environments."""
+    ctx_label = f"`{ctx['name']}` — {ctx['description']}" if ctx else (
+        "none — the demand belongs to no context: no team rules, no knowledge base; never read or write `contexts/`")
     dirs = ", ".join(f"`{d}`" for d in project_dirs(cfg, ctx)) or "none configured"
     return [
-        f"- Provider: **{PROVIDER_LABEL[prompt_host(cfg)]}** — every agent runs on it",
         f"- Project dirs (search here for repositories): {dirs}",
         f"- State dir: `{state_dir(ctx).as_posix()}`",
         f"- Context: {ctx_label}",
@@ -66,9 +75,6 @@ def runtime_lines(cfg: dict, ctx: dict | None, orchestrator: bool = False) -> li
         *([] if not orchestrator or prompt_host(cfg) != "claude" else
           ["- Session folders (add them to the session in the desktop app, *Workspace*): "
            + ", ".join(f"`{d.as_posix()}`" for d in session_dirs(ctx))]),
-        f"- AiDW root: `{ROOT.as_posix()}`",
-        *([CODEX_ENCODING_LINE] if prompt_host(cfg) == "codex" else []),
-        *language_lines(cfg, ctx, orchestrator),
     ]
 
 
@@ -128,7 +134,7 @@ def workflows_section(ctx: dict | None) -> str:
     return "\n".join(rows)
 
 
-def systems_section(ctx: dict | None, detailed: bool) -> str:
+def systems_section(ctx: dict | None, detailed: bool | str) -> str:
     systems = ctx.get("systems", {}) if ctx else {}
     if not systems:
         return ""
@@ -158,31 +164,36 @@ def systems_section(ctx: dict | None, detailed: bool) -> str:
                         f"{', '.join(f'`{d}`' for d in s.get('depends_on', [])) or '—'} | "
                         f"{f'`{note.as_posix()}`' if note and note.is_file() else '—'} |")
         return "\n".join(rows)
-    lines = ["## Systems", "", intro, ""]
-    for key, s in systems.items():
-        lines.append(f"### {s.get('name', key)} (`{key}`)")
-        if s.get("repos"):
-            lines.append(f"- Repos: {', '.join(f'`{r}`' for r in s['repos'])}")
-        note = base / KB_TYPES["sistema"] / f"{key}.md" if base else None
-        if note and note.is_file():
-            lines.append(f"- Knowledge: `{note.as_posix()}`")
-        if s.get("stack"):
-            lines.append(f"- Stack: {s['stack']}")
-        if s.get("depends_on"):
-            deps = ", ".join(f"`{d}`" for d in s["depends_on"])
-            lines.append(f"- Depends on: {deps}")
-        if s.get("build"):
-            lines.append(f"- Build: `{s['build']}`")
-        if s.get("test"):
-            lines.append(f"- Test: `{s['test']}`")
-        if s.get("run"):
-            lines.append(f"- Run: `{s['run']}`")
-        if s.get("verify"):
-            lines.append(f"- Verify: `{s['verify']}`")
-        if detailed and s.get("notes"):
-            lines += ["- Notes:", *[f"  - {n}" for n in s["notes"]]]
-        lines.append("")
-    return "\n".join(lines).rstrip()
+    if detailed == "intro":  # the agents' package: the hook adds the demand's systems after it
+        return "\n".join(["## Systems", "", intro])
+    return "\n\n".join(["\n".join(["## Systems", "", intro]), *[system_text(ctx, key) for key in systems]])
+
+
+def system_text(ctx: dict, key: str) -> str:
+    """One system, with everything the agent needs to build and test it."""
+    s, base = ctx["systems"][key], kb_dir(ctx)
+    lines = [f"### {s.get('name', key)} (`{key}`)"]
+    if s.get("repos"):
+        lines.append(f"- Repos: {', '.join(f'`{r}`' for r in s['repos'])}")
+    note = base / KB_TYPES["sistema"] / f"{key}.md" if base else None
+    if note and note.is_file():
+        lines.append(f"- Knowledge: `{note.as_posix()}`")
+    if s.get("stack"):
+        lines.append(f"- Stack: {s['stack']}")
+    if s.get("depends_on"):
+        deps = ", ".join(f"`{d}`" for d in s["depends_on"])
+        lines.append(f"- Depends on: {deps}")
+    if s.get("build"):
+        lines.append(f"- Build: `{s['build']}`")
+    if s.get("test"):
+        lines.append(f"- Test: `{s['test']}`")
+    if s.get("run"):
+        lines.append(f"- Run: `{s['run']}`")
+    if s.get("verify"):
+        lines.append(f"- Verify: `{s['verify']}`")
+    if s.get("notes"):
+        lines += ["- Notes:", *[f"  - {n}" for n in s["notes"]]]
+    return "\n".join(lines)
 
 
 def reference_section(ctx: dict | None, role: str) -> str:
@@ -197,7 +208,8 @@ def reference_section(ctx: dict | None, role: str) -> str:
 
 
 def skills_section(names: list[str], skills: dict[str, Path], provider: str,
-                   preload: list[str] | None = None, ns: str = "") -> str:
+                   preload: list[str] | None = None, ns: str = "", rules_dir: Path | None = None) -> str:
+    """`rules_dir`: the context's package (neutral plugin), where its own skills are; they are read by path there."""
     if not names:
         return ""
     preload = preload or []
@@ -206,8 +218,13 @@ def skills_section(names: list[str], skills: dict[str, Path], provider: str,
            ("Codex" if provider == "codex" else "Antigravity") +
            " may list them as skills; if not, read the `SKILL.md` below and follow it.")
     rows = ["## Skills", "", f"Procedures you use in your process. {how}", ""]
-    rows += [f"- `{ns}{n}` — `{(skills[n] / 'SKILL.md').as_posix()}`" + (" (*loaded*)" if n in preload else "")
-             for n in names if n in skills]
+    for n in names:
+        if n in skills and rules_dir and SKILLS_DIR not in skills[n].parents:
+            rows.append(f"- `{n}` — read `{(rules_dir / 'skills' / n / 'SKILL.md').as_posix()}` and follow it when the "
+                        "step needs it (it is not in the `Skill` tool)")
+        elif n in skills:
+            rows.append(f"- `{ns}{n}` — `{(skills[n] / 'SKILL.md').as_posix()}`"
+                        + (" (*loaded*)" if n in preload else ""))
     return "\n".join(rows)
 
 

@@ -163,6 +163,7 @@ None of this is versioned.
 | File | Made by | Content |
 |---|---|---|
 | `.aidw/marketplace/plugins/aidw/` | `install` | The plugin: 7 base agents, skills, the entry `skills/aidw` (router + `modes/`) and `list`, references, hooks (including `SessionStart` T3 host hook) |
+| `.aidw/contexts/<name>/` | `install` | The rules of each context, and `no-context/`: orchestrator, modes, references, agents, systems, skills |
 | `.aidw/install-manifest.json` | `install` | What install added in Claude, Codex and Gemini (so `uninstall` removes only that) |
 | `~/.claude/settings.json` (merge) | `install` | `deny`/`ask`/`allow` rules, allowed folders and `env`, only AiDW's items |
 | `~/.gemini/config/plugins/aidw/` | `install --provider antigravity` | Antigravity plugin (`plugin.json`, `mcp_config.json`, 5 agents, skills; modes, references and the planner and reviewer instructions inside `skills/aidw`) |

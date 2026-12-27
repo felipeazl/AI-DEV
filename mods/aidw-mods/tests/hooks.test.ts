@@ -443,6 +443,23 @@ test('contexto sem painel: a faixa aparece, o painel não abre e /painel explica
   expect(why(await $.tool.call(delegation({ subagent_type: 'aidw:codificador-high' })))).toContain('não está na tabela')
 })
 
+test('o contexto é o da sessão: as opções do painel vêm do pacote dele, não do padrão', async ($, on) => {
+  const f = fake(on, { orchestrating: true, demand: 'us-1' }) // the default context has the panel on
+  f.files['C:/AiDW/.aidw/contexts/no-context/runtime.json'] = JSON.stringify({ panel: false })
+  f.files['C:/AiDW/state/sessions.json'] = JSON.stringify({
+    [SESSION]: { plugin: 'aidw', folder: `${STATE}/us-1`, context: null },
+  })
+  await $.session.start(START('us-1'))
+  expect(f.opens).toBe(0)
+  expect(JSON.stringify(await $.command.run({ command: 'panel', args: '' } as never))).toContain('painel está desligado')
+  // bound to another context that has no package yet: the default's options
+  f.files['C:/AiDW/state/sessions.json'] = JSON.stringify({
+    [SESSION]: { plugin: 'aidw', folder: `${STATE}/us-1`, context: 'acme' },
+  })
+  await $.prompt.submit({ text: 'segue', origin: { kind: 'composer' } } as never)
+  expect(JSON.stringify(await $.command.run({ command: 'panel', args: '' } as never))).not.toContain('painel está desligado')
+})
+
 test('fora do modo orquestrador, o mod não trava, não grava nem mostra nada', async ($, on) => {
   const f = fake(on, { orchestrating: false, demand: 'us-1' })
   await $.session.start(START('us-1'))

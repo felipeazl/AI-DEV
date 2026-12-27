@@ -98,7 +98,7 @@ def team_section(resolved: dict, cfg: dict, ns: str) -> str:
 
 
 def render_orchestrator_common(resolved: dict, cfg: dict, ctx: dict | None, tpl: Templater, skills: dict,
-                               refs: dict[str, dict], ns: str = "") -> str:
+                               refs: dict[str, dict], ns: str = "", rules_dir: Path | None = None) -> str:
     """What every orchestrator mode shares, written once in the `aidw` skill (and, without a plugin, at the end of
     `orchestrator_md`): runtime, how to delegate, skills, systems, policies and the context's own text."""
     orch = resolved[ORCHESTRATOR]
@@ -134,7 +134,7 @@ verified, failed and untested criteria. Check the boundary example and preserved
 evidence. Missing evidence is unverified. A successful build alone cannot prove behavior. For a correction, pass
 the retained finding or failed step, reproduction, expected result and evidence. Recheck the fix and affected
 behavior. For another author's PR, use the PR review workflow without creating a delivery or assigning fixes.""",
-        skills_section(orch["skills"], skills, provider, ns=ns),
+        skills_section(orch["skills"], skills, provider, ns=ns, rules_dir=rules_dir),
         systems_section(ctx, detailed=False),
         "# Policies",
         *[tpl.include(p) for p in policy_files(ctx, ORCHESTRATOR) if p not in {r["source"] for r in refs.values()}],

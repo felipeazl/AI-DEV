@@ -48,8 +48,9 @@ class LanguageTest(WorktreeSupport, unittest.TestCase):
             plug = aidw.build_plugin(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))
             for mode in ("exit", "diff"):
                 self.assertIn("Portuguese (Brazil)", plug["files"][f"plugins/aidw/skills/aidw/modes/{mode}.md"].decode("utf-8"))
-            go = plug["files"]["plugins/aidw/skills/aidw/SKILL.md"].decode("utf-8")
-            self.assertIn("talk to the user in Portuguese (Brazil)", go)
+            rules = aidw.build_context_rules(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))
+            for name in ("", "exemplo"):
+                self.assertIn("talk to the user in Portuguese (Brazil)", rules[name]["orchestrator.md"].decode("utf-8"))
             show = run_aidw(root, "status", "--agents")
             self.assertIn("Language: UI Portuguese (Brazil) (`pt-BR`); demand artifacts Portuguese (Brazil) (`pt-BR`) "
                           "(inherited from the UI)", show.stdout)
@@ -121,21 +122,21 @@ class InstallTest(unittest.TestCase):
             base = "plugins/aidw"
             self.assertIn(".claude-plugin/marketplace.json", files)
             self.assertIn(f"{base}/agents/coder.md", files)
-            self.assertIn(f"{base}/skills/skill-exemplo/SKILL.md", files)
+            rules = root / ".aidw" / "contexts" / "exemplo"
+            self.assertTrue((rules / "skills" / "skill-exemplo" / "SKILL.md").is_file(), "a context's skill is its own")
+            self.assertNotIn(f"{base}/skills/skill-exemplo/SKILL.md", files, "the plugin is neutral")
+            shared = (rules / "orchestrator.md").read_text(encoding="utf-8")
             orq = files[f"{base}/skills/aidw/SKILL.md"].decode("utf-8")
-            go = files[f"{base}/skills/aidw/modes/go.md"].decode("utf-8")
+            go = (rules / "modes" / "go.md").read_text(encoding="utf-8")
             self.assertIn("disable-model-invocation: true", orq)
             self.assertIn("`aidw:coder", go, "effort table with the plugin name")
-            self.assertIn(f'python "{root.as_posix()}/aidw.py" record', orq, "aidw.py by absolute path")
-            self.assertIn(f"{(root / '.aidw' / 'marketplace' / base / 'reference').as_posix()}/etapa.md", go)
+            self.assertIn(f'python "{root.as_posix()}/aidw.py" record', shared, "aidw.py by absolute path")
+            self.assertIn(f"{(rules / 'reference').as_posix()}/etapa.md", go)
             self.assertIn("[AiDW]", files[f"{base}/agents/coder.md"].decode("utf-8"))
-            exemplo = files[f"{base}/skills/skill-exemplo/SKILL.md"].decode("utf-8")
-            self.assertIn("[AiDW]", exemplo)
-            self.assertIn("\nuser-invocable: false\n---", exemplo, "flow skill out of the / menu")
             done = files[f"{base}/skills/done/SKILL.md"].decode("utf-8")
             self.assertIn("disable-model-invocation: true", done, "/aidw:done only when the user calls it")
             self.assertNotIn("user-invocable", done, "a command of its own: stays in the / menu")
-            for mode_skill in ("knowledge", "context", "providers", "suporte-exemplo"):  # modes of /aidw, out of the / menu
+            for mode_skill in ("knowledge", "context", "providers"):  # modes of /aidw, out of the / menu
                 self.assertIn("\nuser-invocable: false\n", files[f"{base}/skills/{mode_skill}/SKILL.md"].decode("utf-8"))
             self.assertEqual(sorted(k.split("/")[3] for k in files if k.startswith(f"{base}/skills/")
                                     and k.endswith("/SKILL.md") and "user-invocable: false"
@@ -146,7 +147,9 @@ class InstallTest(unittest.TestCase):
             self.assertIn("session unbind", files[f"{base}/skills/aidw/modes/exit.md"].decode("utf-8"))
             self.assertNotIn("user-invocable", orq)
             self.assertIn("session bind --mode <mode>", orq, "the router turns the mode on without the hook")
-            self.assertIn("`/aidw suporte-exemplo <número do chamado>`", orq, "a context's mode is offered")
+            modes = json.loads((rules / "runtime.json").read_text(encoding="utf-8"))["modes"]
+            self.assertEqual((list(modes), modes["suporte-exemplo"]["args"]), (["suporte-exemplo"], "<número do chamado>"),
+                             "a context's mode comes from its package")
             self.assertNotIn("aidw: admin", done)
             data = json.loads(settings.read_text(encoding="utf-8"))
             self.assertEqual(data["theme"], "dark")

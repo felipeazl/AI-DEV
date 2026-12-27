@@ -156,6 +156,36 @@ def previous_runtime() -> dict:
         return {}
 
 
+def runtime_data(cfg: dict, b: dict) -> dict:
+    """runtime.json of a build: what the guard and the mods need to know about the agents, the routes and the context."""
+    ctx, resolved, servers = b["ctx"], b["resolved"], b["servers"]
+    provider, mode = cfg["provider"]["name"], cfg["delegation"]["mode"]
+    return {
+        "generated_by": "aidw.py apply",
+        "root": ROOT.as_posix(),
+        "provider": provider,
+        "delegation": mode,
+        "context": ctx["name"] if ctx else None,
+        "state_dir": state_dir(ctx).as_posix(),
+        "agents": {role: {"name": a["name"], "display": a["display"], "enabled": a["enabled"],
+                          "model": a["model"]["key"], "model_id": a["model"]["model_id"],
+                          "effort": a["effort"], "skills": a["skills"], "preload": a["preload"],
+                          **({"tools": agent_tool_policy(role, b["agents"][role]["meta"], b["agents"][role]["prompt"],
+                                                         ctx, servers)} if role in b["agents"] else {})}
+                   for role, a in resolved.items()},
+        "mcp": list(servers),
+        # for the Claude mods (delegation locks): the base agents and the route-based validation
+        "variants": variant_cells(resolved),
+        "route_mode": True,
+        "execution": {"profile": cfg["execution"]["profile"], "providers": execution_providers(cfg)},
+        "routing_matrix": routing_matrix(b["routing"]),
+        # the mods' side panel: on, unless the context turns it off ([mods] panel = false)
+        "panel": bool(ctx.get("mods", {}).get("panel", True)) if ctx else True,
+        "external_steps": [{k: s.get(k, "") for k in ("step", "name", "before", "who")}
+                           for s in context_external_steps(ctx)],
+    }
+
+
 def write_runtime(cfg: dict, b: dict, dry: bool, rep: Report) -> None:
     """The run-time state under .aidw/ (no chat environment): runtime.json (read by the guard and the mods), each
     agent's definition in .aidw/agents/ (the headless executor, `aidw.py delegate`) and, on Claude,
@@ -178,30 +208,7 @@ def write_runtime(cfg: dict, b: dict, dry: bool, rep: Report) -> None:
         write_if_changed(CLAUDE_AGENTS_JSON, json.dumps(agents_json, indent=2, ensure_ascii=False) + "\n", dry, rep)
     else:
         remove_generated(CLAUDE_AGENTS_JSON, dry, rep, "codex provider")
-    runtime = {
-        "generated_by": "aidw.py apply",
-        "root": ROOT.as_posix(),
-        "provider": provider,
-        "delegation": mode,
-        "context": ctx["name"] if ctx else None,
-        "state_dir": sdir.as_posix(),
-        "agents": {role: {"name": a["name"], "display": a["display"], "enabled": a["enabled"],
-                          "model": a["model"]["key"], "model_id": a["model"]["model_id"],
-                          "effort": a["effort"], "skills": a["skills"], "preload": a["preload"],
-                          **({"tools": agent_tool_policy(role, b["agents"][role]["meta"], b["agents"][role]["prompt"],
-                                                         ctx, servers)} if role in b["agents"] else {})}
-                   for role, a in resolved.items()},
-        "mcp": list(servers),
-        # for the Claude mods (delegation locks): the base agents and the route-based validation
-        "variants": variant_cells(resolved),
-        "route_mode": True,
-        "execution": {"profile": cfg["execution"]["profile"], "providers": execution_providers(cfg)},
-        "routing_matrix": routing_matrix(b["routing"]),
-        # the mods' side panel: on, unless the context turns it off ([mods] panel = false)
-        "panel": bool(ctx.get("mods", {}).get("panel", True)) if ctx else True,
-        "external_steps": [{k: s.get(k, "") for k in ("step", "name", "before", "who")}
-                           for s in context_external_steps(ctx)],
-    }
+    runtime = runtime_data(cfg, b)
     write_if_changed(RUNTIME_FILE, json.dumps(runtime, indent=2, ensure_ascii=False) + "\n", dry, rep)
 
 

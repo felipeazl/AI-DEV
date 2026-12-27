@@ -209,7 +209,7 @@ else:
     )
     from aidw_core.workspace.registry import load_registry, save_registry
     from aidw_core.installation.render import (
-        GEN_REF_DIR, Templater, agent_tool_policy, aidw_command, aidw_skill, apply, build, build_plugin,
+        build_context_rules, GEN_REF_DIR, Templater, agent_tool_policy, aidw_command, aidw_skill, apply, build, build_plugin,
         check_external_steps, check_votes, check_workflows, claude_agent_entry, host_commands,
         codex_mcp_table, cross_provider_delegation_section, delegation_section, diff_mode, effort_table,
         entry_commands, expand_git_ask, explore_line, final_message_reminder, guard_skill,

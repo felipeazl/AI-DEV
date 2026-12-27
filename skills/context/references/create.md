@@ -105,3 +105,16 @@ Show the user: what was created (files), the systems and commands, the policies,
 - activate: `/aidw context use <name>` (`context use <name>`);
 - a commit in the context's repository and, if there is a private remote, `git remote add origin <url>` and the push —
   **commit and push need an OK**; confirm that the remote is **private** before the push.
+
+## Called from a demand
+
+When `/aidw <mode> -<name>` named a context that does not exist and the user chose to create it, the demand waits and
+the default context does not change:
+
+1. The name is the one the user typed. Ask only for what is missing in step 1; the repositories default to the one of
+   the current folder. Then do steps 2 to 4 as usual.
+2. Do **not** run `context use`. Run `python "{{root}}/aidw.py" install`: it validates the new context, writes its
+   rules and adds its blocks and folders to the settings. An error here is shown to the user, and the demand does not start.
+3. Show what was created and propose the commit (step 5), without waiting for it to go on with the demand.
+4. Go back to the `/aidw` router with the same request and `--context <name>`: the demand starts in this chat. If the
+   context needs an MCP the agents did not have yet, say that the agents only get it in a new chat.

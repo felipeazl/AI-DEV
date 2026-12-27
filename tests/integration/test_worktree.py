@@ -369,6 +369,11 @@ class WorktreeTest(WorktreeSupport, unittest.TestCase):
             manifest.parent.mkdir(parents=True, exist_ok=True)
             manifest.write_text(json.dumps({"plugins": ["aidw@aidw-local"], "context": "exemplo", "codex": {"files": {}}}),
                                 encoding="utf-8")
+            code, st = self.aidw_json(root, "status", "--json")
+            self.assertTrue([a for a in st["attention"] if "no rules generated for exemplo" in a], st["attention"])
+            rules = root / ".aidw" / "contexts" / "exemplo" / "runtime.json"
+            rules.parent.mkdir(parents=True)
+            rules.write_text("{}", encoding="utf-8")
             code, out = self.aidw_json(root, "open", "--demand", "us-1", "--print")
             self.assertIn('"/aidw:aidw go us-1"', out)
             self.assertIn("--add-dir", out)

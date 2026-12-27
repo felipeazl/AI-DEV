@@ -100,8 +100,8 @@ class SessionModeTest(WorktreeSupport, unittest.TestCase):
             out = json.loads(hook({**base, "hook_event_name": "SessionStart", "source": "compact"}))
             ctx = out["hookSpecificOutput"]["additionalContext"]
             self.assertIn("orchestrator mode", ctx)
-            self.assertIn("aidw/skills/aidw/SKILL.md and ", ctx)
-            self.assertIn("aidw/skills/aidw/modes/go.md", ctx)
+            self.assertIn(".aidw/contexts/exemplo/orchestrator.md and ", ctx)
+            self.assertIn(".aidw/contexts/exemplo/modes/go.md", ctx)
             self.assertIn("us-5 continue", ctx)
             self.assertIn("/aidw exit", ctx)
             self.assertLess(len(ctx.encode()), 2000, "the hook only injects ~2 KB")
@@ -123,7 +123,7 @@ class SessionModeTest(WorktreeSupport, unittest.TestCase):
             for n, mode in enumerate(("survey", "ask", "fix", "kb-review")):
                 bind(f"m{n}", "--mode", mode)
                 out = json.loads(hook({"session_id": f"m{n}", "hook_event_name": "SessionStart", "source": "compact"}))
-                self.assertIn(f"aidw/skills/aidw/modes/{mode}.md", out["hookSpecificOutput"]["additionalContext"])
+                self.assertIn(f"contexts/exemplo/modes/{mode}.md", out["hookSpecificOutput"]["additionalContext"])
             registry = sessions()
             registry["c1"] = {**registry["m0"], "provider": "codex", "mode": "investigate"}
             (root / "state" / "sessions.json").write_text(json.dumps(registry), encoding="utf-8")
@@ -156,7 +156,7 @@ class SessionModeTest(WorktreeSupport, unittest.TestCase):
                 code, d = wt.aidw_json(root, "demand", "set", "inv-api-timeout", "--step", "ANSWER", "--json")
                 self.assertEqual((code, d["step"]), (0, "ANSWER"), d)
             out = json.loads(hook({"session_id": "t3", "hook_event_name": "SessionStart", "source": "compact"}))
-            self.assertIn("aidw/skills/aidw/modes/investigate.md", out["hookSpecificOutput"]["additionalContext"],
+            self.assertIn("contexts/exemplo/modes/investigate.md", out["hookSpecificOutput"]["additionalContext"],
                           "bound without --mode (an older bind): the demand's prefix gives the mode")
             with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "t2"}):
                 wt.aidw_json(root, "demand", "set", "us-8", "--step", "DONE", "--json")
@@ -238,7 +238,9 @@ class SessionModeTest(WorktreeSupport, unittest.TestCase):
             files = plug["files"]
             hooks = json.loads(files["plugins/aidw/hooks/hooks.json"])["hooks"]
             self.assertEqual(set(hooks), {"PreToolUse", "UserPromptSubmit", "SessionStart", "StopFailure",
-                                          "PreCompact", "WorktreeCreate", "WorktreeRemove"})
+                                          "PreCompact", "WorktreeCreate", "WorktreeRemove", "SubagentStart"})
+            self.assertEqual(hooks["SubagentStart"][0]["matcher"], "^aidw:.*$")
+            rules = aidw.build_context_rules(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))["exemplo"]
             self.assertEqual(hooks["SessionStart"][0]["matcher"], "startup|compact|resume")
             self.assertIn("aidw_guard.py", hooks["UserPromptSubmit"][0]["hooks"][0]["command"])
             market = json.loads(files[".claude-plugin/marketplace.json"])
@@ -250,20 +252,24 @@ class SessionModeTest(WorktreeSupport, unittest.TestCase):
             self.assertEqual(mods_meta["userConfig"]["aidwRoot"]["default"], root.as_posix())
             self.assertEqual(mods_meta["version"], plug["mods"]["version"])
             skill = files["plugins/aidw/skills/aidw/SKILL.md"].decode("utf-8")
-            mode = lambda m: files[f"plugins/aidw/skills/aidw/modes/{m}.md"].decode("utf-8")  # noqa: E731
+            mode = lambda m: (files.get(f"plugins/aidw/skills/aidw/modes/{m}.md")  # noqa: E731
+                              or rules[f"modes/{m}.md"]).decode("utf-8")
+            shared_part = rules["orchestrator.md"].decode("utf-8")
             orq = mode("go")
             self.assertIn("| `plan_ready` | `PLAN_APPROVAL` |", orq, "the go mode carries the routing rules")
             for step in ("project detect --json", "demand list --active --json", "do not start over",
                          "demand set <id> --step <ACTION>", "EnterWorktree"):
                 self.assertIn(step, orq)
             self.assertLess(orq.index("When called"), orq.index("# ROLE"), "the protocol comes before the rest")
-            # the router: the modes, the suggestion, the question and the bind, then the shared part once
+            # the router: the context, the modes, the suggestion, the question and the bind; no context text in it
             for part in ("name: aidw", "disable-model-invocation: true", "$ARGUMENTS", "**The first word is a mode**",
                          "AskUserQuestion", "session bind --mode <mode>", "`pr-review` is `go` with the request",
-                         "Skill tool", "| `suporte-exemplo` | `/aidw suporte-exemplo <número do chamado>` |",
-                         "`/aidw diff [repo\\|exit]`", "## Runtime", "## How to delegate", "## Skills", "# Policies"):
+                         "Skill tool", "`/aidw diff [repo\\|exit]`", "-NC", "--context <name>", "`unknown_context`",
+                         "session rules --request"):
                 self.assertIn(part, skill)
-            self.assertLess(skill.index("## 2. Start the mode"), skill.index("## Runtime"))
+            for part in ("## Runtime", "## How to delegate", "## Skills", "# Policies"):
+                self.assertIn(part, shared_part)
+                self.assertNotIn(part, skill)
             for m in ("go", "fix", "survey", "ask", "investigate", "card", "kb-review", "refine", "explain", "exit",
                       "diff"):
                 for shared in ("\n## Runtime\n", "\n## How to delegate\n", "\n# Policies\n", "\n## Systems\n"):
@@ -307,14 +313,14 @@ class SessionModeTest(WorktreeSupport, unittest.TestCase):
             self.assertNotIn("`aidw:documenter`", mode("ask"))
             fix = mode("fix")
             for part in ("**Fix (short path):**", "*short-path*", "suggest `/aidw go <id>`",
-                         "skills/aidw/modes/go.md` and follow it"):
+                         "contexts/exemplo/modes/go.md` and follow it"):
                 self.assertIn(part, fix)
             self.assertNotIn("# WORKFLOW", fix, "fix reads go's file instead of a copy of it")
-            self.assertIn("plugins/aidw/reference/survey.md", files)
+            self.assertIn("reference/survey.md", rules)
             for ref in ("short-path", "testing", "pr-triage", "pr-review"):
-                self.assertIn(f"plugins/aidw/reference/{ref}.md", files)
+                self.assertIn(f"reference/{ref}.md", rules)
             for old in ("caminho-curto", "testes", "triagem-pr", "levantamento"):
-                self.assertNotIn(f"plugins/aidw/reference/{old}.md", files, "old reference names are not generated")
+                self.assertNotIn(f"reference/{old}.md", rules, "old reference names are not generated")
             self.assertIn("--status paused", mode("exit"))
             self.assertIn("session unbind", mode("exit"))
             for old in ("lev", "sair", "conhecimento", "contexto-usar", "preparar-worktree", "verificar-premissa"):
@@ -368,26 +374,30 @@ class RouterTest(WorktreeSupport, unittest.TestCase):
             plug = aidw.build_plugin(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))
             files, b = plug["files"], plug["build"]
             skill = files["plugins/aidw/skills/aidw/SKILL.md"].decode("utf-8")
-            mode_file = lambda m: files[f"plugins/aidw/skills/aidw/modes/{m}.md"].decode("utf-8")  # noqa: E731
-            written = sorted(k.rsplit("/", 1)[1][:-3] for k in files if k.startswith("plugins/aidw/skills/aidw/modes/"))
+            rules = aidw.build_context_rules(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))["exemplo"]
+            mode_file = lambda m: rules[f"modes/{m}.md"].decode("utf-8")  # noqa: E731
+            written = sorted(k.rsplit("/", 1)[1][:-3] for k in (*files, *rules)
+                             if k.startswith(("plugins/aidw/skills/aidw/modes/", "modes/")))
             self.assertEqual(written, sorted(m for m in aidw.MODE_SOURCES if m != "pr-review"),
                              "one file per mode (pr-review is go with `pr <n>`)")
             for m in aidw.MODE_SOURCES:
                 self.assertIn(f"| `{m}` | `/aidw {m}", skill, f"{m} in the router table")
                 if aidw.MODE_SOURCES[m]:
                     self.assertTrue(aidw.MODE_SOURCES[m].is_file(), m)
-            for name in ("knowledge", "context", "providers", "suporte-exemplo"):
+            for name in ("knowledge", "context", "providers"):
                 self.assertIn(f"| `{name}` | `/aidw {name}", skill, f"the skill mode {name} is offered")
             self.assertNotIn("| `done` |", skill, "done stays a command of its own")
-            # the shared part is written once, in SKILL.md; each mode keeps exactly its own text
-            self.assertEqual(skill.count(b["common_md"].strip()), 1)
+            # the shared part is written once, in orchestrator.md; each mode keeps exactly its own text
+            shared = rules["orchestrator.md"].decode("utf-8")
+            for part in ("## Runtime", "# Policies", "# Context: "):
+                self.assertEqual((shared.count("\n" + part) + shared.startswith(part), skill.count("\n" + part)), (1, 0), part)
             for m, data in b["modes"].items():
                 text = mode_file(m)
                 if data["intro"]:
                     self.assertIn(data["intro"], text, m)
                 self.assertIn(f"# {data['title']}", text, m)
                 if data.get("base"):  # fix: go's file, after its own intro
-                    self.assertIn(f"skills/aidw/modes/{data['base']}.md` and follow it", text)
+                    self.assertIn(f"contexts/exemplo/modes/{data['base']}.md` and follow it", text)
                     continue
                 self.assertIn(data["md"].strip(), text, m)
                 self.assertNotIn(b["common_md"].strip()[:400], text, f"{m}: no copy of the shared part")

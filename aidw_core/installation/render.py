@@ -11,13 +11,16 @@ from aidw_core.config.defaults import (
 from aidw_core.config.paths import CONFIG_STATE_FILE, GUARD_SCRIPT, MARKETPLACE_DIR, MODE_SOURCES, MODS_DIR, ROOT
 from aidw_core.config.agents import attach_variants, resolve
 from aidw_core.config.base import check_execution, check_review, ui_language
-from aidw_core.config.context_data import available_skills, load_context, plugin_name
+from aidw_core.config.context_data import available_skills, load_context, plugin_name, systems_mode
 from aidw_core.config.store import config_hints, save_config_state, state_active_context
 from aidw_core.routing.config import load_routing
 from aidw_core.infra.report import Report, heading, rel
 from aidw_core.installation.render_agents import (
-    agent_tool_policy, claude_agent_entry, final_message_reminder, render_agent, render_claude_subagent,
-    render_codex_role,
+    agent_tool_policy, claude_agent_entry, final_message_reminder, render_agent, render_agent_context,
+    render_claude_subagent, render_codex_role,
+)
+from aidw_core.installation.context_rules import (
+    context_folder, context_rules, for_context, installed_contexts, neutral_tools, sync_context_rules,
 )
 from aidw_core.installation.render_delegation import (
     cross_provider_delegation_section, delegation_section, effort_table, explore_line,
@@ -32,7 +35,7 @@ from aidw_core.installation.render_orchestrator import (
 )
 from aidw_core.installation.render_runtime import (
     expand_git_ask, merge_list, previous_runtime, remove_generated, remove_mcp_json_entries,
-    remove_project_mode, sync_claude_settings, sync_generated_dir, sync_skill_links, write_if_changed,
+    remove_project_mode, sync_claude_settings, runtime_data, sync_generated_dir, sync_skill_links, write_if_changed,
     write_runtime,
 )
 from aidw_core.installation.render_sections import (
@@ -46,8 +49,10 @@ from aidw_core.installation.render_skills import (
 )
 
 
-def build(cfg: dict, catalog: dict, rep: Report, ns: str = "", ref_dir: Path = GEN_REF_DIR) -> dict | None:
-    """Validates and renders everything in memory (nothing is written)."""
+def build(cfg: dict, catalog: dict, rep: Report, ns: str = "", ref_dir: Path = GEN_REF_DIR, rules_dir: Path | None = None,
+          part: str = "") -> dict | None:
+    """Validates and renders everything in memory (nothing is written). `rules_dir`: the context's package, for a chat
+    on the neutral plugin; `part="core"`: the plugin's own agents, without a context."""
     ctx = load_context(cfg, rep)
     skills = available_skills(ctx, rep)
     resolved = resolve(cfg, catalog, ctx, skills, rep)
@@ -65,10 +70,13 @@ def build(cfg: dict, catalog: dict, rep: Report, ns: str = "", ref_dir: Path = G
     agents = {}
     for role, a in resolved.items():
         if role != ORCHESTRATOR and a["enabled"]:
-            meta, prompt = render_agent(role, a, cfg, ctx, tpl, servers, skills, routing, ns)
+            meta, prompt = render_agent(role, a, cfg, ctx, tpl, servers, skills, routing, ns, part)
             agents[role] = {"meta": meta, "prompt": prompt}
+            if rules_dir:
+                agents[role] |= {"systems": systems_mode(ctx, role) if ctx else "none",
+                                 "context_prompt": render_agent_context(role, a, cfg, ctx, tpl, skills, ns, rules_dir)}
     refs = orchestrator_references(ctx, tpl)
-    common_md = render_orchestrator_common(resolved, cfg, ctx, tpl, skills, refs, ns)
+    common_md = render_orchestrator_common(resolved, cfg, ctx, tpl, skills, refs, ns, rules_dir)
     modes = {}
     for m, path in MODE_SOURCES.items():
         if path is not None:
@@ -84,6 +92,29 @@ def build(cfg: dict, catalog: dict, rep: Report, ns: str = "", ref_dir: Path = G
             "orchestrator_md": modes["go"]["md"] + "\n" + common_md, "orchestrator_refs": refs}
 
 
+def native_plugin(cfg: dict) -> bool:
+    return cfg["provider"]["name"] == "claude" and cfg["delegation"]["mode"] == "native"
+
+
+def build_context_rules(cfg: dict, catalog: dict, rep: Report) -> dict[str, dict[str, bytes]] | None:
+    """{context ("" = none): its package}, for every context of this machine. An error in the default one stops the
+    install; another one is only left out, with a warning."""
+    packages = {}
+    for name in installed_contexts(cfg, rep):
+        default = name == cfg["context"]["active"]
+        chosen, folder = for_context(cfg, name), context_folder(name)
+        check = rep if default else Report(quiet=True)
+        chat = build(chosen, catalog, check, ns=f"{plugin_name()}:", ref_dir=folder / "reference", rules_dir=folder)
+        workers = build(chosen, catalog, Report(quiet=True))
+        if chat is None or workers is None:
+            if default:
+                return None
+            rep.warn(f"context {name or 'none'} left out: {'; '.join(check.errors[:2])}")
+            continue
+        packages[name] = context_rules(chosen, plugin_name(), chat, workers, runtime_data(chosen, workers))
+    return packages
+
+
 def sync_runtime(cfg: dict, catalog: dict, dry: bool, rep: Report) -> bool:
     """Validates the configuration and writes the run-time state (write_runtime); also cleans up the old project
     mode and records the active context in state/config.json when an older config still held it."""
@@ -96,6 +127,11 @@ def sync_runtime(cfg: dict, catalog: dict, dry: bool, rep: Report) -> bool:
     ctx = b["ctx"]
     rep.ok(f"valid configuration · provider {cfg['provider']['name']} · delegation {cfg['delegation']['mode']} · "
            f"profile {cfg['execution']['profile']}" + (f" · context {ctx['name']}" if ctx else ""))
+    if native_plugin(cfg):
+        packages = build_context_rules(cfg, catalog, rep)
+        if packages is None:
+            return False
+        sync_context_rules(packages, dry, rep)
     write_runtime(cfg, b, dry, rep)
     remove_project_mode(prev, dry, rep)
     if state_active_context() is None:
@@ -124,7 +160,8 @@ def apply(cfg: dict, catalog: dict, dry: bool, next_hint: bool = True) -> bool:
 
 
 def build_plugin(cfg: dict, catalog: dict, rep: Report) -> dict | None:
-    """Renders the local marketplace with the `aidw` plugin (active context content): {relative path: bytes}."""
+    """Renders the local marketplace with the `aidw` plugin: {relative path: bytes}. The plugin is neutral: the rules
+    of each context are in `.aidw/contexts/` (`sync_runtime`), chosen per demand."""
     if cfg["provider"]["name"] != "claude":
         rep.error("the plugin install is Claude's; for Codex use `install --provider codex` (agents and skills)")
         return None
@@ -136,10 +173,13 @@ def build_plugin(cfg: dict, catalog: dict, rep: Report) -> dict | None:
     plugin = plugin_name(ctx)
     base = f"plugins/{plugin}"
     plugin_dir = MARKETPLACE_DIR / base
-    b = build(cfg, catalog, rep, ns=f"{plugin}:", ref_dir=plugin_dir / "reference")
+    default = build(cfg, catalog, rep, ns=f"{plugin}:", ref_dir=context_folder(cfg["context"]["active"]) / "reference")
+    b = build(for_context(cfg, ""), catalog, rep, ns=f"{plugin}:", part="core") if default else None
     if b is None:
         return None
-    resolved, ctx = b["resolved"], b["ctx"]
+    resolved, ctx = b["resolved"], default["ctx"]
+    contexts = installed_contexts(cfg, Report(quiet=True))
+    tools, guarded = neutral_tools(contexts, [r for r in resolved if r != ORCHESTRATOR])
     files: dict[str, bytes] = {}
 
     def put(rel_path: str, text: str) -> None:
@@ -148,7 +188,7 @@ def build_plugin(cfg: dict, catalog: dict, rep: Report) -> dict | None:
     for role, g in b["agents"].items():
         a = resolved[role]
         put(f"{base}/agents/{a['name']}.md",
-            render_claude_subagent(role, a, g["meta"], g["prompt"], a["effort"], a["name"], ctx, b["servers"],
+            render_claude_subagent(role, a, g["meta"], g["prompt"], a["effort"], a["name"], tools, b["servers"],
                                    a["model"], ns=f"{plugin}:", guard=PLUGIN_GUARD))
     for name, src in shipped_skills(b).items():
         for f in sorted(src.rglob("*")):
@@ -161,16 +201,15 @@ def build_plugin(cfg: dict, catalog: dict, rep: Report) -> dict | None:
                 files[f"{base}/skills/{name}/{f.relative_to(src).as_posix()}"] = data
     skill_dir = plugin_dir / "skills" / "aidw"
     put(f"{base}/skills/aidw/SKILL.md", aidw_skill(plugin, b, skill_dir))
-    for mode in MODE_SOURCES:
-        if mode != "pr-review":
-            put(f"{base}/skills/aidw/modes/{mode}.md", mode_file(mode, plugin, b, skill_dir, language=ui_language(cfg)))
+    for mode in ("exit", "diff"):  # the orchestrator modes come from the context's package
+        put(f"{base}/skills/aidw/modes/{mode}.md", mode_file(mode, plugin, b, skill_dir, language=ui_language(cfg)))
     put(f"{base}/skills/list/SKILL.md", list_skill(plugin, language=ui_language(cfg)))
-    for name, r in b["orchestrator_refs"].items():
-        put(f"{base}/reference/{name}.md", r["content"])
     py = f'python "{ROOT.as_posix()}/aidw.py"'
     put(f"{base}/hooks/hooks.json", json.dumps({"hooks": {
-        "PreToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell",
+        "PreToolUse": [{"matcher": "|".join(["Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell", *guarded]),
                         "hooks": [{"type": "command", "command": f'python "{GUARD_SCRIPT.as_posix()}"'}]}],
+        "SubagentStart": [{"matcher": f"^{plugin}:.*$",
+                           "hooks": [{"type": "command", "command": f'python "{GUARD_SCRIPT.as_posix()}"'}]}],
         "UserPromptSubmit": [{"hooks": [{"type": "command", "command": f'python "{GUARD_SCRIPT.as_posix()}"'}]}],
         "SessionStart": [{"matcher": "startup|compact|resume",
                           "hooks": [{"type": "command", "command": f'python "{GUARD_SCRIPT.as_posix()}"'}]}],
@@ -195,7 +234,8 @@ def build_plugin(cfg: dict, catalog: dict, rep: Report) -> dict | None:
          "description": "Plugins generated by AiDW on this machine (python aidw.py install).",
          "plugins": entries},
         indent=2, ensure_ascii=False) + "\n")
-    return {"plugin": plugin, "version": version, "files": files, "ctx": ctx, "build": b, "mods": mods}
+    return {"plugin": plugin, "version": version, "files": files, "ctx": ctx, "contexts": contexts,
+            "build": default, "mods": mods}
 
 
 def build_mods(files: dict[str, bytes]) -> dict | None:

@@ -117,7 +117,7 @@ Allowed values for `"state": "implementation_complete | implementation_failed | 
 - Provider: **Claude (Claude Code)** — every agent runs on it
 - Project dirs (search here for repositories): none configured
 - State dir: `<ROOT>/state`
-- Context: none
+- Context: none — the demand belongs to no context: no team rules, no knowledge base; never read or write `contexts/`
 - AiDW root: `<ROOT>`
 - Language: write your reports in English (`en`); file names stay in English.
 

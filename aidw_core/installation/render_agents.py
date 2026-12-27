@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 from aidw_core.config.defaults import GENERATED_MARK, ORCHESTRATOR, PLUGIN_GUARD
-from aidw_core.config.paths import AGENTS_DIR
+from aidw_core.config.paths import AGENTS_DIR, ROOT, SKILLS_DIR
 from aidw_core.config.base import prompt_host
 from aidw_core.config.context_data import context_files, csv_field, policy_files, read_frontmatter, systems_mode
 from aidw_core.config.serialization import toml_value
 from aidw_core.infra.report import model_tag, rel
 from aidw_core.installation.render_mcp import mcp_agent_section, mcp_for_role
 from aidw_core.installation.render_sections import (
-    Templater, reference_section, runtime_lines, skills_section, systems_section,
+    Templater, aidw_command, context_runtime_lines, language_lines, reference_section, runtime_lines, skills_section,
+    systems_section,
 )
 
 
@@ -29,8 +31,10 @@ def final_message_reminder(body: str) -> str:
 
 
 def render_agent(role: str, a: dict, cfg: dict, ctx: dict | None, tpl: Templater, servers: dict,
-                 skills: dict, routing: dict, ns: str = "") -> tuple[dict, str]:
-    """(frontmatter, markdown) of the agent's definition — the same for Claude and Codex."""
+                 skills: dict, routing: dict, ns: str = "", part: str = "") -> tuple[dict, str]:
+    """(frontmatter, markdown) of the agent's definition — the same for Claude and Codex. `part="core"`: the neutral
+    agent of the Claude plugin, whose context comes from the SubagentStart hook (`render_agent_context`)."""
+    core = part == "core"
     source = AGENTS_DIR / role / "AGENT.md"
     meta, body = read_frontmatter(source)
     provider = prompt_host(cfg)
@@ -54,7 +58,12 @@ def render_agent(role: str, a: dict, cfg: dict, ctx: dict | None, tpl: Templater
                       "the failure `state` of your OUTPUT"] if role in ("coder", "qa") else []),
                    "- Your final message is the JSON block of your OUTPUT and nothing else: the orchestrator "
                    "only receives that; the details go in the report or the files the JSON names.",
-                   *runtime_lines(cfg, ctx)]),
+                   *([f"- **Context rules:** the project folders, the state folder, the language, the systems and the "
+                      f"team's rules come at the start of your conversation (*AiDW context rules*), as text or as a "
+                      f"file to read whole before anything else. They are part of this definition and win over it "
+                      f"when they are stricter. If they did not come, run `{aidw_command(True)} session rules --role "
+                      f"{role}` and follow what it prints.",
+                      f"- AiDW root: `{ROOT.as_posix()}`"] if core else runtime_lines(cfg, ctx))]),
         skills_section(a["skills"], skills, provider, a["preload"], ns),
         mcp_agent_section(servers, role),
         systems_section(ctx, detailed=mode == "full") if mode != "none" else "",
@@ -69,6 +78,27 @@ def render_agent(role: str, a: dict, cfg: dict, ctx: dict | None, tpl: Templater
     parts.append(final_message_reminder(body))
     description = tpl.render(meta.get("description", a["display"]), source)
     return {**meta, "description": description}, "\n\n".join(parts) + "\n"
+
+
+def render_agent_context(role: str, a: dict, cfg: dict, ctx: dict | None, tpl: Templater, skills: dict,
+                         ns: str, rules_dir: Path) -> str:
+    """The context's part of a neutral agent: run-time lines, the context's skills, references, policies and rules.
+    The systems come last, added by the hook: only the demand's."""
+    own = {n: d for n, d in skills.items() if SKILLS_DIR not in d.parents}
+    parts = ["\n".join(["## Runtime (context)", "", *context_runtime_lines(cfg, ctx), *language_lines(cfg, ctx)]),
+             skills_section([n for n in a["skills"] if n in own], own, prompt_host(cfg), ns=ns, rules_dir=rules_dir)]
+    if ctx:
+        policies = [p for p in policy_files(ctx, role) if ctx["dir"] in p.parents]
+        parts += [reference_section(ctx, role), *(["# CONTEXT POLICIES"] if policies else []),
+                  *[tpl.include(p) for p in policies]]
+        if context_files(ctx, role):
+            parts += [f"# CONTEXT: {ctx['description']}", *[tpl.include(p) for p in context_files(ctx, role)]]
+        for name in a["preload"]:
+            if name in own:
+                parts.append(tpl.include(own[name] / "SKILL.md"))
+        if systems_mode(ctx, role) != "none":
+            parts.append(systems_section(ctx, detailed="intro"))
+    return "\n\n".join(x for x in parts if x) + "\n"
 
 
 def claude_agent_entry(role: str, meta: dict, prompt: str, ctx: dict | None, servers: dict,

@@ -36,7 +36,7 @@ estas chaves:
 
 Todo o resto tem o padrão no código. As seções marcadas **avançado** abaixo continuam sendo lidas, então uma config
 antiga segue funcionando sem mudança; o `python aidw.py doctor` (e o `apply --dry-run`) lista as linhas iguais ao
-padrão, que podem sair. O **contexto ativo** não fica neste arquivo: o `python aidw.py context use <nome>` grava em
+padrão, que podem sair. O **contexto padrão** não fica neste arquivo: o `python aidw.py context use <nome>` grava em
 `state/config.json` (o `[context] active` de uma config antiga é lido até lá).
 
 ### Política por host

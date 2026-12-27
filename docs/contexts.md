@@ -448,12 +448,43 @@ From the command line, only the skeleton:
 ## Activate, validate, list
 
 ```text
-/aidw context use <name>                ← validates, writes [context] active, regenerates; open a new chat
+/aidw context use <name>                ← validates, makes it the default, regenerates; open a new chat
 python aidw.py context check <name>     ← full build with the context, own repository, exclusive state folder, kb check
 python aidw.py context list             ← (or /aidw context list)
 ```
 
-Only one context is active at a time. Each context's state folder is exclusive: two contexts never share demands.
+One context is the **default**: the one used when you do not name another. Each context's state folder is exclusive: two
+contexts never share demands.
+
+## One context per demand
+
+In Claude Code, an option right before or right after the mode chooses the context of that chat and its demand:
+
+| You write | What happens |
+|---|---|
+| `/aidw go <request>` | The default context |
+| `/aidw go -acme <request>` | The context `acme` (any case) |
+| `/aidw go -NC <request>` | **No context**: the demand lives in `state/<id>/`; no knowledge base is read or written, and `/aidw:done` only closes the demand |
+| `/aidw go -other <request>`, which does not exist | Nothing is created: it asks whether to create the context (and goes on with the request in it), use an existing one or go on with `-NC` |
+
+- The **default never changes**, and chats in different contexts run at the same time. Only `/aidw context use` changes it.
+- `demand.json` records the demand's context in `context` (`null` = none). Resuming a demand uses its own context, without
+  the option; naming a different one is refused, and a demand is never moved.
+- `nc`, `none` and `no-context` are reserved names.
+
+**How it works.** The installed plugin has no context rules in it. `install` writes one package per context in
+`.aidw/contexts/<name>/` (and `no-context/`); the orchestrator reads the one of its session, and a `SubagentStart` hook
+hands each agent the rules of its role. Of the systems, only those whose repositories are in the demand go in full; the
+others are one line with the path of their file. A context with an error that is not the default is left out of the
+install with a warning.
+
+**Limits.**
+
+- `~/.claude/settings.json` is the machine's: the `allow` rules and `env` of the **default** context apply in every chat,
+  `-NC` included. `ask`, `deny` and the folders are the sum of all contexts, so no protection is lost.
+- An agent whose rules pass 9,000 characters spends one extra read when it starts.
+- Codex, Antigravity and T3 as the main chat still use the default context. As providers called by Claude Code, they
+  follow the demand's.
 
 ## Good practices
 

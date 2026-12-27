@@ -37,7 +37,7 @@ has only these keys:
 
 Every other setting has its default in code. The sections below marked **advanced** are still read, so an older
 config keeps working unchanged; `python aidw.py doctor` (and `apply --dry-run`) lists the lines equal to the default,
-which can go. The **active context** is not in this file: `python aidw.py context use <name>` records it in
+which can go. The **default context** is not in this file: `python aidw.py context use <name>` records it in
 `state/config.json` (an older config's `[context] active` is read until then).
 
 ### Host policy

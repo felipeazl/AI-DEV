@@ -150,18 +150,28 @@ const under = (path: string, dir: string) => norm(path).toLowerCase().startsWith
 
 // runtime.json only changes on `aidw.py apply`: read again at most once a minute, not on every refresh (2026-11-04).
 const RUNTIME_TTL = 60_000
-let runtimeCache: { at: number; value: Record<string, unknown> } | null = null
+let runtimeCache: { at: number; value: Record<string, unknown>; context: string | null | undefined } | null = null
+// the context this session was bound to (state/sessions.json): null = none, undefined = not bound, the default applies
+let boundContext: string | null | undefined
 
 async function runtimeJson($: EngineInterface): Promise<Record<string, unknown>> {
   const now = await $.clock.now()
-  if (runtimeCache && now - runtimeCache.at < RUNTIME_TTL) return runtimeCache.value
+  if (runtimeCache && now - runtimeCache.at < RUNTIME_TTL && runtimeCache.context === boundContext) return runtimeCache.value
   let value: Record<string, unknown> = {}
-  try {
-    value = JSON.parse(await $.fs.read(`${root}/.aidw/runtime.json`)) as Record<string, unknown>
-  } catch {
-    // no runtime.json: the locks and the panel stay at the default
+  // the session's context (one per demand); without one, or before the first install with packages, the default's
+  const files = [
+    ...(boundContext === undefined ? [] : [`${root}/.aidw/contexts/${boundContext ?? 'no-context'}/runtime.json`]),
+    `${root}/.aidw/runtime.json`,
+  ]
+  for (const file of files) {
+    try {
+      value = JSON.parse(await $.fs.read(file)) as Record<string, unknown>
+      break
+    } catch {
+      // no runtime.json: the next one; with none, the locks and the panel stay at the default
+    }
   }
-  runtimeCache = { at: now, value }
+  runtimeCache = { at: now, value, context: boundContext }
   return value
 }
 
@@ -614,10 +624,15 @@ async function checkActive($: EngineInterface): Promise<boolean> {
   let on = false
   let folder = ''
   try {
-    const sessions = JSON.parse(await $.fs.read(`${root}/state/sessions.json`)) as Record<string, { folder?: string }>
+    const sessions = JSON.parse(await $.fs.read(`${root}/state/sessions.json`)) as Record<string, { folder?: string; context?: string | null }>
     const id = await $.session.id()
     on = Object.prototype.hasOwnProperty.call(sessions, id)
     folder = String(sessions[id]?.folder ?? '')
+    const context = sessions[id]?.context
+    if (context !== boundContext) {
+      boundContext = context
+      kbCache = null
+    }
   } catch {
     on = false
   }
@@ -821,6 +836,7 @@ async function endOfTurn($: EngineInterface, e: { usage?: TurnUsage; durationMs:
 async function kbNotes($: EngineInterface): Promise<{ name: string; folder: string; path: string }[]> {
   if (kbCache) return kbCache
   const r = await runtimeJson($)
+  if (!r.context) return (kbCache = [])
   const ctx = `${root}/contexts/${String(r.context ?? '')}`
   // the knowledge folder: `knowledge/` (new) or `conhecimento/` (old)
   let base = `${ctx}/${DIR_NAME.knowledge[0]}`
