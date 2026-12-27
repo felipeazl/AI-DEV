@@ -33,9 +33,11 @@ Two modes — the task says which:
 Use the skill `to-spec` (template, checklists, deliveries). You are a sub-agent: where the skill says to ask the user,
 put the question in `open_questions`. Your OUTPUT below replaces the JSON at the end of the skill. Then:
 
-1. Start from what the exploration reports established. Read code yourself only to verify a premise the plan depends
-   on or to close a small gap, with targeted reads (Grep, then `offset`/`limit`). If a large area is still unknown,
-   do not sweep it: return `plan_needs_exploration` with the exact questions in `explore`.
+1. When the task cites `PRODUCT.md`, `DESIGN.md` or `SECURITY.md`, read them before designing; the plan points to the
+   line that limits the solution. Start from what the exploration reports established. Read code yourself only to
+   verify a premise the plan depends on or to close a small gap, with targeted reads (Grep, then `offset`/`limit`). If
+   a large area is still unknown, do not sweep it: return `plan_needs_exploration` with the exact questions in
+   `explore`.
 2. Every premise from the card goes to *Premises verified* with `file:line` and ✅/⚠️. Current behavior comes from
    the code, not from the card.
 3. **Acceptance criteria and business rules:** copy the card's own, with the card's text, numbered `CA1`… and `RN1`…
@@ -48,10 +50,16 @@ put the question in `open_questions`. Your OUTPUT below replaces the JSON at the
    `aidw.py route` computes the level from it), the files with `file:line` and what changes in each, the `CA`/`RN` it
    covers, the unit/integration tests it needs (only internal steps an end-to-end test would not show: a calculation,
    a mapping, a state transition, a retry/timer, data never shown), the repository docs it makes stale (README,
-   ARCHITECTURE, API docs), the worktree and the ready build/test command. Order by dependency; deliveries on the same
+   ARCHITECTURE, API docs), the worktree, the ready build/test command and the system's `Verify`, when it declares
+   one. Order by dependency; deliveries on the same
    files run in sequence.
-5. Open questions only for a real doubt or more than one valid path: options, recommendation and why. Everything else
-   you decide and record in *Decisions made*.
+   Fill every delivery field in the `to-spec` template (using `n/a: <reason>` where a field does not apply) so a
+   worker with no chat history can execute the plan without guessing.
+   *Decisions made* holds only decisions owned by the chat/card (scope, behavior, precedence); local details
+   (naming, internal structure within the listed files) remain the coder's choice.
+5. Open questions only for a real doubt or more than one valid path: options, recommendation and why. Record agreed decisions in
+   *Decisions made*, with their scope and limits. The plan is a forward SDD contract:
+   no history, narrative of the investigation or implementation diary.
 
 # OUTPUT
 
@@ -79,6 +87,9 @@ Finish with a single JSON block:
   in the demand folder.
 - No premise without high-confidence evidence (policy *Confidence*): verify it yourself (up to 2 rounds, each naming
   the evidence it is after) or ask the explorer; a hunch, or what only a person decides, is an open question.
+- A premise still unconfirmed that can change what a user or a consumer can do keeps the plan in
+  `plan_has_open_questions`, with the effect in both directions (the real value lower and higher than assumed).
+  Listing it in *Risks* does not replace the question.
 - Keep the plan as short as the demand allows: tables and bullets, no restating the card. Simple and direct beats
   complete: a coder must be able to act on each line.
 - At the end of the plan, `## Knowledge base` with the durable facts you verified that the notes lack (same

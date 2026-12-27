@@ -52,8 +52,10 @@ Every section is optional except the identity. At a glance:
 | [`[worktree]`](#worktree) | branch prefix and the folders linked into each worktree |
 | [`[environments]`](#environments) | environment order, where tests run, where the explorer reads |
 | [`[permissions]`](#permissions) | what runs without asking, what always asks, what is blocked |
-| [`[systems.<key>]`](#systems) | each system: repositories, stack, build and test commands, dependencies |
+| [`[execution]`](#providers) | which CLI providers of Claude Code the context allows |
+| [`[systems.<key>]`](#systems) | each system: repositories, stack, build, test, run and verify commands, dependencies |
 | [`[workflows]`](#workflows-by-card-type) | which workflow each card type uses, and [outside steps](#outside-steps) |
+| [`[mods]`](#panels) | turns the panels off |
 | [`[agents.<role>]`](#what-each-agent-gets) | what each agent always reads, reads on demand, may use or may not use |
 | [`[knowledge]`](#knowledge-base) | the knowledge base folder |
 | [`[upstream.<name>]`](#upstream) | an outside repository the context summarizes, to detect when it changed |
@@ -136,6 +138,15 @@ deny = []                                    # always blocked
 - `git_ask` generates the rules for `git <sub>` and `git -C <dir> <sub>`, in Bash and PowerShell.
 - The syntax is Claude Code's and the rules apply on Claude Code. Codex keeps its own permission and sandbox rules.
 
+### Providers
+
+```toml
+[execution]
+providers = ["claude", "opencode", "codex", "antigravity"]   # default: all
+```
+
+Limits which CLI providers may be turned on in Claude Code ([commands.md](commands.md#providers-in-claude-code)). A provider outside the list appears as blocked in `providers` and in the Providers panel, cannot be turned on and is not used by `route`; `claude` is always on. The names are public: `claude`, `opencode`, `codex` and `antigravity`.
+
 ### Systems
 
 ```toml
@@ -146,6 +157,8 @@ stack = ".NET 8, Clean Architecture"
 depends_on = ["customers-api"]               # the plan inspects these contracts before planning
 build = "dotnet build '<repo>' -v q -clp:ErrorsOnly"
 test = "dotnet test '<repo>' -v q --nologo"
+run = "dotnet run --project '<repo>/src/Api'"
+verify = "dotnet test '<repo>/tests/EndToEnd' -v q --nologo"
 worktree_link = ["../Shared"]                # neighbor folders the code reaches by relative path
 notes = [
     "Verified facts every agent needs whenever it touches this system: build order, environment blocks.",
@@ -155,10 +168,34 @@ notes = [
 - `<repo>` is replaced by the demand's worktree.
 - **Ready build and test commands with filtered output** are among the biggest savings: the agent does not hunt for a
   build tool or read a thousand lines of log.
+- `run` starts the application locally. `verify` is one command that proves a change works end to end: it finishes on
+  its own, exits 0 only if it passed, prints short output, touches neither production nor real data and compares with
+  a reliable reference. Both are optional non-empty strings; `install` and `context check` refuse empty or non-string
+  values.
+- When a system declares `Verify`, the coder runs it before `implementation_complete` and the reviewer checks its
+  result; what each one does with it is in [agents.md](agents.md#what-each-one-does).
 - `depends_on` must name other keys of `[systems]`; `install` warns otherwise.
 - `worktree_link`: see [neighbor folders](demands-and-worktrees.md#neighbor-folders-worktree_link).
 - `notes` are for what **every** agent needs whenever it touches the system. How the system works, contracts and code
   traps go to the [knowledge base](#knowledge-base), which the agent reads when the system is in the task.
+
+### Product, design and security models
+
+Each system can have three confirmed-fact models, written from the templates in `orchestrator/templates/`:
+
+| File | Answers |
+|---|---|
+| `PRODUCT.md` | who it is for, what it solves, what it deliberately does not do, what must never break |
+| `DESIGN.md` | the patterns and choices in force, where things live, what to avoid |
+| `SECURITY.md` | who accesses it and from where, sensitive data, real threats, not-a-threat here, controls that exist; every fact is numbered `S1`, `S2`… and never renumbered |
+
+They live in `docs/` of the product repository when the team versions them there; otherwise in `shared/<system-key>/`
+of the context (when both exist, the product's copy wins). Only confirmed facts go in — answered by the team or
+verified in the code; `context create` fills them from the analysis and its questions.
+
+The orchestrator cites them by path in planner and reviewer tasks when they exist, never their content. The planner
+reads them before designing and the plan points to the line that limits the solution; the reviewer reads them and uses
+`SECURITY.md` as the threat model for security findings ([agents.md](agents.md#what-each-one-does)).
 
 ### Workflows by card type
 
@@ -190,6 +227,19 @@ when = "when a demand goes through it and what happens before and after"   # goe
   a fix (the short path: no new plan, a review of only the change).
 - The progress bar shows the step only for a demand that goes through it: marked with
   `demand set <id> --extra-step UX_VALIDATION` (the orchestrator does it when the plan says so) or already in it.
+
+### Panels
+
+```toml
+[mods]
+panel = false                     # turns off the aidw-mods panels and the strip buttons (default: on)
+```
+
+The panels are on in every context; each tab only appears when its data exists. With `panel = false`, the context keeps
+the strip and the other mods ([mods.md](mods.md#when-they-are-on)).
+
+There is no vote scale to declare: in a PR review the only question is "Approve the PR?" (manual, yes, no); how to
+approve in your tool goes in the context's PR review reference. A leftover `[[mods.votes]]` only produces a warning.
 
 ### What each agent gets
 
@@ -309,7 +359,7 @@ The **context folder** opens as an **Obsidian vault**, with the graph view: note
 and guides, and can cite them by `[[name]]`.
 
 The rule that matters most: **each fact lives in one note**; whoever needs it links with `[[note-name]]`. Notes have a
-frontmatter (`tipo`, `resumo`, `sistemas`, `fontes`, `atualizado` and, in technical notes, `palavras-chave` — the
+frontmatter (`tipo`, `resumo`, `sistemas`, `fontes`, `atualizado`, optional `codigo` and, in technical notes, `palavras-chave` — the
 identifiers and synonyms search weighs like the title) and live in their type's folder. The folder and key names are
 fixed (in Portuguese):
 
@@ -335,9 +385,33 @@ The folder's `README.md` holds the team's conventions; `index.md` is generated (
   was verified during the demand ([workflow.md](workflow.md#the-knowledge-base-in-the-flow)).
 - `/aidw:done` creates the demand's note and updates the notes it touched, without duplicating.
 - `/aidw knowledge <topic>` answers what the base knows, outside a demand.
-- `kb check` (also run by `context check`) reports broken links, repeated names, missing frontmatter, unknown systems,
-  systems without a note, orphan notes and text that looks like a secret or a personal document number; it warns on
-  notes over 150 lines and notes unchecked for more than 6 months.
+- `kb check` (also run by `context check`) reports broken links, repeated names, missing frontmatter, malformed
+  `codigo`, unknown systems, systems without a note, orphan notes and text that looks like a secret or a personal
+  document number; it warns on notes over 150 lines and notes without `codigo` unchecked for more than 6 months.
+- `kb search <words>` needs all the words (accent- and case-insensitive). When no note has them all and the term has
+  two or more words, it returns the notes with the most words found, marked `partial` with the missing words, and the
+  CLI says so before listing.
+- `kb collect` masks secret-looking values in the text it gathers (passwords, tokens, keys, URL credentials, private
+  keys, JWTs, CPFs) with `[REMOVED]` and reports how many per file. It is a safety net, not a guarantee: never put a
+  secret in an artifact and rely on it.
+
+**Notes linked to the code.** A note may carry an optional `codigo` list in its frontmatter: the 1 to 5 files that
+support its facts, as `<repo>:<path>#<12-char content hash>` (for example
+`Payments:src/OrderService.cs#3f9a2c2d1e4b`). The hash is the blob of a path on the repository's base branch
+(`origin/HEAD`, else the current branch), not a commit, so it survives squash and rebase.
+
+- `kb stamp <note> <repo:path>…` writes or updates only the `codigo` line with the current hashes; it refuses a
+  missing note, repository or file (or a path not merged on the base branch) without writing anything. When two repositories share the
+  folder name, write `Parent/Repo:path`.
+- `kb stale` lists the notes whose `codigo` is not current (`changed`, `missing`, `unmerged`), with the reference and
+  the reason; `unknown` (repository absent or reference without hash) is a separate group and is not a problem. It ends
+  with how many notes have and lack `codigo`. A note updated in the last 14 days whose code changed is `unmerged`
+  (maybe not merged yet); after that it is `changed`.
+- `kb affected --demand <id>` lists the notes that cite files changed in the demand (worktree diff against its base
+  plus untracked files, or `<base>...<branch>` without a worktree), with the files linking them; `/aidw:done` reviews
+  those notes first.
+- A note with valid `codigo` is rechecked when its code changes, not by the 180-day warning; a malformed `codigo` is
+  an error in `kb check`. Notes without `codigo` keep the date warning.
 
 **The base describes, the rules decide.** A note records how the code is today, legacy deviations included: a fact,
 not a rule. Which pattern new code follows is decided by the team's guide and the context's policies, never by a note
@@ -345,6 +419,14 @@ alone. Team conventions do not go in the base (they go in `shared/` or `policies
 
 Version the Obsidian configuration (`.obsidian/graph.json`, with the colors per type, and `app.json`, which excludes
 the demand state from the graph), not each machine's layout.
+
+### Weekly review routine
+
+`orchestrator/routines/kb-weekly.md` is a read-only routine for a scheduled task of the Claude desktop app; `install`
+does not schedule it. Copy its text into the task, replacing `<aidw>` with the AiDW folder, on a machine with the
+context and its repositories. It runs `kb check`, `kb stale --json` and `context check --upstream`, and reports up to
+15 items to recheck in priority order: `kb check` problems, notes listed by `kb stale`, notes without `codigo` older
+than 6 months by `atualizado`, and upstreams behind. It changes no note, code, board or Git state.
 
 ## Create a context
 

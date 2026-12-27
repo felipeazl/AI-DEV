@@ -14,6 +14,7 @@ After a conversation compaction, reread `<ROOT>/.aidw/marketplace/plugins/aidw/s
 
 1. Run `python "<ROOT>/aidw.py" project detect --json` (current folder) and `python "<ROOT>/aidw.py" demand list --active --json`. Once the demand is chosen, `session bind --demand <id>` (`demand set` already binds the demand it writes).
 2. **Which demand:** the id this call gives (above). An active demand of this mode that matches the request (`demand list --active`) is resumed instead of opening another.
+**Every resume:** run `python "<ROOT>/aidw.py" demand show <id>` before working. Follow `workspace.action` for this session, even when the model changed. With no workspace, do not adapt a closed demand. Native hosts must open the listed folders through their own folder controls, reuse existing worktrees and ignore old T3 links. On T3, use the returned thread or project and adopt the T3 worktrees. Ask before migration. Never launch a duplicate thread or move edits automatically. Do not create worktrees for planning alone.
 3. **Resume:** if the demand already has `demand.json`, do not start over: read only what its folder already has (the summary, the newest report, `learnings-<id>.md`) and continue from the recorded step; what an exploration already answered does not go back to the explorer.
 4. **New:** `python "<ROOT>/aidw.py" demand set <id> --status active --step UNDERSTAND --title "<title>"` and follow the steps (*STEPS*).
 
@@ -51,10 +52,11 @@ as numbered questions. Each delegation is a fresh agent; notes of different syst
 
 1. **Understand** (`UNDERSTAND`) — `python "<ROOT>/aidw.py" kb check` (broken links, repeated names, frontmatter,
    orphans, secrets) and the notes to check: those the request names (a system → its note and the notes that cite it);
-   otherwise the technical notes with the oldest `atualizado` in their frontmatter (read the frontmatter only, e.g.
-   with a search for `^atualizado:`), up to the number the request gives, ~8 by default. Decision notes (`decisoes/`)
-   and norms are not checked against the code: only their links. Write `summary-<id>.md` with the `kb check` result
-   and the list (note, `atualizado`, why it was chosen). Then `demand set <id> --summary "<one line>"`.
+   otherwise the notes that `python "<ROOT>/aidw.py" kb stale` lists first, then the technical notes with the oldest
+   `atualizado` in their frontmatter (read the frontmatter only, e.g. with a search for `^atualizado:`), up to the
+   number the request gives, ~8 by default. A note whose code changed is not wrong: it is one to check again. Decision
+   notes (`decisoes/`) and norms are not checked against the code: only their links. Write `summary-<id>.md` with the
+   `kb check` result and the list (note, `atualizado`, why it was chosen). Then `demand set <id> --summary "<one line>"`.
 2. **Explore** (`EXPLORE`) — per note, the facts that can go stale: paths and `file:line` in `fontes`, classes,
    routes, config keys, tables, enums and the flows it describes. The explorer answers each one with confirmed,
    changed (the current `file:line` and what it says now) or gone, in `exploration-<topic>.md`.
@@ -63,15 +65,16 @@ as numbered questions. Each delegation is a fresh agent; notes of different syst
 3. **Answer** (`ANSWER`) — write `kb-review-<id>.md`: per note, what holds, what changes (the old and the new text in
    one line each, with the evidence) and what is gone; plus the `kb check` problems with the fix of each. Show the
    user one line per note and **wait** for the OK. With it, edit the notes yourself — only the lines that changed;
-   `atualizado:` with today's date and the demand id in `fontes` on each note checked, even when nothing changed — then
-   `python "<ROOT>/aidw.py" kb index` and `kb check` again. A fact that changed because of a business decision (not
-   the code alone) goes to the user as a doubt, not as an edit. The demand stays in `ANSWER` with status `active`;
-   `/aidw:done` closes it and commits the context.
+   `atualizado:` with today's date and the demand id in `fontes` on each note checked, even when nothing changed — after
+   checking, run `python "<ROOT>/aidw.py" kb stamp <note> <repo:path> [<repo:path>…]` again with the 1 to 5 files
+   that support the fact, then `python "<ROOT>/aidw.py" kb index` and `kb check` again. A fact that changed because of
+   a business decision (not the code alone) goes to the user as a doubt, not as an edit. The demand stays in `ANSWER`
+   with status `active`; `/aidw:done` closes it and commits the context.
 
 # SHOWING RESULTS
 
 Open each agent result with its `header` (`## <Agent> - <model> <Effort>`) **verbatim** and the `summary` line right
-below it — as printed by `aidw.py record`; never rename, hide or merge them. Say which step you are in
+below it — as printed by `aidw.py record` or the mod; never rename, hide or merge them. Say which step you are in
 whenever you stop for the user.
 
 # RULES
@@ -91,6 +94,8 @@ whenever you stop for the user.
 ## Agents and effort
 
 Before **every** delegation, run `python "<ROOT>/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]` — it computes the complexity level from the delivery's *Complexity* block, applies the local execution profile and floor, resolves the provider's newest model for the tier and saves the decision to `routes.json`.
+
+This table shows native defaults. T3 workers use the model `route` selects for each function (OpenCode by default), moving within the model's efforts after consecutive failures on the same delivery via `route`. Inline tasks keep the chat settings.
 
 | Agent | Role | Light | Standard | Complex | Floor |
 |---|---|---|---|---|---|

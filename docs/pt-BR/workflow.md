@@ -63,7 +63,9 @@ Cada etapa é roteada dinamicamente por delegação com o `aidw.py route`: níve
 calculados a partir dos sinais `Complexity:` da entrega (`files`, `systems`, `signals` no `plan-<id>.md`), pisos
 opcionais, perfil `[execution]` local, revisão entre provedores e régua de famílias (`config/models.toml`). São apenas 7
 agentes base, sem cópias de variantes; cada decisão vai para `<demanda>/routes.json`, e o `metrics.md` grava `Level` e
-`Signals` (`aidw.py route --report` consolida entre demandas). Veja [agents.md](agents.md#modelos-e-effort).
+`Signals` (`aidw.py route --report` consolida entre demandas). Workers do T3 começam em DeepSeek Flash High e sobem
+para Max depois de 2 falhas seguidas do papel na mesma entrega (`route`); quando o catálogo não oferece Max, ficam em
+High com aviso. Veja [agents.md](agents.md#modelos-e-roteamento).
 
 ## Revisão e triagem
 
@@ -75,7 +77,9 @@ código antes e depois e a recomendação (manter ou descartar, e por quê). Dú
 Os achados vão para **você** a cada rodada, e você decide no chat. Antes de recomendar descartar um achado crítico ou
 importante, o orquestrador confere a premissa (skill `verify-premise`). As decisões ficam em `triage-<id>-r<N>.md`; os
 mantidos vão para o coder, e um reviewer novo confere só as correções. Sem nada a decidir, a demanda vai para a sua
-revisão de código.
+revisão de código. Com `[review] auto_triage = "suggestions"`, uma `SUGESTAO` em que revisor e orquestrador concordam é
+decidida sem perguntar, gravada como `Decided by: auto` e listada na sua revisão para você reverter
+([configuration.md](configuration.md#review-auto_triage)).
 
 ## Testes
 
@@ -184,6 +188,7 @@ Tudo da demanda fica em `<pasta de estado>/<id>/`:
 | Arquivo | Conteúdo |
 |---|---|
 | `demand.json` | etapa, status (`active`/`paused`/`done`/`dropped`), resumo, repositórios, Tasks, PRs, laço, histórico das etapas |
+| `interruption.json` | última interrupção por cota, cobrança ou erro do servidor, gravada pelo hook `StopFailure` e apagada no próximo `demand set` |
 | `summary-<id>.md` | o card resumido, para nenhum agente reler o card |
 | `exploration-<assunto>.md` | as respostas do explorer, reusadas pelo plano |
 | `research-<assunto>.md` | pesquisa com fontes (docs internas/oficiais, GitHub, web) quando o explorer deixou lacunas abaixo de confiança alta |
@@ -195,6 +200,7 @@ Tudo da demanda fica em `<pasta de estado>/<id>/`:
 | `pr-<id>.md` | commit, PR e pendências para a QA |
 | `learnings-<id>.md` | o que nasceu no chat e vale para as próximas demandas |
 | `metrics.md` · `orchestrator-metrics.md` | uma linha por delegação (agente, modelo, effort, tokens, ferramentas, duração) e o consumo do chat principal |
+| `delivery-usage.jsonl` · `delivery-metrics.md` | o uso de cada execução por entrega e o custo por entrega aceita |
 
 Os nomes de arquivo são sempre em inglês; o conteúdo segue o idioma do contexto
 ([configuration.md](configuration.md#idioma)). Demandas criadas antes da troca para o inglês (`resumo-`,
@@ -202,14 +208,26 @@ Os nomes de arquivo são sempre em inglês; o conteúdo segue o idioma do contex
 
 ### Métricas
 
-Depois de cada subagente, a linha vai para o `metrics.md` pelo `aidw.py record`, com os números reais (no Claude Code,
-T3 Code, Codex e executor CLI). Os números **nunca são estimados**.
+Depois de cada subagente, a linha vai para o `metrics.md` pelo `aidw.py record`, com os números reais. No Claude Code o
+plugin `aidw-mods` roda o `record` sozinho e soma o consumo do chat principal no `orchestrator-metrics.md`
+([mods.md](mods.md)); sem ele, e no Codex, o orquestrador roda o `record`. Os números **nunca são estimados**. Quando o
+usuário aprova uma entrega, `record --accepted --delivery E1` grava os totais em `delivery-metrics.md` (execuções,
+correções, falhas, tempo, tokens e custo); o custo do chat aparece abaixo, sem ser dividido por entrega.
 
 ### Retomar
 
 `/aidw exit` grava a etapa e o próximo passo (`paused`). Depois, `/aidw go` sem argumento no worktree ou no repositório
 acha a demanda e continua da etapa gravada; `python aidw.py open --demand <id>` faz o mesmo pelo terminal. Em esperas
 longas (o review do time, a QA), feche o chat e retome num novo: a pasta da demanda tem tudo.
+
+No Claude Code, o hook `StopFailure` grava `interruption.json` na pasta da demanda quando a sessão é cortada por cota,
+cobrança ou erro do servidor (hora, sessão, provedor, erro e etapa; nunca o detalhe do erro nem a última mensagem); o
+próximo `demand set` apaga o arquivo. Na retomada, o `demand show` traz `interruption`, os becos sem saída
+(`--dead-end`) e as dúvidas abertas (`--open-question`, fechadas com `--answered`): o orquestrador diz em uma linha que
+a sessão anterior foi cortada e por quê, lê essas listas e não refaz um beco sem saída sem um fato novo
+([demands-and-worktrees.md](demands-and-worktrees.md#estado-da-demanda)). O hook `PreCompact` manda o resumo da
+compactação preservar o id e a pasta da demanda, a etapa, as suas decisões, os becos sem saída, as dúvidas abertas e as
+delegações em andamento (até 1.500 caracteres).
 
 ### Concluir
 

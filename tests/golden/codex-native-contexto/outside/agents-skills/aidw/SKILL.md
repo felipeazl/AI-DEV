@@ -7,6 +7,8 @@ description: "[AiDW] Only inside a demand run by the AiDW orchestrator. The AiDW
 
 # AiDW
 
+> **In Antigravity** (your tools are `invoke_subagent` and `run_command`): this copy is Codex's. Use the `aidw` skill of the AiDW plugin instead, at `<TMP>/antigravity-plugins/aidw/skills/aidw/SKILL.md`; if that file does not exist, tell the user to run `python aidw.py install --profile antigravity` and stop.
+
 User request (may be empty): the text of the message that called this skill, after `$aidw`.
 
 ## 1. Choose the mode
@@ -24,8 +26,9 @@ User request (may be empty): the text of the message that called this skill, aft
 | `refine` | `$aidw refine <card, cards or sprint> [deep]` | Prepares the refinement of future cards: each one explained, checked in the code, ready or not, and the questions. Read-only. |
 | `explain` | `$aidw explain <card(s) or flow> [light]` | Explains a demand or a flow end to end, to understand it or take it over, with the rules and the open questions. Read-only. |
 | `exit` | `$aidw exit` | Leaves orchestrator mode, recording where the demand stopped. |
-| `context` | `$aidw context [list \| use <name> \| create]` | Manages the AiDW work contexts (contexts/<name>, each one a private Git repository) |
-| `knowledge` | `$aidw knowledge [topic]` | Queries the active context's knowledge base |
+| `context` | `$aidw context [list \| use <name> \| create]` | List, activate or create an AiDW work context on request, including $aidw context. |
+| `knowledge` | `$aidw knowledge [topic]` | Answer from the active context knowledge base or update a note on explicit request. |
+| `providers` | `$aidw providers [list \| on <name> \| off <name> \| assign <function> <provider> \| model <function> <family\|auto>] \| updates` | List, turn on or off the CLI providers of Claude Code, choose the provider of each function and its model family, and manage provider updates, including $aidw providers. |
 | `suporte-exemplo` | `$aidw suporte-exemplo <número do chamado>` | Analisa um chamado de suporte de exemplo. |
 
 - **The first word is a mode** of the table (any case): go straight to it; the request is the rest.
@@ -40,18 +43,19 @@ User request (may be empty): the text of the message that called this skill, aft
    7. review the knowledge base or its notes → `kb-review`
    8. what the knowledge base knows about a topic → `knowledge`
    9. the AiDW contexts (list, use, create) → `context`
-   10. a demand that already has code and a bug, a fix or an adjustment → `fix`
-   11. an error, a log, a stack trace or a stuck record → `investigate`
-   12. a question → `ask`
-   13. a card (id or link) or a task to implement → `go`
-   14. anything else (a task to implement) → `go`
+   10. the CLI providers (list, turn on or off) → `providers`
+   11. a demand that already has code and a bug, a fix or an adjustment → `fix`
+   12. an error, a log, a stack trace or a stuck record → `investigate`
+   13. a question → `ask`
+   14. a card (id or link) or a task to implement → `go`
+   15. anything else (a task to implement) → `go`
   Then ask the user with a question in the chat with numbered options: the suggestion first (recommended), then the two next most likely modes, each with a short line from the table; the user may name another mode. The request stays the whole text. Do not start anything before the answer.
 
 ## 2. Start the mode
 
 - **Orchestrator modes** (the ones with a file): read the mode's file, `<TMP>/agents-skills/aidw/modes/<mode>.md`, and follow it with the request. `pr-review` is `go` with the request `pr <request>`.
 - **`exit`:** read its file the same way and follow it; it does not enter orchestrator mode.
-- **Skill modes** (`context`, `knowledge`, `suporte-exemplo`): read `<TMP>/agents-skills/aidw-<name>/SKILL.md` and follow it, with the request. No orchestrator mode.
+- **Skill modes** (`context`, `knowledge`, `providers`, `suporte-exemplo`): read `<TMP>/agents-skills/aidw-<name>/SKILL.md` and follow it, with the request. No orchestrator mode.
 - `$aidw-list` and `$aidw-done` are commands of their own, not modes.
 
 The sections below are the shared instructions of the orchestrator modes; they do not apply to `exit`, a skill mode or the commands of their own.
@@ -72,6 +76,7 @@ The sections below are the shared instructions of the orchestrator modes; they d
 - Test environment: `DEV` by default; `QA` only for a step that cannot be proved there — proposed with the reason, for that case only, never as the new default
 - Explore in: `DEV`, `QA` — every one of them; when they disagree, trust the one with more data and, in a tie, the one closest to production
 - AiDW root: `<ROOT>`
+- Files are UTF-8. In PowerShell, write with `[IO.File]::WriteAllText('<absolute path>', $text)` and read with `Get-Content -Encoding utf8`; never write with `>`, `Out-File` or a `Set-Content` without `-Encoding utf8`.
 - Language: talk to the user in English (`en`). Write demand artifacts' content (plans, reports, reviews, task files) in English (`en`); file names stay in English.
 - This chat may be in any folder: run the AiDW commands by absolute path (`python "<ROOT>/aidw.py" ...`).
 
@@ -79,46 +84,44 @@ The sections below are the shared instructions of the orchestrator modes; they d
 
 The agents are **native Codex sub-agents** installed as roles (`~/.codex/agents/aidw-*.toml`, one per role): spawn them with `spawn_agent`.
 
+The chat orchestrates, designs and reviews; the heavy work goes to the agents, on Codex's own models and in models cheaper than the chat's (never the top family).
+
 - First, run `python "<ROOT>/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]` to resolve the model and reasoning effort for this task.
-- `agent_type`: the base role from *Agents and effort* (e.g. `aidw-coder`); pass `model` and `reasoning_effort` returned by `route` (never invent a model on your own).
+- `method` `inline` (planner, reviewer and QA planning): do it yourself in this chat, following the instructions of that role in `~/.codex/agents/aidw-<role's agent>.toml`. Do not spawn it.
+- Everything runs on Codex's models; `providers` and the second opinion belong to Claude Code: never call another provider's CLI on your own. Inside T3 Code, follow the AiDW T3 profile instead.
+- Set `agent_type` to `route.subagent_type`. When the role accepts overrides, set `model` to `route.model` and pass `route.effort` as `reasoning_effort` only when nonempty. If the role fixes these values, report any mismatch before delegating. Never claim an unverified override took effect.
 - `fork_turns: "none"` (a full-history fork rejects `agent_type`).
-- `task_name`: `<agent>-<label>` (e.g. `aidw-coder-t1-r1`), unique in the demand.
+- `task_name`: `<agent>_<label>` (e.g. `coder_e1_r1`), unique in the demand: Codex only accepts lowercase letters, digits and underscores.
 - `message`: `Task: <task file>. Demand folder: <demand dir>. Worktree: <path>. Finish with the JSON of your OUTPUT section.` plus the MCP choice.
 - Sub-agents inherit your sandbox, rules and MCP servers. The writable folders are this session's folder and its `--add-dir` folders (`python aidw.py open --provider codex --demand <id>` opens the session in the demand's worktree and adds the AiDW root); writing anywhere else asks for the sandbox's approval. Only the agents allowed to edit code may edit it (their definition says so).
 - Wait for the sub-agent to finish. Then record it — this reads the real token usage of the sub-agent session, appends `metrics.md` and prints the `header` and `summary` you must show:
 
 ```
-python "<ROOT>/aidw.py" record --agent <name> [--effort <effort>] --label <label> --demand <demand dir> --state <state> --codex-task <task_name>
+python "<ROOT>/aidw.py" record --agent <name> --model <route.model_id> [--effort <route.effort>] [--executed-model <observed ID>] [--executed-effort <observed effort>] --label <label> --demand <demand dir> --state <state> --codex-task <task_name>
 ```
 
+- For read-only roles run `python "<ROOT>/aidw.py" guard snapshot --worktree <wt> --demand <demand dir>` before and `python "<ROOT>/aidw.py" guard check --worktree <wt> --demand <demand dir>` after delegation. If changed, stop for HUMAN_APPROVAL and show the diff.
 - Code exploration: the `explorer` agent (*Agents and effort*), not this chat and not a generic explorer — it knows *Systems* and the policies, writes `exploration-<topic>.md` in the demand folder (the plan and the tickets reuse it) and answers numbered questions with `file:line`. Ask only what the next step needs; one exploration per topic, reused, not repeated.
 
-### In T3 Code
+## SDD delivery contract
 
-Once per session in T3 Code, **before the first `route`** (if `<State dir>/t3-capabilities.json` does not exist yet, or whenever `route` prints `[action] T3 Code:` for missing capabilities), call `orchestrator_capabilities` (Claude: `mcp__t3-code__orchestrator_capabilities`) and save the JSON to `<State dir>/t3-capabilities.json` so `aidw.py route` sees live cross-provider catalogs (Gemini/Antigravity, Codex, Claude).
+Assume the worker has no chat history. For implementation, identify one approved delivery and its CA/RN IDs,
+the absolute plan or fix-task path, worktree, base revision and output path. Verify the referenced files are
+accessible to the worker. The delivery must specify expected behavior, interfaces, architectural decisions,
+write scope and exclusions, inputs and outputs, invariants, rule precedence and a boundary example with its
+expected result. Name exact verification commands and observable outcomes. Mark irrelevant fields with a reason.
+Use the approved plan directly. The chat owns architectural decisions and resolves conflicts before dispatch.
+Leave local implementation details to the coder.
 
-When `route` picks a provider **different from this chat** and `method` is `t3`:
+On resume, check the current diff and recorded decisions before assigning remaining work. If code contradicts
+the plan, require `implementation_has_open_questions` with the conflicting CA/RN, file and evidence. Resolve
+factual gaps through exploration. Return scope or contract changes for approval before resuming.
 
-1. For read-only roles (`planner`, `explorer`, `researcher`, `reviewer`, `qa`, `documenter`), run `python "<ROOT>/aidw.py" guard snapshot --worktree <wt> --demand <demand dir>` before delegating.
-2. Call `delegate_task` (Claude: `mcp__t3-code__delegate_task`) with:
-   - `target`: `{ providerInstanceId: <route.t3_provider>, model: <route.model_id>, options: { <route.effort_option>: <route.effort> } }`
-   - `role`: `review` (reviewer), `research` (explorer, researcher), `test` (qa) or `general` (planner, coder, documenter)
-   - `isolation`: `shared`, `mode`: `async`
-   - `task`: `You are the AiDW agent <name>. Your standing instructions are in <AiDW root>/.aidw/agents/<name>.md — read that file first and follow it; ignore any orchestrator instructions you may have inherited. Task: <task file>. Demand folder: <demand dir>. Worktree: <wt>. Finish with the JSON of your OUTPUT section.` plus the MCP choice.
-3. When it finishes, run `python "<ROOT>/aidw.py" guard check --worktree <wt> --demand <demand dir>` for read-only roles (if `changed: true`, treat the result as `state: "agent_wrote"` → `HUMAN_APPROVAL` and show the diff). Record with `python "<ROOT>/aidw.py" record --agent <name> --provider <route.provider> --model <route.model_id> --effort <route.effort> --host t3 --t3-task <taskId> --demand <demand dir> --label <label> --state <state>` (never estimate tokens).
-4. On failure (missing JSON, provider error, quota), retry once with a named reason on the next available provider of the profile.
-
-**Demand threads in T3 Code:** In T3 Code (host `t3-code`), a code demand (go, fix, pr-review) runs in its own T3 thread, on worktrees T3 creates (the only ones its diff panel shows). Instead of `worktree create`, run `python "<ROOT>/aidw.py" worktree t3-launch --demand <id> --mode <go|fix|pr-review> --repo <main checkout>` (one `--repo` per repository; `--slug`, `--base`, `--base-for <repo folder>=<base>` and `--pr <n>` as in `worktree create`) and act on its answer: `already_here` — this thread is the demand's: `python "<ROOT>/aidw.py" worktree adopt --demand <id>` (again whenever T3 adds a repository) and continue here; `existing_thread` — the demand already has its thread: give the user that link and stop here; `t3_migrate` — the demand has AiDW worktrees from before: ask the user (even when the current step changes no code) and, on yes, run `python "<ROOT>/aidw.py" worktree t3-migrate --demand <id>` (it backs up the uncommitted changes and frees the branch) and launch its JSON instead; otherwise follow any `[action] T3 Code:` it prints for the context project, call `t3_thread_launch` (Claude: `mcp__t3-code__t3_thread_launch`) with its `launch` JSON (the context project's id in `projectId`), give the user the returned `link` and stop working on the demand in this chat. A repository needed later: ask the user to add it in the thread's T3 panel ("Other repositories…") and rerun `adopt`; if that is impossible, `worktree create` (say it will not show in the panel). Always link every `.md` you create or change by its absolute path: it opens in T3 (the demand folder is a tracked folder of the context project).
-
-### Cross-provider outside T3
-
-When `route` picks another provider and `method` is `executor` (outside T3 Code), run the background executor:
-
-```
-python "<ROOT>/aidw.py" delegate --provider <route.provider> --agent <name> --model <route.model_id> --effort <route.effort> --task <task file> --demand <demand dir> [--worktree <wt>] [--label <label>]
-```
-
-It enforces read-only sandboxing (`--approval-mode plan` on Gemini, `read-only` on Codex, denied edit tools on Claude), runs the worktree guard when `--worktree` is given, and records `metrics.md` automatically.
+Review the actual diff against each assigned criterion, including new files and regression risks. Distinguish
+verified, failed and untested criteria. Check the boundary example and preserved behavior against actual
+evidence. Missing evidence is unverified. A successful build alone cannot prove behavior. For a correction, pass
+the retained finding or failed step, reproduction, expected result and evidence. Recheck the fix and affected
+behavior. For another author's PR, use the PR review workflow without creating a delivery or assigning fixes.
 
 ## Skills
 

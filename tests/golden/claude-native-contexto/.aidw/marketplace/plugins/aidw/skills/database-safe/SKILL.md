@@ -1,6 +1,6 @@
 ---
 name: database-safe
-description: "[AiDW] Only inside a demand run by the AiDW orchestrator. Classify and gate every database operation before it runs — reads only through the allowed validator, every write proposed for human approval with the exact statement, check query and rollback. Use before running any SQL, migration or data change."
+description: "[AiDW] Only inside a demand run by the AiDW orchestrator. Gate SQL execution, database reads, writes and migrations. Use the authorized read validator and require explicit approval for writes. Editing a script alone grants no execution permission."
 user-invocable: false
 ---
 

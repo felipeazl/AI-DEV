@@ -17,6 +17,8 @@ steps:
     for_each: delivery
   - id: board           # readme-<id>.md on the card and one Task per delivery (in parallel with implement)
     agent: documenter
+  # T3: qa is a logical role: plan/manual run in the current chat; data/automated route to QA.
+  # Mixed flows combine them; the chat validates evidence. Native routing is unchanged.
   - id: test_plan       # test-script-<id>.md and the test data (in parallel with implement)
     agent: qa
   - id: review          # quality, bugs and security in one pass; the findings go to the user every round

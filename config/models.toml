@@ -39,7 +39,7 @@ tiers = { top = "sol", mid = "terra", fast = "luna" }
 chat_only = ["astra"]
 
 [providers.gemini]
-label = "Gemini"
+label = "Antigravity"
 t3_provider = "antigravity"
 effort_option = "thought_level"
 tiers = { top = "carbon", mid = "neon", fast = "hydrogen" }
@@ -87,17 +87,12 @@ tiers = []
 efforts = ["low", "medium", "high", "xhigh", "max"]
 
 # --- Codex (Codex CLI, ChatGPT account login) ------------------------------------------------
-# Only the models enabled for the account's plan count; `doctor` checks them in
-# ~/.codex/models_cache.json. On 2026-09-25 the account had gpt-6-luna, gpt-5.6-terra,
-# gpt-5.6-luna and gpt-5.5 — gpt-6-sol was not enabled, so the top tier falls back to gpt-6-luna.
-# Three steps, as on Claude: top (Opus) gpt-6-sol/gpt-6-luna, mid (Sonnet) gpt-5.6-terra, fast (Haiku)
-# gpt-5.6-luna (decision, 2026-09-30).
-
-[models.gpt-6-sol]
+# Offline defaults. Authenticated catalogs resolve the newest version of each family.
+[models.gpt-6-2-sol]
 name = "GPT Sol"
 label = "gpt-sol"
 provider = "codex"
-model_id = "gpt-6-sol"
+model_id = "gpt-6.2-sol"
 tiers = ["top"]
 efforts = ["low", "medium", "high", "xhigh", "max"]
 
@@ -106,7 +101,24 @@ name = "GPT Luna"
 label = "gpt-luna"
 provider = "codex"
 model_id = "gpt-6-luna"
-tiers = ["top"]
+tiers = ["fast"]
+efforts = ["low", "medium", "high", "xhigh", "max"]
+
+[models.gpt-6-1-terra]
+name = "GPT Terra"
+label = "gpt-terra"
+provider = "codex"
+model_id = "gpt-6.1-terra"
+tiers = ["mid"]
+efforts = ["low", "medium", "high", "xhigh", "max"]
+
+# Older explicit pins remain valid without changing automatic tier selection.
+[models.gpt-6-sol]
+name = "GPT Sol"
+label = "gpt-sol"
+provider = "codex"
+model_id = "gpt-6-sol"
+tiers = []
 efforts = ["low", "medium", "high", "xhigh", "max"]
 
 [models.gpt-5-6-terra]
@@ -114,7 +126,7 @@ name = "GPT Terra"
 label = "gpt-terra"
 provider = "codex"
 model_id = "gpt-5.6-terra"
-tiers = ["mid"]
+tiers = []
 efforts = ["low", "medium", "high", "xhigh", "max"]
 
 [models.gpt-5-6-luna]
@@ -122,5 +134,5 @@ name = "GPT Luna"
 label = "gpt-luna"
 provider = "codex"
 model_id = "gpt-5.6-luna"
-tiers = ["fast"]
+tiers = []
 efforts = ["low", "medium", "high", "xhigh", "max"]

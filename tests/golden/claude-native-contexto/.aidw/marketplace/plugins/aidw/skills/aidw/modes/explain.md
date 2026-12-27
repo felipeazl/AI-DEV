@@ -17,6 +17,7 @@ After a conversation compaction, reread `<ROOT>/.aidw/marketplace/plugins/aidw/s
 
 1. Run `python "<ROOT>/aidw.py" project detect --json` (current folder) and `python "<ROOT>/aidw.py" demand list --active --json`. Once the demand is chosen, `session bind --demand <id>` (`demand set` already binds the demand it writes).
 2. **Which demand:** the id this call gives (above). An active demand of this mode that matches the request (`demand list --active`) is resumed instead of opening another.
+**Every resume:** run `python "<ROOT>/aidw.py" demand show <id>` before working. Follow `workspace.action` for this session, even when the model changed. With no workspace, do not adapt a closed demand. Native hosts must open the listed folders through their own folder controls, reuse existing worktrees and ignore old T3 links. On T3, use the returned thread or project and adopt the T3 worktrees. Ask before migration. Never launch a duplicate thread or move edits automatically. Do not create worktrees for planning alone.
 3. **Resume:** if the demand already has `demand.json`, do not start over: read only what its folder already has (the summary, the newest report, `learnings-<id>.md`) and continue from the recorded step; what an exploration already answered does not go back to the explorer.
 4. **New:** `python "<ROOT>/aidw.py" demand set <id> --status active --step UNDERSTAND --title "<title>"` and follow the steps (*STEPS*).
 
@@ -78,7 +79,8 @@ question about one point of the code is `/aidw ask`; say so and go on only if th
    questions to aidw:researcher (`research-<topic>.md`, routed with `route --role researcher`; `research_complete`
    → `ANSWER`). A missing `state` is a failed result: delegate once more asking only for the missing JSON.
 3. **Answer** (`ANSWER`) — write `explain-<topic>.md` per card or flow (format below) and, with more than one, a short
-   index `explain-<id>.md` (one line per topic, and a `## Who answers` section with the question ids per person). In chat: *In one sentence*, the
+   index `explain-<id>.md` (one line per topic, and a `## Who answers` section with the question ids per person —
+   no heading with the words "questions" or "doubts", which the panel would count twice). In chat: *In one sentence*, the
    flow in up to ~8 numbered lines, *To take it over* when there is work done, the questions grouped by who answers,
    and the paths. **Offer** to publish a card's questions as a comment on it (a locked action: only with the user's OK,
    with the text they approved). The demand stays in `ANSWER` with status `active` while the user asks follow-ups; it
@@ -158,15 +160,19 @@ confirm it; never in the sections above>
 summary-<topic>.md · exploration-<topic>.md · <knowledge notes>
 ```
 
+When the subject involves two or more services, `## Systems and contracts` carries **one** Mermaid diagram (flow or
+sequence, up to ~12 nodes, real names); leave it out when only one component is in play. An HTML page only when the
+user asks.
+
 The questions follow the rules of the survey's: one per item ending in `?`, in business language for product (a
 technical one for the Tech Lead or the author may name the system), with options and your recommendation when there
 are clear paths, grouped by theme, numbered `D1`… in document order, the ones that block first. Do not ask what the
-code already answered. Keep `## Open questions`, the `D<n>` items and `*For:*` as they are.
+code already answered. The AiDW panel reads `## Open questions`, the `D<n>` items and `*For:*`; keep them as they are.
 
 # SHOWING RESULTS
 
 Open each agent result with its `header` (`## <Agent> - <model> <Effort>`) **verbatim** and the `summary` line right
-below it — as printed by `aidw.py record`; never rename, hide or merge them. Say which step you are in
+below it — as printed by `aidw.py record` or the mod; never rename, hide or merge them. Say which step you are in
 whenever you stop for the user.
 
 # RULES
@@ -188,6 +194,8 @@ whenever you stop for the user.
 ## Agents and effort
 
 Before **every** delegation, run `python "<ROOT>/aidw.py" route --role <role> --demand <demand dir> [--delivery E1] [--round N]` — it computes the complexity level from the delivery's *Complexity* block, applies the local execution profile and floor, resolves the provider's newest model for the tier and saves the decision to `routes.json`.
+
+This table shows native defaults. T3 workers use the model `route` selects for each function (OpenCode by default), moving within the model's efforts after consecutive failures on the same delivery via `route`. Inline tasks keep the chat settings.
 
 | Agent | Role | Light | Standard | Complex | Floor |
 |---|---|---|---|---|---|

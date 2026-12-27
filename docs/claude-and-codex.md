@@ -1,66 +1,81 @@
 # Providers & T3 Code (T3 Code, Claude Code, Codex, Gemini, Antigravity)
 
 AiDW is a multi-provider workflow supporting **T3 Code** (cross-provider orchestration and per-demand diff panel),
-**Claude Code**, **Codex CLI**, **Gemini CLI**, and **Antigravity** (plus CLI adapters outside T3).
+**Claude Code**, **Codex CLI** and **Antigravity** (plus CLI adapters outside T3).
 
 > **What each environment provides.** **Claude Code** runs the `aidw` plugin with native hooks, permission rules
 > (`~/.claude/settings.json`), and `/aidw diff`. **T3 Code** adds cross-provider routing (`delegate_task`) across
 > Claude, Codex, and Gemini/Antigravity, with a dedicated thread and diff panel per demand. On **Codex CLI** (`install
-> --provider codex`) and **Gemini CLI** (`install --provider gemini`), AiDW installs agents, skills/modes, and extension
-> wiring — permissions and sandboxing stay with each CLI. **Antigravity** discovers the skills installed in
-> `~/.agents/skills/aidw-*` and maps to the `gemini` provider (`provider_instance_id: "antigravity"`) inside T3 Code.
+> --provider codex`) and **Antigravity** (`install --provider antigravity`, a plugin read by the app and by `agy`), AiDW
+> installs its agents and skills — permissions and sandboxing stay with each tool. Inside T3 Code, Antigravity is the
+> `gemini` provider (`provider_instance_id: "antigravity"`).
+
+## Host routing
+
+In T3 the chat plans, reviews, defines QA criteria and guides manual testing. The same functions, active providers and chosen models as the panel apply, with the model coming from the provider's capabilities; planner, reviewer and QA planning stay inline. With only OpenCode on and nothing chosen, delegated work uses DeepSeek Flash through OpenCode Go at `variant=high`, moving to `variant=max` after 2 consecutive failures when the catalog offers it (otherwise it stays on High with a warning). A disabled provider or one missing from capabilities stops the route with its name.
+
+In Codex and Antigravity the host chat plans, designs and reviews. They use only their own models: planner, reviewer and QA planning stay inline, every delegated role is capped at `mid` (never the chat's top family), and complexity raises the effort. The coder runs `fast`/`mid`/`mid` with efforts `medium`/`high`/`xhigh` — Luna/Terra on Codex and Helium on Antigravity, clamped to what the model accepts. The chat orchestrates, designs and reviews; the heavy work goes to the agents, in models cheaper than the chat's.
+
+On Claude Code the chat orchestrates. Three CLI providers can be turned on for the machine with `/aidw providers` (or `python aidw.py providers on <name>`, or the Providers panel):
+
+- **OpenCode** runs the explorer, coder, documenter and the QA's test data and automated tests, on DeepSeek Flash High (Max after 2 consecutive failures of the role on the same delivery). With it on, the chat also keeps planning, review and QA planning inline. Each accepted delivery has its usage and cost in `delivery-metrics.md` (`record --accepted --delivery E1`).
+- **Codex** gives the reviewer a second opinion on standard and complex deliveries: once per delivery, first round, read-only, in parallel with the review.
+- **Antigravity** does the researcher's web research, read-only (`agy`).
+
+With OpenCode off, the planner, reviewer and the other roles run as native Claude agents; Codex and Antigravity still take their roles when on, and without Antigravity the researcher runs on a cheaper Claude model. A change applies to every Claude Code chat on the machine at the next delegation, and what is already running finishes normally. Quotas of the active providers are in `providers --usage` and in the Providers panel ([commands.md](commands.md#providers-in-claude-code)).
+
+Each function chooses its provider with `python aidw.py providers assign <function> <provider>` (a CLI provider is turned on in the same command); `providers --json` lists each function's effective provider and options:
+
+| Function | Role | Options | Default |
+|---|---|---|---|
+| `explore` | explorer | `claude`, `opencode`, `codex`, `antigravity` | `opencode` |
+| `code` | coder | `claude`, `opencode`, `codex` | `opencode` |
+| `docs` | documenter | `claude`, `opencode`, `codex` | `opencode` |
+| `tests` | QA with `--qa-task data\|automated` | `claude`, `opencode`, `codex` | `opencode` |
+| `research` | researcher | `claude`, `antigravity` | `antigravity` |
+| `second_opinion` | reviewer with `--second-opinion` | `none`, `codex`, `antigravity` | `codex` |
+
+A saved choice falls back to `claude` (`none` for `second_opinion`) while its provider is off, blocked or excluded with `--without`, and applies again when turned back on. Each function also has a model family (`python aidw.py providers model <function> <family|auto>`): `auto` keeps today's rules; a chosen family replaces the tier's family on the effective provider and keeps the effort (clamped to the model's efforts). Prompt text and the details are in [commands.md](commands.md#providers-in-claude-code).
+
 
 ## Comparison
 
-| | Claude Code | Gemini CLI / Antigravity | Codex |
+| | Claude Code | Antigravity | Codex |
 |---|---|---|---|
-| What `install` delivers | `aidw` plugin (7 base agents, skills, modes, hooks), `~/.claude/settings.json` rules | `~/.gemini/extensions/aidw/` extension (Gemini CLI: `gemini-extension.json`, `GEMINI.md`, 7 subagents, modes, skills, references); Antigravity reads `~/.agents/skills/aidw-*` | **only** 7 `aidw-*` agents (`~/.codex/agents/aidw-<name>.toml`) and `aidw-*` skills (`~/.agents/skills`) |
-| Calling the orchestrator | `/aidw <mode or text>`, `/aidw:list`, `/aidw:done` | `GEMINI.md` + `/aidw` mode instructions (Gemini CLI) / `aidw*` skills (Antigravity) | `$aidw <mode or text>`, `$aidw-list`, `$aidw-done` |
-| User commands | only the 3 above in `/` menu (`knowledge`, `context`, and agent skills hidden) | extension modes and skills | every `$aidw-*` skill shows up (Codex does not hide skills) |
-| Agents | 7 base agents `aidw:<name>` (model and effort routed per delegation) | 7 base agents `aidw-<name>` | 7 base agents `aidw-<name>` (`model` and `model_reasoning_effort` per TOML) |
-| Models | aliases `opus`, `sonnet`, `haiku` (newest per family) | `carbon`, `neon`, `hydrogen` family ruler from cache/T3 | `sol`, `terra`, `luna` from `~/.codex/models_cache.json` / T3 |
+| What `install` delivers | `aidw` plugin (7 base agents, skills, modes, hooks), `~/.claude/settings.json` rules | the `aidw` plugin in `~/.gemini/config/plugins/aidw/`: 5 subagents, the `aidw` skill (modes, references, and the planner and reviewer instructions for the chat), `aidw-*` skills and MCP servers | **only** 7 `aidw-*` agents (`~/.codex/agents/aidw-<name>.toml`) and `aidw-*` skills (`~/.agents/skills`) |
+| Calling the orchestrator | `/aidw <mode or text>`, `/aidw:list`, `/aidw:done` | `/aidw <mode or text>`, `/aidw-list`, `/aidw-done` | `$aidw <mode or text>`, `$aidw-list`, `$aidw-done` |
+| User commands | only the 3 above in `/` menu (`knowledge`, `context`, and agent skills hidden) | the plugin's `aidw*` skills | every `$aidw-*` skill shows up (Codex does not hide skills) |
+| Agents | 7 base agents `aidw:<name>` (model and effort routed per delegation) | 5 subagents `aidw-<name>`; the chat plans and reviews | 7 base agents `aidw-<name>` (`model` and `model_reasoning_effort` per TOML) |
+| Models | aliases `opus`, `sonnet`, `haiku`, `fable` (newest per family; a family can be chosen per function) | Gemini families from `agy models`; the exact model goes in each `invoke_subagent`, delegated roles capped at `mid` | `terra`, `luna` from `~/.codex/models_cache.json` (delegated roles capped at `mid`, never `sol`/`astra`) |
 | Workflows (`development`, `pr-review`, `survey`), QA, review | ✅ | ✅ (via modes & skills) | ✅ (via skills) |
 | Open and resume a demand | ✅ | ✅ | ✅ |
 | A worktree per demand (also `--pr`) | ✅ | ✅ | ✅ (sandbox asks approval on `worktree create`) |
-| AiDW permission rules (`~/.claude/settings.json`) | ✅ | — (`--approval-mode plan` for read-only) | — (Codex sandbox and approvals) |
+| AiDW permission rules (`~/.claude/settings.json`) | ✅ | — (`--settings` denies `write_file(*)` and `command(*)` for read-only roles) | — (Codex sandbox and approvals) |
 | Guard: read-only worktree & `AIDW-TEST` | ✅ plugin hooks + `aidw.py guard` | ✅ `aidw.py guard` on cross-provider runs | ✅ `aidw.py guard` on cross-provider runs |
 | MCP and tools limited per agent | ✅ subagent `tools`/`disallowedTools` | — (`~/.gemini` config) | — (`~/.codex/config.toml`) |
-| Metrics (`metrics.md`) | ✅ `aidw.py record` | ✅ `aidw.py record` (via T3 / executor) | ✅ `aidw.py record --codex-task` |
+| Metrics (`metrics.md`) | ✅ `aidw.py record` | ✅ `aidw.py record` (no tokens: Antigravity does not report them) | ✅ `aidw.py record --codex-task` |
+| Mods: strip and panels, automatic metrics, `routes.json` locks, secret filter | ✅ `aidw-mods` ([mods.md](mods.md)) | — | — |
 | Moving the chat to the worktree (`/aidw diff`) | ✅ | — (T3 Code diff panel when in T3) | — (`python aidw.py open --provider codex --demand <id>`, or T3 diff panel) |
 
-## Cross-provider execution (inside T3 Code vs outside T3)
-
-`aidw.py route` decides the provider, model, effort and method (`native`, `t3`, or `executor`) before every delegation:
-
-- **Same provider as chat (`native`):** runs as the CLI's native subagent (`Agent` on Claude with `model`/`effort`
-  parameters, `spawn_agent` on Codex, subagent on Gemini), and the orchestrator records `metrics.md` with `aidw.py record`.
-- **Another provider inside T3 Code (`t3`):**
-  1. The `SessionStart` hook runs `aidw.py host` (detecting `t3-code` on `startup`, or on `compact`/`resume` only when in orchestrator mode).
-  2. `orchestrator_capabilities` is cached to `state/t3-capabilities.json`, which `aidw.py models` and `aidw.py route` read automatically.
-  3. For read-only roles (`explorer`, `researcher`, `planner`, `reviewer`, `qa`, `documenter`), the orchestrator takes `aidw.py guard snapshot` before `delegate_task` and runs `aidw.py guard check` after — if modified, it returns `state: "agent_wrote"` (`HUMAN_APPROVAL`).
-  4. `aidw.py record --host t3 --t3-task <id> --provider <p>` records the delegation in `metrics.md`.
-  5. A code demand runs in its own T3 thread, on worktrees T3 creates (`worktree t3-launch` / `adopt`; see
-     [Demands and worktrees](demands-and-worktrees.md#t3-code-one-thread-per-demand)).
-- **Another provider outside T3 Code (`executor`):**
-  The orchestrator runs `aidw.py delegate --provider <claude|codex|gemini> --worktree <wt> ...`. Uniform provider
-  adapters execute `claude -p --disallowedTools ...`, `codex exec -s read-only`, or `gemini -p --approval-mode plan`,
-  running `aidw.py guard` automatically for read-only roles and recording `metrics.md`.
-
-### Using Gemini CLI and Antigravity
+### Using Antigravity
 
 ```powershell
-python aidw.py install --provider gemini
+python aidw.py install --provider antigravity
 ```
 
-This installs the AiDW extension for Gemini CLI into `~/.gemini/extensions/aidw/` (`gemini-extension.json`, `GEMINI.md`,
-the 7 base agents, modes, skills, and references). `aidw.py uninstall --provider gemini` cleanly removes only what
-`install` added.
+This installs the AiDW plugin into `~/.gemini/config/plugins/aidw/`, read by the Antigravity app and by `agy`. The older
+Gemini CLI extension (`~/.gemini/extensions/aidw/`), which Antigravity never read, is no longer generated and is removed
+by this install. `aidw.py uninstall --provider antigravity` removes only what `install` added.
 
-For **Antigravity**:
-- Inside **T3 Code**, Antigravity is exposed as `provider_instance_id: "antigravity"` and routed by `aidw.py route`
-  under the `gemini` provider (`carbon` / `neon` / `hydrogen` model ruler).
-- Standalone **Antigravity** automatically discovers the skills in `~/.agents/skills/aidw-*` installed by
-  `python aidw.py install --provider codex` (all generated with valid quoted YAML frontmatter).
+- Inside **T3 Code**, Antigravity can be the chat; delegated work uses the provider and model selected for each
+  function, as in Claude Code.
+- Standalone, everything runs on Antigravity's own models and subagents.
+- Antigravity loads only the first 24,000 bytes of a skill, so the systems, the policies and the context's rules sit in
+  `skills/aidw/reference/context-rules.md`, which the `aidw` skill tells the chat to read first.
+- Antigravity also lists the skills installed for Codex in `~/.agents/skills/aidw-*`. Codex's `aidw` skill sends an
+  Antigravity chat to the plugin.
+- Turned on as a provider in Claude Code, **Antigravity** runs the researcher on `agy` read-only: write and terminal
+  are denied.
 
 ## Using AiDW on Codex
 
@@ -82,12 +97,29 @@ python aidw.py open --provider codex --demand 1234   # the session in the demand
 - **Metrics:** the orchestrator runs `aidw.py record --codex-task <task_name>`, which reads the sub-agent session's
   real token usage.
 
+### Native Antigravity catalog
+
+Check a native route with `python aidw.py route --host antigravity --role coder --no-save --json`.
+Explicit Gemini capabilities take precedence. AiDW then checks `~/.gemini/models_cache.json`,
+the comma-separated `AIDW_GEMINI_MODELS` list and, for the default profile, `agy models`.
+With a custom `GEMINI_HOME`, supply that profile's catalog.
+
+When Antigravity lists effort variants, the route uses the full ID advertised by the CLI,
+such as `gemini-4-hydrogen-high`. T3 still passes the model and `thought_level` separately.
+`install --provider gemini` uses each role's standard route. Installation stops before writing
+if the catalog or a required family is unavailable. Check `agy models` and `[models.gemini]`.
+
 ### Agents and effort
 
 `install` generates only the **7 base agents** (`~/.codex/agents/aidw-<name>.toml` on Codex, `aidw:<name>` on Claude,
-`aidw-<name>` on Gemini). Each Codex TOML pins the tier equivalent from `config/models.toml` and default effort, while
-`aidw.py route` supplies the resolved `model` and `effort` dynamically per delegation when running inside Claude,
-T3 Code, or the CLI executor.
+`aidw-<name>` on Gemini). Codex writes role defaults at installation time.
+Installation reads `~/.codex/models_cache.json` and uses the local catalog when the cache is missing.
+Each role uses the context's `standard` route, including its floor and supported efforts.
+An explicit Codex model on the agent takes precedence. If the cache lacks a required family,
+installation stops before writing agents.
+`aidw.py route` computes the choice for each task. If the host fixes model and effort by role,
+a different route cannot guarantee an override. Preview changes with `install --provider codex --dry-run`
+and reinstall after catalog or configuration changes.
 
 ### Old installs
 
@@ -101,14 +133,8 @@ three (in `hooks.json`, only AiDW's groups), and `doctor` warns if any is left.
     orchestrator runs `aidw.py record` after each delegation.
   - **Codex:** `spawn_agent` with the base role (`aidw-<name>`), requiring `multi_agent_v2`; the orchestrator runs
     `aidw.py record --codex-task`.
-  - **Gemini CLI:** native subagent defined in `~/.gemini/extensions/aidw/agents/`.
-
-## Executor mode (`executor`)
-
-When a role uses another provider outside T3 Code, AiDW runs `aidw.py delegate --provider <claude|codex|gemini>` with a
-uniform adapter per provider (`run_cli_adapter` / `ADAPTERS`). Each adapter enforces read-only boundaries on
-read-only roles (`--disallowedTools` on Claude, `-s read-only` on Codex, `--approval-mode plan` on Gemini), runs
-`aidw.py guard` around `--worktree`, parses structured JSON output, and records `metrics.md`.
+  - **Antigravity:** `invoke_subagent` with `TypeName` = `route.subagent_type` (`aidw-<name>`) and `Model` =
+    `route.subagent_model`; the orchestrator runs `aidw.py record` without tokens.
 
 ## Browser
 
@@ -139,9 +165,11 @@ None of this is versioned.
 | `.aidw/marketplace/plugins/aidw/` | `install` | The plugin: 7 base agents, skills, the entry `skills/aidw` (router + `modes/`) and `list`, references, hooks (including `SessionStart` T3 host hook) |
 | `.aidw/install-manifest.json` | `install` | What install added in Claude, Codex and Gemini (so `uninstall` removes only that) |
 | `~/.claude/settings.json` (merge) | `install` | `deny`/`ask`/`allow` rules, allowed folders and `env`, only AiDW's items |
-| `~/.gemini/extensions/aidw/` | `install --provider gemini` | Gemini CLI extension (`gemini-extension.json`, `GEMINI.md`, 7 agents, modes, skills, references) |
+| `~/.gemini/config/plugins/aidw/` | `install --provider antigravity` | Antigravity plugin (`plugin.json`, `mcp_config.json`, 5 agents, skills; modes, references and the planner and reviewer instructions inside `skills/aidw`) |
 | `~/.codex/agents/aidw-*.toml`, `~/.agents/skills/aidw-*` | `install --provider codex` | 7 base agents and skills — and only that |
 | `state/worktrees.json`, `state/sessions.json`, `state/t3-capabilities.json`, `<demand>/routes.json` | commands and hooks | Worktree registry, orchestrator-mode sessions, cached T3 capabilities, and per-delegation routing decisions |
 
 Guarantees: everything is validated before writing; with no change, nothing is written; only files generated by AiDW
 are removed; a generated file edited by hand stops `install` (unless `--force`).
+
+Existing destinations without a manifest entry block installation even when identical. `--force` overwrites modified or untracked destinations and registers them for removal by `uninstall` if unchanged. Back up manual files first. An invalid manifest or a link in a destination path blocks installation even with `--force`.

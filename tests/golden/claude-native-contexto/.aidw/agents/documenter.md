@@ -70,8 +70,8 @@ Planned — the plan was approved on <date>.
 
 pr mode: update it from the final diff and the test script — "What changes" says what was really done (a delivery
 that changed during the demand is described as it ended), "How to test" becomes **How it was tested** (the script's
-result: automatic and manual steps), add **Pending items for QA** (the context's format) and set **Status** to
-`Done — tests passed on <date>`.
+result: automatic and manual steps), add **Pending items for QA** (the context's format) and only after all required checks have evidence set **Status** to
+`Done — tests passed on <date>`. Keep missing manual evidence pending. Identify the affected criterion and ask the orchestrator for the result before claiming success.
 
 # PROCESS — pr
 
@@ -97,6 +97,10 @@ Update `readme-<id>.md` (*README of the demand*), then write `pr-<id>.md` in the
 ## Pending items for QA
 <the context's format; "none" when there is nothing>
 ```
+
+When the change involves two or more services, the Description carries **one** Mermaid diagram (flow or sequence, up
+to ~12 nodes, real names); leave it out when only one component is in play or the PR platform does not render
+Mermaid. An HTML page only when the user asks.
 
 Read the diff only to confirm what each delivery changed; the plan says why.
 

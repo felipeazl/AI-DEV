@@ -86,9 +86,14 @@ código (go, fix, pr-review) roda numa thread própria:
 - **Adotar:** na nova thread, `worktree adopt` registra as worktrees do T3 (layout `t3`), cria as junctions e grava o
   `demand.json`. Um repositório com outra base é reapontado enquanto está limpo. No pr-review, a PR entra como
   alterações pendentes em `review/pr-<n>` (commit e push bloqueados); com conflito, vale o worktree destacado da PR.
-- **Demandas de antes:** `worktree t3-migrate` guarda as alterações não commitadas e os arquivos não rastreados de cada
-  worktree antigo em `state/migrations/<id>/` (mantido, nunca apagado sozinho), libera a branch e devolve o
-  lançamento; o `adopt` restaura, confere que os mesmos arquivos mudaram e só então remove o worktree antigo.
+- **Migração de worktrees existentes.** `worktree t3-migrate` guarda as alterações sem commit e os arquivos não
+  rastreados em `state/migrations/<id>/`, libera a branch e devolve as instruções de abertura. Antes de remover cada
+  worktree antigo, `adopt` confere o índice do Git e os arquivos em disco nos dois worktrees.
+  O backup guarda separadamente o que entrou no índice com `git add` (`staged.patch`) e as edições posteriores
+  (`changes.patch`). Assim, um mesmo arquivo pode ter versões diferentes no índice e em disco. Resolva conflitos
+  e entradas de `git add -N` antes de migrar. Evite editar os worktrees durante a migração.
+  Se a verificação falhar, mantenha os dois worktrees e o backup. Revise as diferenças antes de retomar.
+  Backups antigos sem a verificação separada do índice exigem revisão manual. O AiDW não apaga backups automaticamente.
 - **Remoção:** `worktree remove` tira primeiro as junctions, depois o worktree e por fim as pastas vazias da tarefa.
 
 Recomendado: aponte o *Worktree location* do T3 para a raiz de worktrees do AiDW, para as junctions de
@@ -167,8 +172,20 @@ python aidw.py worktree create --repo C:\Repos\App --demand us-1234 --pr 5678
 python aidw.py demand list --active
 python aidw.py demand show us-1234
 python aidw.py demand set us-1234 --step REVIEW --status paused --note "esperando o QA"
+python aidw.py demand set us-1234 --dead-end "tentei X: falhou porque Y" --open-question "confirmar Z com o time"
 ```
 
 O `demand.json` guarda a etapa, o status (`active`, `paused`, `done`, `dropped`), o título, o resumo, a nota (onde parou), os
-repositórios com as PRs, as Tasks, o laço de correção, as etapas de fora e o histórico das etapas. É o que permite fechar o chat e voltar depois. Todas as opções do
+repositórios com as PRs, as Tasks, o laço de correção, as etapas de fora, os becos sem saída, as dúvidas abertas e o histórico das etapas. É o que permite fechar o chat e voltar depois. Todas as opções do
 `demand set`: [commands.md](commands.md#dia-a-dia).
+
+Os becos sem saída (`--dead-end`) e as dúvidas abertas (`--open-question`, fechadas com `--answered`) são listas de
+`{"text", "at"}`, cada texto com até 300 caracteres e as 20 mais recentes, sem duplicar; `demand show` devolve
+`dead_ends` e `open_questions`. O orquestrador registra um beco sem saída quando descarta um caminho e uma dúvida
+quando ela fica para depois.
+
+O `interruption.json`, ao lado do `demand.json`, é gravado pelo hook `StopFailure` quando uma sessão do Claude Code em
+modo orquestrador é cortada por cota, cobrança ou erro do servidor (`at`, `session`, `provider`, `error`, `step`; nunca o
+detalhe do erro nem a última mensagem). O `demand show` o devolve em `interruption`; um `demand set` bem-sucedido apaga
+o arquivo. Na retomada, o orquestrador diz que a sessão anterior foi cortada e por quê e usa as duas listas, sem refazer
+um beco sem saída sem um fato novo ([workflow.md](workflow.md#retomar)).

@@ -52,8 +52,10 @@ Toda seção é opcional, menos a identificação. Num relance:
 | [`[worktree]`](#worktree) | prefixo da branch e as pastas ligadas em cada worktree |
 | [`[environments]`](#ambientes) | ordem dos ambientes, onde os testes rodam, onde o explorador lê |
 | [`[permissions]`](#permissões) | o que roda sem perguntar, o que sempre pergunta, o que é bloqueado |
-| [`[systems.<chave>]`](#sistemas) | cada sistema: repositórios, stack, comandos de build e teste, dependências |
+| [`[execution]`](#provedores) | quais provedores de CLI do Claude Code o contexto permite |
+| [`[systems.<chave>]`](#sistemas) | cada sistema: repositórios, stack, comandos de build, teste, execução e verificação, dependências |
 | [`[workflows]`](#workflows-por-tipo-de-card) | qual workflow cada tipo de card usa, e as [etapas de fora](#etapas-de-fora) |
+| [`[mods]`](#painéis) | desliga os painéis |
 | [`[agents.<papel>]`](#o-que-cada-agente-recebe) | o que cada agente sempre lê, lê sob demanda, pode ou não pode usar |
 | [`[knowledge]`](#base-de-conhecimento) | a pasta da base de conhecimento |
 | [`[upstream.<nome>]`](#upstream) | um repositório de fora que o contexto resume, para saber quando ele mudou |
@@ -135,6 +137,16 @@ deny = []                                    # bloqueados sempre
 - Precedência: **deny > ask > allow**.
 - O `git_ask` gera as regras para `git <sub>` e `git -C <pasta> <sub>`, no Bash e no PowerShell.
 - A sintaxe é a do Claude Code e as regras valem no Claude Code. O Codex mantém as próprias permissões e regras de sandbox.
+- O `install` também libera sem pergunta os comandos de rotina do `aidw.py` (inclusive `delegate`); o que continua pedindo está em [security.md](security.md#o-que-o-install-libera-sem-pergunta).
+
+### Provedores
+
+```toml
+[execution]
+providers = ["claude", "opencode", "codex", "antigravity"]   # padrão: todos
+```
+
+Restringe quais provedores de CLI podem ser ligados no Claude Code ([commands.md](commands.md#provedores-no-claude-code)). Um provedor fora da lista aparece como bloqueado em `providers` e no painel Provedores, não pode ser ligado e não é usado pelo `route`; `claude` está sempre ligado. Os nomes são públicos: `claude`, `opencode`, `codex` e `antigravity`.
 
 ### Sistemas
 
@@ -146,6 +158,8 @@ stack = ".NET 8, Clean Architecture"
 depends_on = ["clientes-api"]                # o plano inspeciona esses contratos antes de planejar
 build = "dotnet build '<repo>' -v q -clp:ErrorsOnly"
 test = "dotnet test '<repo>' -v q --nologo"
+run = "dotnet run --project '<repo>/Api'"    # inicia a aplicação localmente
+verify = "python '<repo>/scripts/verificar.py'"   # prova a mudança de ponta a ponta
 worktree_link = ["../Compartilhado"]         # pastas vizinhas que o código alcança por caminho relativo
 notes = [
     "Fatos verificados que todo agente precisa sempre que mexe no sistema: ordem de build, bloqueios de ambiente.",
@@ -155,11 +169,35 @@ notes = [
 - `<repo>` é trocado pelo worktree da demanda.
 - **Comandos de build e teste prontos e com saída filtrada** estão entre as maiores economias: o agente não procura
   ferramenta de build nem lê mil linhas de log.
+- `run` inicia a aplicação localmente; `verify` é o comando que prova a mudança de ponta a ponta: **um comando, termina
+  sozinho, sai com 0 só se passou, saída curta, não toca produção nem dado real e compara com uma referência
+  confiável**. Os dois são opcionais e aparecem como `Run:` e `Verify:` na seção *Systems* do prompt; sem eles nada muda.
+- Com `Verify`, o Dev roda o comando depois do build e dos testes, antes de entregar; se falhar, corrige o código e
+  nunca enfraquece a referência (referência errada → `implementation_has_open_questions`). O resultado vai em
+  `validation.verify` (`passed | failed | skipped`; campo opcional, `skipped` exige motivo em `notes` e `failed` recusa
+  o `implementation_complete`). O revisor recebe esse resultado na tarefa, trata mudança na referência como ponto de
+  atenção e `skipped` sem motivo aceitável como achado ([agents.md](agents.md#o-que-cada-um-faz)).
 - O `depends_on` precisa citar outras chaves de `[systems]`; senão o `install` avisa.
 - `worktree_link`: veja [pastas vizinhas](demands-and-worktrees.md#pastas-vizinhas-worktree_link).
 - `notes` ficam para o que **todo** agente precisa sempre que mexe no sistema. Como o sistema funciona, contratos e
   armadilhas do código vão para a [base de conhecimento](#base-de-conhecimento), que o agente lê quando o sistema entra
   na tarefa.
+
+### Modelos do produto, do desenho e da segurança
+
+O contexto (ou o próprio repositório do produto) pode guardar três documentos que dizem o que o código não diz sozinho:
+`PRODUCT.md` (para quem é, o que resolve, o que deliberadamente não faz, o que não pode quebrar), `DESIGN.md` (padrões
+e escolhas em vigor com o porquê, onde fica cada coisa, o que evitar) e `SECURITY.md` (quem acessa e de onde, dados
+sensíveis, ameaças reais, o que não é ameaça ali e controles que já existem, com linhas numeradas `S1`, `S2`…).
+
+- **Onde ficam:** em `docs/` do repositório do produto, quando o time versiona ali; senão em
+  `shared/<chave-do-sistema>/` do contexto. Havendo os dois, vale o do produto.
+- **De onde vêm:** o `/aidw context create` os gera a partir das respostas sobre usuários, ataques e limites do produto,
+  usando os modelos de `orchestrator/templates/`; só entra fato confirmado pelo time ou verificado no código.
+- **Quem lê:** o orquestrador cita os **caminhos** nas tarefas do planner e do reviewer, nunca o conteúdo. O planner lê
+  antes de desenhar e o plano aponta a linha que limita a solução. O reviewer lê `SECURITY.md` primeiro como modelo de
+  ameaça: achado de segurança `CRITICO` cita a linha `S<n>` que o torna real, o que o modelo diz não ser ameaça nunca é
+  `CRITICO`, e sem modelo o achado diz `no threat model`.
 
 ### Workflows por tipo de card
 
@@ -192,6 +230,19 @@ when = "quando a demanda passa por ela e o que acontece antes e depois"   # vai 
   como correção (o caminho curto: sem plano novo, revisão só da mudança).
 - A barra de progresso só mostra a etapa na demanda que passa por ela: marcada com
   `demand set <id> --extra-step UX_VALIDATION` (o orquestrador marca quando o plano diz) ou que já está nela.
+
+### Painéis
+
+```toml
+[mods]
+panel = false                     # desliga os painéis do aidw-mods e os botões da faixa (padrão: ligado)
+```
+
+Os painéis ficam ligados em todo contexto; cada aba só aparece quando há o dado dela. Com `panel = false`, o contexto
+fica com a faixa e o resto dos mods ([mods.md](mods.md#quando-ficam-ligados)).
+
+Não há escala de voto para declarar: na revisão de PR a pergunta é só "Aprovar a PR?" (manual, sim, não); como aprovar
+na sua ferramenta fica na referência de revisão de PR do contexto. Um `[[mods.votes]]` que sobrou só gera um aviso.
 
 ### O que cada agente recebe
 
@@ -312,8 +363,10 @@ A **pasta do contexto** abre como **vault no Obsidian**, com a visão em grafo: 
 dos agentes e dos guias, e podem citá-los por `[[nome]]`.
 
 A regra que vale mais: **cada fato mora numa nota só**; quem precisa dele aponta com `[[nome-da-nota]]`. As notas têm
-frontmatter (`tipo`, `resumo`, `sistemas`, `fontes`, `atualizado` e, nas notas técnicas, `palavras-chave` — os
-identificadores e sinônimos que a busca pesa como o título) e moram na pasta do tipo. Os nomes de pasta e de chave são
+frontmatter (`tipo`, `resumo`, `sistemas`, `fontes`, `atualizado`, nas notas técnicas `palavras-chave` — os
+identificadores e sinônimos que a busca pesa como o título — e, opcional, `codigo` — as referências
+`Repo:caminho#hash` dos 1 a 5 arquivos de código que sustentam o fato, gravadas por `kb stamp`; com `codigo`, a nota é
+cobrada quando o código muda, não pelos 180 dias) e moram na pasta do tipo. Os nomes de pasta e de chave são
 fixos:
 
 | Pasta | `tipo` | Uma nota por |
@@ -338,9 +391,25 @@ O `README.md` da pasta traz as convenções do time; o `index.md` é gerado (`py
   verificado durante a demanda ([workflow.md](workflow.md#a-base-de-conhecimento-no-fluxo)).
 - O `/aidw:done` cria a nota da demanda e atualiza as notas que ela tocou, sem duplicar.
 - O `/aidw knowledge <tema>` responde o que a base sabe, fora de uma demanda.
+- O `kb stamp <nota> <repo:caminho>…` grava `codigo` com o hash do conteúdo na branch principal; o hash nunca é escrito à
+  mão, e arquivo ainda sem merge na base faz o carimbo falhar (a nota fica sem `codigo`). Quando dois
+  repositórios têm a mesma pasta, use `PastaDeCima/Repo:caminho`. O `kb stale` lista as notas
+  cujo código mudou, sumiu ou mudou há pouco e pode estar sem merge (`unmerged`), com `unknown` num grupo à parte; o
+  `kb affected --demand <id>` lista as notas que citam arquivos alterados pela demanda. O `/aidw:done` e o
+  `/aidw kb-review` revisam primeiro essas notas.
+- O `kb search` devolve resultado parcial quando nenhuma nota tem todas as palavras e o termo tem duas ou mais: as
+  notas com mais palavras aparecem marcadas, com as que faltaram. O `kb collect` mascara segredos reconhecíveis (senha,
+  token, CPF…) no que junta para o `/aidw:done` e informa quantos por arquivo; é ajuda, não garantia — segredo não se
+  escreve em artefato nem em nota.
 - O `kb check` (que o `context check` também roda) aponta link quebrado, nome repetido, frontmatter faltando, sistema
-  desconhecido, sistema sem nota, nota órfã e texto com cara de segredo ou de documento pessoal; avisa nota com mais de
-  150 linhas e nota sem conferência há mais de 6 meses.
+  desconhecido, sistema sem nota, nota órfã e texto com cara de segredo ou de documento pessoal; nota com `codigo`
+  válido não recebe o aviso dos 180 dias e `codigo` malformado é erro; avisa nota com mais de 150 linhas e nota sem
+  conferência há mais de 6 meses.
+
+**Rotina semanal:** `orchestrator/routines/kb-weekly.md` é um modelo só leitura para uma tarefa agendada do app
+desktop: copie o texto para a tarefa, trocando `<aidw>` pela pasta do AiDW. O `install` não agenda nada. Numa máquina
+com o contexto e os repositórios, ela roda `kb check`, `kb stale --json` e `context check --upstream` e devolve até 15
+notas a reconferir, por prioridade, com o motivo; não altera nota, código, board nem Git.
 
 **A base descreve, a regra decide.** Uma nota registra como o código é hoje, inclusive o legado fora do padrão: é fato,
 não regra. Que padrão o código novo segue quem decide é o guia do time e as políticas do contexto, nunca uma nota
@@ -359,8 +428,10 @@ estado das demandas), não o layout de cada máquina.
 2. Analisa cada repositório em paralelo: stack, build e teste reais, dependências fora do Git, convenções, git e PR,
    integrações, ambientes, banco, riscos — sempre com evidência `arquivo:linha`.
 3. Faz **no mínimo 10 perguntas**, com opções e recomendação tiradas da análise (o que pede aprovação, quais ambientes
-   são permitidos, onde ficam as demandas, quais MCPs são obrigatórios…).
-4. Gera o contexto, cria o repositório Git próprio e roda o `context check`.
+   são permitidos, onde ficam as demandas, quais MCPs são obrigatórios…). Pergunta também quem usa o sistema e quem
+   poderia atacá-lo, e o que o sistema deliberadamente não faz.
+4. Gera o contexto — inclusive os modelos de produto, desenho e segurança preenchidos com o que foi confirmado —, cria
+   o repositório Git próprio e roda o `context check`.
 5. O commit e o push do repositório do contexto pedem o seu OK.
 
 Pela linha de comando, só o esqueleto:

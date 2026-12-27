@@ -9,7 +9,7 @@ language settings and ready-made profiles.
 |---|---|---|---|---|
 | **Core** | this repository | yes | AiDW maintainers | agents, skills, workflow, `state` rules, effort exceptions, model and MCP catalogs, generic policies |
 | **Context** | `contexts/<name>/` | yes, the team's repo | the team | systems, rules per agent, policies, permissions, required MCPs, branch prefix, the context's language ([contexts.md](contexts.md)) |
-| **Machine** | `aidw.config.toml` | **no** | you | project folders, execution profile, UI language and optional agent names |
+| **Machine** | `aidw.config.toml` | **no** | you | project folders, host routing, UI language and optional agent names |
 
 Rule of thumb: what is only yours goes in `aidw.config.toml`; what the whole team must follow goes in the context; what
 is valid for any team goes in the core.
@@ -25,15 +25,14 @@ comments are lost). `python aidw.py configure --defaults [--language pt-BR]` wri
 
 ## `aidw.config.toml` field by field
 
-The template is `aidw.config.example.toml`; `setup` creates yours through the wizard, which asks for the execution
-profile and its providers, the project folders, the language, the agents' names (optional) and the context. The file
+The template is `aidw.config.example.toml`; `setup` creates yours through the wizard, which asks for the project folders, the language, the agents' names (optional) and the context. The file
 has only these keys:
 
 | Key | Default |
 |---|---|
 | `[ui] language` | `"en"` |
 | `[workspace] project_dirs` | `[]` |
-| `[execution] profile` and `providers` | `"native"`, `[]` (the chat's provider) |
+| `[review] auto_triage` | `"off"` |
 | `[agents.<role>] name` (optional) | the role |
 
 Every other setting has its default in code. The sections below marked **advanced** are still read, so an older
@@ -41,36 +40,40 @@ config keeps working unchanged; `python aidw.py doctor` (and `apply --dry-run`) 
 which can go. The **active context** is not in this file: `python aidw.py context use <name>` records it in
 `state/config.json` (an older config's `[context] active` is read until then).
 
-### Execution profile
+### Host policy
+
+In T3 the chat plans, reviews, defines QA criteria and guides manual testing. The same functions, active providers and function models as the panel apply, with the model coming from that provider's capabilities; planner, reviewer and QA planning stay inline. With only OpenCode on and nothing chosen, delegated work uses DeepSeek Flash High through OpenCode Go, moving to `variant=max` after 2 consecutive failures when the catalog offers it (otherwise it stays on High with a warning). A disabled provider or one missing from the capabilities stops the route with its name.
+
+In Codex and Antigravity the host chat plans, designs and reviews. They use only their own models: planner, reviewer and QA planning stay inline, every delegated role is capped at `mid` (never the chat's top family), and complexity raises the effort instead. The coder runs `fast`/`mid`/`mid` with efforts `medium`/`high`/`xhigh` — Luna/Terra on Codex and Helium on Antigravity, clamped to what the model accepts.
+
+On Claude Code the chat orchestrates. Three CLI providers can be turned on for the machine with `python aidw.py providers on <name>` (or `/aidw providers`, or the Providers panel): **OpenCode** for exploration, code, documentation and automated tests (with it on, planning, review and QA planning stay in the chat); **Codex** for the reviewer's second opinion; **Antigravity** for web research. With OpenCode off, the planner, reviewer and the other roles run as native Claude agents; Codex and Antigravity keep their roles when on. Turning a provider on applies to every Claude Code chat on the machine at the next delegation; running work finishes normally ([commands.md](commands.md#providers-in-claude-code)).
+
+Each function chooses its provider with `python aidw.py providers assign <function> <provider>` (a CLI provider is turned on in the same command) and its model family with `python aidw.py providers model <function> <family|auto>` (and `--provider <p>`): `explore`/`explorer` (`claude`, `opencode`, `codex`, `antigravity`), `code`/`coder`, `docs`/`documenter` and `tests`/QA data and automated (`claude`, `opencode`, `codex`), `research`/`researcher` (`claude`, `antigravity`) and `second_opinion`/reviewer (`none`, `codex`, `antigravity`). Defaults are `opencode`, except `research` (`antigravity`) and `second_opinion` (`codex`). The default model is `auto`; a chosen family is kept without its version, and effort still comes from the matrix (or `[routing.providers.*]` in the Claude Code process), clamped to the model's efforts.
+
+### `[execution] providers` in the context
 
 ```toml
 [execution]
-profile = "native"              # native | work | personal | custom
-providers = ["claude"]          # providers this machine may use: claude, codex, gemini ([] = chat provider)
+providers = ["claude", "opencode", "codex", "antigravity"]   # default: all of them
 ```
 
-| Profile | When to use it |
-|---|---|
-| `native` | One tool: the chat's provider runs every step (default). |
-| `work` | Primary **Claude** (`planner`, `coder`, `explorer`, `qa`), secondary **Gemini** (`reviewer`, `documenter`), **Codex** fallback only if both fail. |
-| `personal` | **Codex** primary, **Gemini** secondary (`reviewer`, `documenter`); never selects Claude. |
-| `custom` | Explicit per-role provider order set in `[routing]`. |
+A context's `context.toml` can restrict which CLI providers may be turned on in Claude Code. The public names are `claude`, `opencode`, `codex` and `antigravity` (`claude` is always on). A provider outside the list shows as blocked in `aidw.py providers` and in the Providers panel, cannot be turned on, and `route` does not send work to it. This setting is the context's, not `aidw.config.toml`'s.
 
-The profile lives **only in the local config** (`aidw.config.toml` is not versioned; the template only shows comments
-and examples). It describes this machine, never a team or a person. An unknown profile or provider is an error.
-`aidw.py route` applies the active profile together with the delivery's `Complexity:` signals, the role floors, and the
-model family ruler (`aidw.py models`). Inside T3 Code, available providers and models come from `state/t3-capabilities.json`
-(populated from `orchestrator_capabilities`).
+### `[routing.providers.*]`
 
-Optional per-machine overrides in `aidw.config.toml`:
+In `orchestrator/config/routing.toml` (a context's `routing.toml` can override it):
 
 ```toml
-[models.codex]
-top = "sol"                     # override a tier family in the ruler (`aidw.py models` warns on new families)
+[routing.providers.codex]        # reviewer's second opinion
+tier = "top"
+effort = "high"
 
-[routing]
-reviewer = ["gemini", "claude", "codex", "chat"]   # custom provider preference for a role (or profile = "custom")
+[routing.providers.antigravity]  # researcher's web search
+tier = "mid"
+effort = "medium"
 ```
+
+`tier` picks the model family from the model ruler (`top`, `mid`, `fast`) and `effort` sets the effort of those CLI runs, independent of the complexity matrix. They apply only while the provider is on in Claude Code, to the researcher on Antigravity and the second opinion on Codex (Antigravity work functions, and an Antigravity second opinion, use the role matrix; Codex second opinion keeps these values). A model family chosen for the function replaces the tier's family; `effort` is still clamped to what that model accepts.
 
 ### `[workspace]`, and `[worktree]` (advanced)
 
@@ -107,7 +110,7 @@ Two settings, one inheriting the other:
 
 | Setting | Where | Default | Controls |
 |---|---|---|---|
-| `[ui] language` | `aidw.config.toml` | `en` | the language the orchestrator talks to you in (BCP-47 tag, e.g. `en`, `pt-BR`) |
+| `[ui] language` | `aidw.config.toml` | `en` | the language the orchestrator talks to you in, and the `aidw-mods` strip and panels (any `pt*` tag shows them in Portuguese; anything else in English) |
 | `language` | top level of `contexts/<name>/context.toml` | the `[ui] language` | the content of the context and of the demand artifacts (plans, reports, reviews, task files) |
 
 - **File names are always English** (`plan-<id>.md`, `metrics.md`…), whatever the language.
@@ -126,7 +129,8 @@ ask = ["Bash(npm publish *)"]                           # always asks for OK (be
 
 They add up with the context's rules. The default `deny` list blocks force push, `reset --hard`, `clean -f` and
 reading `.env` files, in Bash and PowerShell. Setting `deny` **replaces** that list: keep the default entries (they are
-in `aidw.config.example.toml`) and add yours.
+in `aidw.config.example.toml`) and add yours. The routine `aidw.py` commands `install` allows without asking, including
+`delegate`, and what still asks or is blocked: [security.md](security.md#permissions-install-adds-without-asking).
 
 ### `[agents.<role>]`
 
@@ -152,7 +156,7 @@ preload = ["code-review"]
 | `documenter` | `fast` / `fast` / `fast` | `medium` |
 
 These come from `[routing.matrix]` in `orchestrator/config/routing.toml` and the family ruler in `config/models.toml`
-([agents.md](agents.md#where-the-defaults-live)).
+([agents.md](agents.md#models-and-routing)).
 
 - Each `[agents.<role>]` goes on top of that role's default: a config that names one agent keeps every other agent with
   its default. A removed role (`api-db`, `bug-hunter`, `security`) is an error: `python aidw.py migrate --apply`
@@ -160,12 +164,15 @@ These come from `[routing.matrix]` in `orchestrator/config/routing.toml` and the
 - Old core skill names (`verificar-premissa`, `preparar-worktree`) are no longer read: `python aidw.py migrate --apply` rewrites them once.
 - Names that collide with the CLI's agents (`plan`, `explore`, `default`…) are refused.
 
-## Profiles
+### `[review] auto_triage`
 
-### Default
+```toml
+[review]
+auto_triage = "suggestions"        # default "off": every finding goes to you
+```
 
-What the wizard writes (`profile = "native"`), or `work` (primary Claude, secondary Gemini for review and docs,
-Codex fallback after both fail). `aidw.py route` balances cost and quality per delegation without extra config.
+`off` sends every finding to you. `suggestions` lets the orchestrator decide some `SUGESTAO` findings without asking;
+the rules, what always goes to you and how to reverse an automatic decision: [workflow.md](workflow.md#review-and-triage).
 
 ### Save the session (smaller plan)
 
@@ -211,8 +218,8 @@ Changes here apply to everyone who uses AiDW: do them by PR.
 | File | What it defines |
 |---|---|
 | `config/models.toml` | Model catalog and **provider family ruler**: `[providers.<p>]` (`top`/`mid`/`fast` families, `chat_only`), `[models.*]` (`model_id`, `label`, `tiers`, `efforts`, `min_cli`, `alias`) |
-| `orchestrator/config/routing.toml` | `[rules]` (`state` → action, including `agent_wrote`) and `[routing.matrix.<role>]` (`light`, `standard`, `complex`, and optional `floor`) |
-| `config/mcp.toml` | MCP catalog: command or URL, `auth`, `allow`, the roles that may use each (`agents`), `use_when` and `triggers` |
+| `orchestrator/config/routing.toml` | `[rules]` (`state` → action, including `agent_wrote`), `[routing.matrix.<role>]` (`light`, `standard`, `complex`, and optional `floor`) and `[routing.providers.codex]` / `[routing.providers.antigravity]` (`tier`, `effort` of the second opinion and web research); on Codex and Antigravity hosts the matrix is capped at `mid` |
+| `config/mcp.toml` | MCP catalog: command or URL, `auth`, `allow`, the roles that may use each (`agents`), `use_when`, `triggers` and `worker_args` (extra arguments for the CLI workers) |
 | `orchestrator/ORCHESTRATOR.md` · `FIX.md` · `SURVEY.md` · `ASK.md` · `INVESTIGATE.md` · `CARD.md` · `KB_REVIEW.md` · `REFINE.md` · `EXPLAIN.md` | One per mode of `/aidw` (`MODE_SOURCES` in `aidw.py`): the orchestrator's core (`go`), the short path (`fix`) and the lean orchestrators of `survey`, `ask`, `investigate`, `card`, `kb-review`, `refine` and `explain`. The frontmatter has the title, the router table's summary and usage, the roles a lean mode delegates to and the references it includes; the text before the first heading is the mode's intro. `install` renders each as `skills/aidw/modes/<mode>.md`, and the shared part (runtime, delegation, skills, systems, policies) once in `skills/aidw/SKILL.md` |
 | `orchestrator/reference/` | What the orchestrator reads on demand (`short-path`, `testing`, `pr-review`, `pr-triage`, `survey`) |
 | `orchestrator/policies/` | Generic policies: git, database, production, secrets, permissions |

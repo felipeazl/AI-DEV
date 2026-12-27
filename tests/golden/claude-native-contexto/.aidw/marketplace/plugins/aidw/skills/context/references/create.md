@@ -67,15 +67,26 @@ Ask **at least 10 questions**, in blocks of up to 4 (question tool), each with o
 10. **MCPs:** which ones the team needs (board, design, browser…) and which environment variables they require.
 11. **Who decides:** Tech Lead, PO — and where the decisions are recorded (card comments?).
 12. **The context's private repository:** URL of the private remote (or stay local for now).
+13. **Users and attackers:** who uses the system and from where (internet, internal network, authenticated?), what
+    data is sensitive, who could attack it, what is a real threat and what is **not** a threat here.
+14. **Product boundaries:** what the system solves, what it deliberately does not do, and what must never break.
 
 ## 4. Generate the context
 
 1. `python "<ROOT>/aidw.py" context create <name> --description "<description>" --language <tag> [--mcp a,b]
    [--env X,Y]` — creates the minimal structure (with `language = "<tag>"` in `context.toml`) and runs `git init`.
 2. Fill in, from the analysis and the answers, in the context's language:
-   - `context.toml`: `[systems.<key>]` (name, repos, stack, depends_on, build, test, notes), `[worktree]`,
+   - `context.toml`: `[systems.<key>]` (name, repos, stack, depends_on, build, test, run, verify, notes), `[worktree]`,
      `[permissions]` (allow, git_ask, ask, deny — the minimum the routine needs), `required_env`, `required_mcp`
      and `[mcp.<name>]` with the registration command, `[agents.<role>]` with `include` and `reference`.
+     `run` starts the application locally. `verify` is one command that proves a change works end to end: it
+     finishes on its own, exits 0 only if it passed, prints short output, touches neither production nor real
+     data and compares with a reliable reference.
+   - The product, design and security models of each system, in the context's language, from the templates
+     `orchestrator/templates/PRODUCT.md`, `DESIGN.md` and `SECURITY.md`, filled from the analysis and questions
+     13–14, leaving out what nobody confirmed. The template header says where each one lives: `docs/` of the
+     product repository when the team versions it there; otherwise `shared/<system-key>/` of the context (when
+     both exist, the product's copy wins).
    - `policies/*.md`: one per topic of answers 4 to 9 (short, with the rule and why).
    - `agents/orchestrator.md`: the team's flow (steps, when to stop for the user, what goes on the card) — without
      repeating the AiDW core.

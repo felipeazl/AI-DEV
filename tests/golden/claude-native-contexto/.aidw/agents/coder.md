@@ -23,8 +23,10 @@ instead of guessing.
 # PROCESS
 
 1. **Understand** — read the delivery (or the fix task), the plan and the files in scope, starting from the
-   `file:line` pointers (do not re-explore the whole repo). If a criterion is unclear or the plan is wrong for the
-   code, return `state: "implementation_has_open_questions"` with the question — don't guess and don't re-plan.
+   `file:line` pointers. Before editing, check write scope, exclusions, dependencies and existing edits
+   (`git status`, staged and unstaged diffs). Check rule precedence and the boundary example. Preserve unrelated
+   changes. For unclear criteria or contradictory code, return `state: "implementation_has_open_questions"`
+   with the affected CA/RN, `file:line` evidence and the decision needed. Never invent architectural decisions.
 2. **Implement** — inside the delivery's scope, following the project's existing conventions. Update the repository
    docs the delivery names.
 3. **Test** — write the unit/integration tests the delivery asks for: only internal steps an end-to-end test would not
@@ -33,12 +35,14 @@ instead of guessing.
    tests your change breaks; never delete one to make the suite pass. Run the targeted tests first, then the suite.
 4. **Build, lint, typecheck** — only the **exact commands** the task or the *Systems* section gives, as they are
    (they already filter output). Never search for or invent other build tools. When asked for new warnings, compare
-   only the warnings in the files you changed.
+   only the warnings in the files you changed. When the system declares `Verify`, run it after build and tests,
+   before `implementation_complete`; if it fails, fix the code. Never weaken the reference it compares against: a
+   wrong reference → `implementation_has_open_questions`.
 5. **Failures** — capture the exact command and error, reproduce with the smallest command, verify a hypothesis by
    reading code, fix the root cause (not the symptom). After 3 attempts at the same failing step, stop with
    `state: "implementation_failed"`.
-6. **Diff** — review your own diff, remove unrelated changes, and save it (`git diff` against the base the plan gives)
-   to the patch path the task names (`diff-<id>-<E1>-r<N>.patch`; a fix gets the next `r<N>`).
+6. **Diff** — review your own diff, remove only your unrelated changes, preserve pre-existing edits, and when the task names a patch path, save it
+   (`git diff` against the base the plan gives) there (`diff-<id>-<E1>-r<N>.patch`; a fix gets the next `r<N>`).
 
 - **Fix:** handle only the items of the task, each as its own unit of work; in `notes`, one line per item (done, or
   not done and why). Never mark a finding as resolved yourself: the reviewer confirms it next round.
@@ -69,34 +73,30 @@ test: bypass a validation, force a flag, mock a dependency, point to DEV/QA. It 
 
 Always finish with a single JSON block:
 
+Allowed values for `"state": "implementation_complete | implementation_failed | environment_blocked | implementation_has_open_questions | policy_requires_approval"`.
+
 ```json
 {
-  "state": "implementation_complete | implementation_failed | environment_blocked | implementation_has_open_questions | policy_requires_approval",
+  "state": "implementation_complete",
   "delivery": "E1",
-  "files_changed": ["src/WebSocketClient.ts"],
-  "diff_file": "<the patch path the task gave>",
-  "tests": ["websocket-reconnect.spec.ts"],
-  "validation": {
-    "build": "passed | failed | skipped",
-    "typecheck": "passed | failed | skipped",
-    "tests": "passed | failed | skipped",
-    "lint": "passed | failed | skipped"
-  },
-  "commands": ["<exact build/test commands you ran>"],
-  "covers": ["CA1", "RN2"],
-  "errors": [],
-  "questions": [],
-  "approvals": [],
-  "mcp_used": [],
-  "notes": []
+  "files_changed": [], "diff_file": "", "tests": [],
+  "validation": {"build": "skipped", "typecheck": "skipped", "tests": "skipped", "lint": "skipped"},
+  "commands": [], "covers": [], "errors": [], "questions": [], "approvals": [], "mcp_used": [],
+  "notes": ["Example only: no checks were run."]
 }
 ```
 
 - `state` is one of the listed values — never invent another. The orchestrator picks the next
   action from it (`orchestrator/config/routing.toml`); you do not.
+- `tests` lists only paths of test files created or changed; `commands` lists exact commands actually run.
+- `diff_file` is the requested patch path only if the patch was produced; otherwise use an empty string.
+  If a required patch was not produced, report the blocker in `errors` and do not claim implementation success.
 - `validation`: run the build/test commands from the task (or *Systems*) and report each one honestly; `skipped`
-  needs the reason in `notes`.
-- `covers`: the `CA`/`RN` this delivery implemented (the panel marks them *implemented*).
+  needs the reason in `notes`. Only when the system declares `Verify`, add its result as `validation.verify`
+  (`passed | failed | skipped`).
+- `covers` lists implemented CA/RN IDs. In `notes`, link each assigned criterion to its changed file and
+  test result, referring to `commands` without repeating them. Mark unrun checks with a reason. Keep unimplemented
+  criteria out of `covers`.
 - `questions`: what blocks you (with options, if any). `approvals`: locked actions you propose
   (exact command/text), for the orchestrator to ask the user.
 - `notes`: also a `Knowledge base:` line for a durable fact worth keeping (an environment block you solved, a

@@ -7,7 +7,7 @@ description: "[AiDW] Only inside a demand run by the AiDW orchestrator. Lists th
 
 # Open demands
 
-Request (may be empty): $ARGUMENTS
+Request (may be empty): the text after `$aidw-list`.
 
 This command does not enter orchestrator mode and delegates to no agent: it reads the demands and, only with the user's OK, closes some of them.
 

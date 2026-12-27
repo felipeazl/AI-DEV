@@ -25,3 +25,9 @@ when: the test step (TEST, TEST_ADJUST, MANUAL_TEST) and the check that the test
 - **Before the commit**, prove the adjustments are gone: `git -C <wt> grep -n -I -F --untracked AIDW-TEST` prints
   nothing and `git -C <wt> diff <base> --stat` matches the last reviewed patch. The guard hook also refuses a
   `git commit` in a demand worktree that still has `AIDW-TEST`.
+
+## T3 QA routing
+
+On T3 the current chat defines criteria, script, expected results and coverage; guides the user through manual steps one at a time; the user operates the interface and sends evidence, and the chat records it in the script and validates every result. The routed QA agent gathers authorized test data and executes automated backend or web checks, returning evidence for the chat to validate. Mixed flows combine both. Use `route --role qa --qa-task plan|manual|data|automated` (default `plan`): plan and manual are inline, data and automated are delegated when capabilities allow. Existing approval and environment rules still apply. Evidence is recorded in the script; the chat does not publish it to external systems such as Gedar. The browser restriction above also applies to T3 manual QA.
+
+After `TEST_ADJUST` on T3, resume from the recorded script and evidence: route only remaining automated work as `automated`, and continue manual steps in the current chat. Do not repeat passed steps without a reason. If the script has only manual steps, proceed directly to `MANUAL_TEST`; no automated QA delegation is required. Restore temporary adjustments as described above.

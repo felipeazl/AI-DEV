@@ -12,7 +12,7 @@ São oito papéis ao todo: orchestrator, explorer, researcher, planner, coder, r
 
 O **papel** é fixo e é o que o AiDW usa internamente (`coder`, `reviewer`…). O **nome** é o que aparece para você e
 pode ser trocado no `aidw.config.toml` (por padrão é igual ao papel). No Claude Code os 7 agentes se chamam
-`aidw:<nome>`; no Codex, `aidw-<nome>`; no Gemini CLI, `aidw-<nome>`.
+`aidw:<nome>`; no Codex, `aidw-<nome>`; no Antigravity, `aidw-<nome>`.
 
 | Papel | Ferramentas | Escreve código? |
 |---|---|---|
@@ -52,31 +52,38 @@ já tem confiança alta.
 autossuficiente** — premissas verificadas, comportamento atual e desejado, os critérios de aceite e as regras de negócio
 do card (`CA1`, `RN1`) e as **entregas** `E1`, `E2`… Cada entrega é o que um coder termina numa passada: os arquivos e o
 que muda em cada um, os critérios que cobre, os testes de código que precisa, a doc do repositório que fica
-desatualizada e o build. No **modo fix**, aplica os ajustes que você pediu. Se precisa de código que não conhece,
+desatualizada, o build e o `Verify` do sistema quando ele declara um. Quando a tarefa cita `PRODUCT.md`, `DESIGN.md` ou
+`SECURITY.md`, lê esses arquivos antes de desenhar; o plano aponta a linha que limita a solução
+([contexts.md](contexts.md#modelos-do-produto-do-desenho-e-da-segurança)). No **modo fix**, aplica os ajustes que você pediu. Se precisa de código que não conhece,
 devolve `plan_needs_exploration`.
+Premissa que ele não conseguiu confirmar e que pode mudar o que o usuário consegue fazer (um limite, um valor de
+configuração) vira pergunta para você antes da aprovação, com o efeito se o valor real for menor e se for maior.
 
 **Coder** — implementa **uma entrega por vez** no worktree, segue as convenções do projeto, roda só os comandos de build
 e teste do plano, revisa o próprio diff e grava o patch. Num bloqueio de ambiente, reporta o comando e o erro exatos e
 para. Nunca faz commit: o trabalho fica no worktree até a etapa PR. Testes de código só onde o ponta a ponta não
-enxerga (um cálculo, um mapeamento, uma transição de estado…). **Ajuste de teste** (a pedido do qa): mudança temporária
+enxerga (um cálculo, um mapeamento, uma transição de estado…). Quando o sistema declara `Verify`, roda esse comando
+depois do build e dos testes, antes de entregar; se falhar, corrige o código e nunca enfraquece a referência com que ele
+compara (referência errada → `implementation_has_open_questions`). O resultado vai em `validation.verify` (`passed`,
+`failed` ou `skipped`, com o motivo em `notes`; `failed` não é aceito como pronto)
+([contexts.md](contexts.md#sistemas)). **Ajuste de teste** (a pedido do qa): mudança temporária
 marcada com `AIDW-TEST`, num patch só; a revisão e o commit nunca o veem.
 
 **Reviewer** — revisa o **diff** de cada entrega contra o plano numa passada (skill `code-review`, pré-carregada):
 qualidade (o guia do time e as convenções do repositório), **bugs** (cada um com o cenário de falha) e **segurança**
 (cada falha com o caminho de ataque). Cada achado tem ID estável, severidade, categoria, a correção mínima, o código antes
 e depois e a **recomendação** (manter ou descartar, e por quê). Quando o contexto tem um checklist de revisão, roda só
-os itens cujo gatilho aparece no diff. Ao revisar a correção de um **escape** (um bug devolvido pela QA, um pedido de
+os itens cujo gatilho aparece no diff. A tarefa traz o resultado de `validation.verify`; mudança na referência que o
+`Verify` compara (resposta gravada, contrato, arquivo esperado) é ponto de atenção, e `skipped` sem motivo aceitável
+vira achado. Com `SECURITY.md`, ele é o modelo de ameaça: achado de segurança `CRITICO` cita a linha `S<n>` que o torna
+real, o que o modelo diz não ser ameaça nunca é `CRITICO`, e sem modelo o achado diz `no threat model`. Ao revisar a correção de um **escape** (um bug devolvido pela QA, um pedido de
 mudança da revisão do time), também redige um *candidato ao checklist* para o `/aidw:done`. No **modo PR** (a PR de outra pessoa), cada achado que
 vale contar ao autor vem com o rascunho do comentário; ele nunca comenta, aprova nem conclui a PR.
 
-**QA** — dois momentos:
-1. **Roteiro e massa** (modo `plan`, em paralelo com o coder): `test-script-<id>.md` com cada `CA`/`RN`, passos,
-   resultado esperado, evidência e como provar (`auto-api`, `auto-browser`, `auto-suite` ou `manual`), e a massa,
-   listando em *Approvals* o que precisa ser criado ou alterado.
-2. **Teste** (modo `test`, depois da sua revisão de código): confere o roteiro contra o diff final, roda as escritas
-   aprovadas e os passos automáticos e marca ✅/❌ com a evidência. Os passos manuais ficam para você e o orquestrador.
-   Um passo de navegador que ele não consegue rodar porque nenhum navegador conecta vira `manual` com a nota
-   `browser_unavailable`, para um qa novo rodá-lo assim que você conectar o navegador.
+**QA** — o chat define os critérios, planeja os testes e conduz os passos manuais com você, coletando evidências. No
+T3 Code, `--role qa` usa `--qa-task plan` por padrão; `plan` e `manual` ficam no chat. Com o OpenCode ligado (T3 ou
+Claude Code), o DeepSeek só busca massas de teste autorizadas (`--qa-task data`) e executa verificações automáticas de
+backend/web (`--qa-task automated`); `plan` e `manual` ficam no chat.
 
 **Documenter** — depois da aprovação do plano, escreve o README da demanda (`readme-<id>.md`: o que o card entrega, em
 palavras simples, sem o detalhe técnico do plano nem as suas decisões), anexa ao card quando o contexto pede e cria uma Task por
@@ -86,10 +93,13 @@ testado e escreve o `pr-<id>.md` (mensagem de commit, título, descrição, work
 commit, o push, abre a PR e troca o README no card é o orquestrador, com o seu OK. No modo **work item**
 (`/aidw investigate`, `/aidw card`), redige uma User Story ou dívida técnica, criada só com o seu OK dos campos.
 
-## Modelos e effort
+## Modelos e roteamento
 
-O AiDW roteia **cada delegação dinamicamente** com `aidw.py route` antes de chamar o agente. Cada papel tem uma matriz
-de complexidade, pisos opcionais, uma régua de famílias por provedor e um perfil local de execução.
+No T3, o chat planeja, revisa, define o roteiro de QA e acompanha os testes manuais. Busca, pesquisa, documentação, implementação, massas e testes automáticos usam DeepSeek Flash pelo OpenCode Go em `variant=high`; depois de 2 falhas seguidas do papel na mesma entrega, o `route` sobe para `variant=max` quando o catálogo oferece (senão fica em High com aviso). Sem essa capacidade, a delegação para. No Codex e Antigravity, o chat do host planeja e revisa. Por complexidade crescente, o Codex usa Luna, Terra e Sol para implementar. O Antigravity usa Helium em medium ou high.
+
+No Claude Code, o chat sempre orquestra. Com o OpenCode ligado, ele também planeja e revisa, e os provedores ligados no Claude Code assumem os papéis: o **OpenCode** roda o explorer, o coder, o documenter e a massa de testes e os testes automáticos do QA (DeepSeek Flash High; Max depois de 2 falhas seguidas do papel na mesma entrega). Cada entrega aceita tem o uso e o custo em `delivery-metrics.md` (`record --accepted --delivery E1`). O **Codex** dá a segunda opinião do revisor em entregas de nível padrão e complexo (uma vez por entrega, na 1ª rodada, só leitura, em paralelo com a revisão); e o **Antigravity** faz a pesquisa na web do pesquisador (só leitura). Com o OpenCode desligado, o plano, a revisão e os demais papéis vão para os agentes nativos do Claude; o pesquisador também, num modelo Claude mais barato, se o Antigravity estiver desligado. Com o OpenCode ligado, o orquestrador usa quantos agentes o trabalho pedir (exploradores em paralelo, um Dev por worktree). Ele só divide uma entrega entre vários Devs (quantos forem as partes independentes, cada um no próprio worktree) quando ela é larga e solta, com muitas mudanças em arquivos diferentes que não dependem umas das outras; mudança amarrada fica com um Dev só. Ele lê todo diff ele mesmo e só dá a demanda por concluída quando cada critério tem evidência. Veja [commands.md](commands.md#provedores-no-claude-code).
+
+Nos hosts nativos, vale a matriz abaixo com o provedor do chat. No Claude, a trava do `aidw-mods` confere o `routes.json` e recusa um `model` que você não pediu.
 
 | Papel | `light` (Leve) | `standard` (Padrão) | `complex` (Complexa) | Piso |
 |---|---|---|---|---|
@@ -102,77 +112,6 @@ de complexidade, pisos opcionais, uma régua de famílias por provedor e um perf
 | `reviewer` (fix / trivial) | `mid` · low | `mid` · medium | `mid` · medium | — |
 | `qa` | `mid` · medium | `mid` · medium | `mid` · high | — |
 | `documenter` | `fast` · medium | `fast` · medium | `fast` · medium | — |
-
-### Como o `aidw.py route` decide
-
-1. **Nível de complexidade (`light | standard | complex`):** calculado a partir do bloco estruturado `- Complexity:
-   files=<N>, systems=<N>, signals=[...]` da entrega (escrito pelo `planner` no `plan-<id>.md`), tipo do card, SP do
-   levantamento e rodada. Sinais de risco (`contract`, `migration`, `sql_write`, `concurrency`, `performance`, `auth`,
-   `legacy_no_tests`) sobem o nível. O orquestrador pode subir **no máximo um nível** com `--raise-to` e um `--reason`
-   nomeado, mas nunca reduzir nem baixar do piso.
-2. **Perfil de execução e provedor:** lê `[execution] profile` e `providers` do `aidw.config.toml`:
-   - `native`: usa o provedor do chat para todo papel.
-   - `work`: principal **Claude** (`planner`, `coder`, `explorer`, `qa`), secundário **Gemini** (`reviewer`,
-     `documenter`, `researcher`), e **Codex** só como fallback se Claude e Gemini falharem. Mantém aderência de provedor na re-revisão.
-   - `personal`: **Codex** principal, **Gemini** (`reviewer`, `documenter`, `researcher`); **nunca seleciona Claude**.
-   - `custom`: usa listas explícitas por papel em `[routing]` do `aidw.config.toml`.
-3. **Régua de famílias (`config/models.toml` + `aidw.py models`):** resolve cada tier para a versão mais nova da família
-   disponível no catálogo ao vivo (ou `t3-capabilities.json`). Famílias só de chat (`fable`, `astra`) **nunca** são
-   escolhidas para agentes. O `aidw.py route` grava a decisão em `<demanda>/routes.json`.
-
-**O orquestrador roda com o modelo e o effort do chat em que é aberto — `[agents.orchestrator]` muda só a recomendação
-mostrada na seção Runtime.**
-
-### Onde ficam os padrões
-
-| O quê | Onde |
-|---|---|
-| Matriz de complexidade (`light`/`standard`/`complex`), `floor` e `[rules]` | `[routing.matrix.<papel>]` no `orchestrator/config/routing.toml` |
-| Padrão dos papéis (`enabled`, tier `model`, `effort`) | `DEFAULT_AGENTS` no `aidw.py` |
-| Régua de famílias (`top`/`mid`/`fast`, `chat_only`) e catálogo | `[providers.<p>]` e `[models.*]` no `config/models.toml` |
-| Perfil local, ajustes da régua e nomes dos agentes | `[execution]`, `[routing]`, `[models.<p>]`, `[agents.<papel>]` no `aidw.config.toml` |
-| Sobreposições do time (regras e matriz de roteamento) | `contexts/<nome>/routing.toml` (mesclado sobre o arquivo do núcleo) |
-
-`python aidw.py status --agents` lista os agentes base resolvidos, e `python aidw.py route --session` mostra a tabela de
-roteamento da sessão atual (provedor, modelo, tier e método por papel).
-
-### Trocar modelo e effort
-
-**Pelo perfil (recomendado)** — defina `[execution]` no `aidw.config.toml` (`work`, `personal`, `native` ou `custom`),
-rode `python aidw.py install` e abra um chat novo.
-
-**Sobreposição por papel** — no `aidw.config.toml`, depois `python aidw.py install`:
-
-```toml
-[agents.coder]
-model = "opus"            # chave do config/models.toml; sem ela, o `aidw.py route` escolhe pelo tier
-effort = "medium"         # sobrescreve o effort padrão
-
-[routing]
-reviewer = ["gemini", "claude", "codex", "chat"]   # prioridade de provedor personalizada para um papel
-```
-
-**Quando um provedor lança família nova** — o `aidw.py models` avisa e mostra como associá-la em `[models.<p>]` dentro do
-`aidw.config.toml` (`top = "<família>"`, `mid = ...`, `fast = ...`, ou `chat_only = [...]`).
-
-**O orquestrador** — escolha o modelo e o effort no próprio chat (seletor do Claude Code ou `/model`).
-
-**Numa tarefa** — peça ao orquestrador ("use Opus no coder neste ticket"). Ele passa `model` só naquela delegação
-porque você pediu.
-
-### Equivalência entre provedores
-
-O `config/models.toml` usa o Claude como régua de referência e mapeia cada tier para as famílias equivalentes:
-
-| Tier | Claude (`claude`) | Gemini (`gemini`) | Codex (`codex`) |
-|---|---|---|---|
-| `top` | `opus` | `carbon` | `sol` |
-| `mid` | `sonnet` | `neon` | `terra` |
-| `fast` | `haiku` | `hydrogen` | `luna` |
-| `chat_only` (só orquestrador) | `fable` | — | `astra` |
-
-No Claude, `model_id` é o apelido auto-resolvido (`opus`, `sonnet`, `haiku`). No Codex e no Gemini, o `aidw.py models`
-escolhe a versão mais nova da família no `~/.codex/models_cache.json`, `~/.gemini/` ou `state/t3-capabilities.json`.
 
 ## Contrato de saída
 
@@ -215,8 +154,28 @@ O `install` monta a definição de cada agente em camadas:
 6. As skills do papel (núcleo e contexto); as de `preload` já vêm carregadas.
 7. A regra de idioma: os relatórios saem no idioma do contexto.
 
-Na delegação, o orquestrador passa só caminhos: o plano e a entrega, o relatório anterior, uma tarefa curta quando há.
-Quanto menos um agente precisa procurar, menos ele gasta.
+Cada agente começa sem histórico. Para implementar, o orquestrador identifica uma entrega aprovada, os IDs de CA/RN,
+o worktree, a revisão base e os caminhos do plano e da saída. O plano define interfaces, decisões, limites, comandos
+e resultados esperados. Entregas dependentes ou que alteram os mesmos arquivos seguem em sequência.
+
+Se o código contradiz o plano, o agente retorna `implementation_has_open_questions` com a evidência e a dúvida.
+O campo `covers` contém só os critérios implementados. Em `notes`, o agente relaciona cada critério às mudanças,
+aos testes e às verificações pendentes. Um teste manual aguarda a evidência do usuário.
+
+Nas tarefas da CLI OpenCode, quando todos os sistemas relevantes forem conhecidos, comece o arquivo da tarefa com
+`AiDW-Systems: id1, id2`, usando os IDs reais do contexto. A seção detalhada inclui esses sistemas e suas dependências
+transitivas. Na dúvida, omita a linha. O índice resumido e as permissões continuam iguais. Mantenha a ordem objetiva e
+informe o caminho do patch quando ele for necessário.
+
+Nas tarefas da CLI OpenCode, as linhas consecutivas de metadados no início também aceitam
+`AiDW-MCP: context7, playwright`. Use os IDs reais dos servidores autorizados para o papel e inclua todos os
+servidores exigidos pela tarefa ou pelas políticas. Use `AiDW-MCP: none` para uma tarefa autocontida que não precise
+de MCP. Na dúvida, omita a linha para manter os servidores disponíveis ao papel. Uma seleção malformada, duplicada
+ou não autorizada deixa a execução sem servidores. As referências continuam disponíveis para leitura conforme a
+necessidade. Um retorno rejeitado pela validação do contrato precisa ser corrigido antes do aceite.
+No Claude CLI headless, `AiDW-MCP: none` explícito desativa o carregamento dos MCPs por
+`--strict-mcp-config`. Listas de servidores não alteram o carregamento no Claude CLI. O chat nativo Claude continua
+inalterado.
 
 ## Ligar e desligar agentes
 
@@ -234,7 +193,7 @@ aviso. Nomes que colidem com agentes do CLI (`plan`, `explore`, `default`, `gene
 1. `agents/<papel>/AGENT.md` com frontmatter `tools` e `description`, e as seções ROLE, INPUT, PROCESS, OUTPUT (com os
    valores de `state`) e RULES.
 2. Os estados novos em `[rules]` do `orchestrator/config/routing.toml`.
-3. O papel em `DEFAULT_AGENTS`, `DEFAULT_NAMES`, `DELEGATED_ROLES`, `PROFILE_PREFERENCES` e `RUN_PROFILE` no `aidw.py`.
+3. O papel em `DEFAULT_AGENTS`, `DEFAULT_NAMES`, `DELEGATED_ROLES` e `RUN_PROFILE` no `aidw.py`.
 4. A matriz de complexidade em `[routing.matrix.<papel>]` no `orchestrator/config/routing.toml`.
 5. `[agents.<papel>]` no `aidw.config.example.toml` e, se fizer sentido, os MCPs no `config/mcp.toml`.
 6. `python tests/run.py` e `python aidw.py install`.

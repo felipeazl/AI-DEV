@@ -14,6 +14,12 @@
   the text and returns.
 - SessionStart (compact|resume) — in a session in orchestrator mode, reminds it to re-read the skill and the
   demand.json (Claude puts back only the start of the skill after a compaction).
+- StopFailure — in an orchestrator-mode session with a demand (`state/sessions.json`, `folder`), a `rate_limit`,
+  `billing_error` or `server_error` records `<folder>/interruption.json` (time, session prefix, provider, error,
+  step). Only the minimal fields are written: never `error_details` or `last_assistant_message`.
+- PreCompact — in an orchestrator-mode session, prints a plain-text instruction (UTF-8, at most 1500 characters)
+  for the compaction summary to preserve the demand id and folder, the step, the user's decisions, the dead ends,
+  the open questions and the delegations in progress. Outside the mode it prints nothing.
 """
 from __future__ import annotations
 
@@ -295,17 +301,142 @@ def session_start(data: dict) -> dict | None:
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n".join(parts)}}
 
 
+SESSION_ERRORS = {"rate_limit", "billing_error", "server_error"}
+COMPACT_LIMIT = 1500
+
+
+def session_with_demand(session: str) -> dict | None:
+    """The orchestrator-mode registry entry of the session when it has a demand folder."""
+    entry = read_json(SESSIONS, {}).get(session) if session else None
+    return entry if isinstance(entry, dict) and entry.get("folder") else None
+
+
+def stop_failure(data: dict) -> None:
+    """Records an interruption only in an orchestrator-mode session with a demand. The detailed error and the last
+    assistant message never leave the hook."""
+    error = str(data.get("error") or "")
+    if error not in SESSION_ERRORS:
+        return None
+    session = str(data.get("session_id") or "")
+    entry = session_with_demand(session)
+    if not entry:
+        return None
+    folder = Path(str(entry["folder"]))
+    if not folder.is_dir():
+        return None
+    demand = read_json(folder / "demand.json", {})
+    step = demand.get("step") if isinstance(demand, dict) else None
+    record = {"at": datetime.datetime.now().isoformat(timespec="seconds"), "session": session[:8],
+              "provider": "claude", "error": error, "step": step}
+    path = folder / "interruption.json"
+    tmp = path.with_name(f"interruption.json.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
+    return None
+
+
+def compact_texts(demand: dict, key: str) -> list[str]:
+    items = demand.get(key)
+    if not isinstance(items, list):
+        return []
+    out = []
+    for item in items:
+        text = item.get("text") if isinstance(item, dict) else item
+        text = " ".join(str(text).split()) if text is not None else ""
+        if text:
+            out.append(text)
+    return out[::-1]  # the most recent first: the limit cuts the oldest
+
+
+def compact_full(label: str, items: list[str]) -> str:
+    return f"\n{label}:\n" + "\n".join(f"- {text}" for text in items)
+
+
+def compact_fit(label: str, items: list[str], budget: int) -> str:
+    prefix = f"\n{label}:\n"
+    if not items or budget <= len(prefix):
+        return ""
+    out = prefix
+    for i, text in enumerate(items):
+        lead = "" if i == 0 else "\n"
+        room = budget - len(out) - len(lead) - 2  # "- " prefix
+        if room <= 0:
+            break
+        if len(text) <= room:
+            out += f"{lead}- {text}"
+        else:
+            out += f"{lead}- {text[:max(room - 1, 0)].rstrip()}…"
+            break
+    return out
+
+
+def pre_compact(data: dict) -> str | None:
+    """Plain-text instruction for the compaction summary (stdout of a PreCompact hook) in orchestrator mode."""
+    session = str(data.get("session_id") or "")
+    entry = session_with_demand(session)
+    if not entry:
+        return None
+    folder = str(entry["folder"])
+    folder_path = Path(folder)
+    if not folder_path.is_dir():
+        return None
+    demand = read_json(folder_path / "demand.json", {})
+    if not isinstance(demand, dict):
+        demand = {}
+    demand_id = str(demand.get("id") or entry.get("demand") or folder_path.name)
+    step = str(demand.get("step") or "?")
+    head = (f"AiDW compaction: keep in the summary the demand {demand_id} (folder {folder}), the current step "
+            f"{step}, the user's decisions, the dead ends, the open questions and the delegations in progress.")
+    if len(head) >= COMPACT_LIMIT:
+        return head[:COMPACT_LIMIT - 1] + "…"
+    sections = []
+    for label, key in (("Dead ends", "dead_ends"), ("Open questions", "open_questions")):
+        items = compact_texts(demand, key)
+        if items:
+            sections.append((label, items))
+    if not sections:
+        return head
+    remaining = COMPACT_LIMIT - len(head)
+    if len(sections) == 1:
+        body = compact_fit(*sections[0], remaining)
+    else:
+        (label1, items1), (label2, items2) = sections
+        full1, full2 = compact_full(label1, items1), compact_full(label2, items2)
+        if len(full1) + len(full2) <= remaining:
+            body = full1 + full2
+        else:
+            half = remaining // 2
+            if len(full1) <= half:
+                body = full1 + compact_fit(label2, items2, remaining - len(full1))
+            elif len(full2) <= half:
+                body = compact_fit(label1, items1, remaining - len(full2)) + full2
+            else:
+                first = compact_fit(label1, items1, half)
+                body = first + compact_fit(label2, items2, remaining - len(first))
+    return head + body
+
+
 def main() -> int:
     try:
         # Claude Code sends UTF-8; Windows stdin would decode it with the console code page (cp1252)
         data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
         event = data.get("hook_event_name")
         handler = {"PreToolUse": pre_tool_use, "UserPromptSubmit": user_prompt_submit,
-                   "SessionStart": session_start}.get(event)
+                   "SessionStart": session_start, "StopFailure": stop_failure,
+                   "PreCompact": pre_compact}.get(event)
         result = handler(data) if handler else None
     except Exception:  # the hooks never block the session
         return 0
-    if result:
+    if isinstance(result, str):
+        if result:
+            payload = (result + "\n").encode("utf-8")
+            buf = getattr(sys.stdout, "buffer", None)
+            if buf is not None:
+                buf.write(payload)
+                buf.flush()
+            else:
+                sys.stdout.write(result + "\n")
+    elif result:
         print(json.dumps(result))  # pure ASCII: independent of the console encoding
     return 0
 

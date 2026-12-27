@@ -26,3 +26,5 @@ demand after its work item (or `pr-<n>` without one); one demand may hold PRs of
   `diff-pr<n>-<repo>-r<N>.patch` with only what changed); a fresh reviewer (the exception one level down) gets the
   previous review and that diff (round N, same IDs).
 - **At the end:** `worktree remove <type-id>`.
+
+On T3, the current chat performs each reviewer round inline; the host routing rule overrides instructions above to launch a fresh reviewer. Apply the same scope, evidence and triage requirements.
