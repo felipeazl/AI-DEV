@@ -3,6 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 import json
+import os
 import subprocess
 import threading
 import unittest
@@ -15,6 +16,20 @@ from aidw_core.execution import provider_updates as pu
 FAMILIES = [
     {"family": "terra", "label": "Terra", "model_id": "gpt-6.1-terra", "efforts": ["low", "high"]},
 ]
+
+
+class _OsNamed:
+    """`os` with another `name`, for the module under test only: patching the real `os.name` changes pathlib too."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def __getattr__(self, attr):
+        return getattr(os, attr)
+
+
+def on_os(name):
+    return patch.object(pu, "os", _OsNamed(name))
 
 
 def result(command, stdout="", returncode=0, stderr=""):
@@ -256,7 +271,8 @@ class ProviderUpdatesTest(unittest.TestCase):
             raise AssertionError(command)
 
         self.respond = respond
-        self.assertEqual(pu.updates_command("run", "codex"), 0)
+        with on_os("nt"):  # the running processes are only read on Windows
+            self.assertEqual(pu.updates_command("run", "codex"), 0)
         entry = self.entry("codex")
         self.assertEqual((entry["state"], entry["installed"]), ("waiting", "0.179.0"))
         self.assertFalse(any("install" in " ".join(cmd) for cmd in seen))
@@ -269,7 +285,8 @@ class ProviderUpdatesTest(unittest.TestCase):
             return respond(command, timeout)
 
         self.respond = app_respond
-        self.assertEqual(pu.updates_command("run", "codex"), 0)
+        with on_os("nt"):  # the running processes are only read on Windows
+            self.assertEqual(pu.updates_command("run", "codex"), 0)
         self.assertEqual(self.entry("codex")["state"], "updated")
 
     def test_codex_rollback_and_failed_rollback(self):
@@ -360,7 +377,8 @@ class ProviderUpdatesTest(unittest.TestCase):
         self.assertEqual(self.commands, [(("agy", "--version"), 60)])
 
         state["processes"] = json.dumps(["/bin/agy.exe"])
-        self.assertEqual(pu.updates_command("run", "antigravity"), 0)
+        with on_os("nt"):  # the running processes are only read on Windows
+            self.assertEqual(pu.updates_command("run", "antigravity"), 0)
         self.assertEqual(self.entry("antigravity")["state"], "waiting")
         self.assertEqual(self.backups, [])
 
@@ -627,7 +645,7 @@ class ProviderUpdatesTest(unittest.TestCase):
             return result(command)
 
         self.respond = respond
-        with patch.object(pu.os, "name", "nt"):
+        with on_os("nt"):
             self.assertEqual(pu.updates_command("schedule"), 0)
         self.assertEqual(calls[0][:6], ("schtasks", "/Create", "/F", "/TN", "AiDW provider updates", "/SC"))
         self.assertIn("HOURLY", calls[0])
@@ -638,7 +656,7 @@ class ProviderUpdatesTest(unittest.TestCase):
         self.assertEqual(calls[1], ("schtasks", "/Delete", "/F", "/TN", "AiDW OpenCode update"))
 
         calls.clear()
-        with patch.object(pu.os, "name", "nt"):
+        with on_os("nt"):
             self.assertEqual(pu.updates_command("unschedule"), 0)
         self.assertEqual(calls, [
             ("schtasks", "/Delete", "/F", "/TN", "AiDW provider updates"),
@@ -653,14 +671,14 @@ class ProviderUpdatesTest(unittest.TestCase):
             return result(command, "", 1, "ACCESS DENIED")
 
         self.respond = fail
-        with patch.object(pu.os, "name", "nt"):
+        with on_os("nt"):
             self.assertEqual(pu.updates_command("schedule"), 1)
         self.assertEqual(len(calls), 1)
         self.assertNotIn("OpenCode update", calls[0])
         self.assertIn("ACCESS DENIED", self.text())
 
         calls.clear()
-        with patch.object(pu.os, "name", "posix"):
+        with on_os("posix"):
             self.assertEqual(pu.updates_command("schedule"), 1)
             self.assertIn("cron", self.text())
             self.assertEqual(calls, [])
@@ -673,10 +691,10 @@ class ProviderUpdatesTest(unittest.TestCase):
             return result(command, "", 0)
 
         self.respond = respond
-        with patch.object(pu.os, "name", "nt"):
+        with on_os("nt"):
             self.assertTrue(pu.is_scheduled())
         self.assertEqual(calls, [("schtasks", "/Query", "/TN", "AiDW provider updates")])
-        with patch.object(pu.os, "name", "posix"):
+        with on_os("posix"):
             self.assertFalse(pu.is_scheduled())
 
 
