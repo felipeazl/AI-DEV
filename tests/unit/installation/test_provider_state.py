@@ -207,6 +207,51 @@ class ProviderStateTest(unittest.TestCase):
         self.assertIn("valid: explore, code, docs, tests, research, second_opinion", unknown)
         self.assertEqual(self.writes, writes, "an invalid choice writes nothing")
 
+    def test_models_state_validates_and_survives_other_changes(self):
+        path = "/root/.aidw/providers-claude.json"
+        self.fs.write("providers-claude.json", json.dumps({
+            "active": ["opencode", "codex"], "functions": {"code": "codex"},
+            "models": {"code": {"codex": "terra"}, "research": {"antigravity": "neon"}},
+        }))
+        self.assertEqual(provider_state.read_models(), (
+            {"code": {"codex": "terra"}, "research": {"antigravity": "neon"}}, ""))
+        self.assertEqual(provider_state.read_state(), (("opencode", "codex"), ""))
+        self.assertEqual(provider_state.set_active("codex", False), "")
+        self.assertEqual(self.writes[-1][1]["models"], {
+            "code": {"codex": "terra"}, "research": {"antigravity": "neon"}})
+        self.assertEqual(provider_state.assign_function("docs", "opencode"), "")
+        self.assertEqual(self.writes[-1][1]["models"]["code"]["codex"], "terra")
+        self.assertEqual(provider_state.set_model("code", "codex", "sol"), "")
+        self.assertEqual(self.writes[-1][1]["models"]["code"], {"codex": "sol"})
+        self.assertEqual(provider_state.set_model("code", "codex", ""), "")
+        self.assertNotIn("code", self.writes[-1][1]["models"])
+        self.assertEqual(provider_state.read_models()[0]["research"], {"antigravity": "neon"})
+
+        for models, expected in (
+                ({"nope": {"codex": "terra"}}, "unknown function"),
+                ({"code": {"nope": "terra"}}, "invalid model provider"),
+                ({"code": {"antigravity": "terra"}}, "invalid model provider"),
+                ({"code": {"codex": "Terra!"}}, "invalid model family"),
+                ({"code": {"codex": 3}}, "invalid model family"),
+                ({"code": ["terra"]}, "invalid models"),
+                (["code"], "models")):
+            with self.subTest(models=models):
+                self.fs.files.clear()
+                self.fs.write("providers-claude.json",
+                              json.dumps({"active": ["opencode", "codex"], "models": models}))
+                chosen, error = provider_state.read_models()
+                self.assertEqual(chosen, {})
+                self.assertIn(path, error)
+                self.assertIn(expected, error)
+                active, state_error = provider_state.read_state()
+                self.assertEqual(active, ())
+                self.assertIn(path, state_error)
+        writes = list(self.writes)
+        self.assertIn("unknown function", provider_state.set_model("nope", "codex", "terra"))
+        self.assertIn("invalid provider", provider_state.set_model("code", "antigravity", "terra"))
+        self.assertIn("invalid model family", provider_state.set_model("code", "codex", "Terra!"))
+        self.assertEqual(self.writes, writes, "an invalid model choice writes nothing")
+
     def test_active_functions_respects_the_context(self):
         self.fs.write("providers-claude.json", json.dumps({
             "active": ["opencode", "codex"], "functions": {"code": "codex"}}))

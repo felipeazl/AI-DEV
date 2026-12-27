@@ -108,8 +108,18 @@ contexto tenha `[mods] panel = false`.
 - **Cartões:** um cartão arredondado por provedor, numa grade de duas colunas que quebra para uma no painel estreito.
   **Claude** tem a borda laranja e não tem botão. O provedor ligado tem a borda da linha, o nome, o botão **Desligar**, as
   funções atuais em letra pequena e apagada (o Claude começa por "orquestrar, planejar e revisar" e soma as dele; "sem
-  função" quando não há) e as cotas. O provedor desligado fica apagado e mostra só o nome e **Ligar**; bloqueado ou não
-  instalado mostra o motivo em vez do botão.
+  função" quando não há) e as cotas. O provedor desligado fica apagado, continua mostrando a versão e mostra só o nome e
+  **Ligar**; bloqueado ou não instalado mostra o motivo em vez do botão.
+- **Versão e atualização:** uma linha pequena e apagada por cartão mostra a versão instalada. `available` mostra
+  `0.179.0 → 0.180.0` com **Atualizar**; `waiting` diz "atualiza quando não estiver em uso"; `major` avisa sem botão;
+  `error` mostra o motivo curto em letra apagada com **Atualizar**; `unknown` (Antigravity) mostra a versão e
+  **Atualizar**; `self`, `current` e `updated` mostram só a versão; sem versão não mostra nada. Os modelos que
+  apareceram desde a última checagem aparecem como `novo: gpt-6.2-terra` (até dois, depois `+N`) em cor de destaque
+  discreta.
+- **Atualizar** roda `aidw.py updates run --provider <nome> --json` (limite de 10 minutos, o máximo do host), mostra `atualizando…` no
+  cartão, não bloqueia as outras ações do painel e, ao terminar, relê a lista; um por provedor de cada vez. No rodapé,
+  **Última checagem: 22:40** traz a mais recente entre os provedores e **Checar agora** roda
+  `aidw.py updates check --json`.
 - **Quem faz o quê:** abaixo dos cartões, a linha fixa **Orquestrar, planejar e revisar** com Claude e uma linha por
   função — Explorar o código, Escrever o código, Documentar, Massa e testes automáticos, Pesquisar na web, Segunda opinião
   na revisão — com o nome à esquerda e um seletor à direita. `Ninguém` é uma opção; provedor desligado ganha
@@ -117,6 +127,13 @@ contexto tenha `[mods] panel = false`.
   de provedores por vez (o seletor mostra `…` durante ela e outros cliques são ignorados), a falha deixa o motivo em
   vermelho na linha da função e o seletor no valor real, e escolher o valor atual não chama nada. Sem `functions` na
   resposta (AiDW antigo) a seção não aparece.
+- **Modelo por função:** cada linha de função ganha um segundo seletor, à direita do provedor, com `Automático` e as
+  famílias do provedor efetivo na ordem recebida; o valor é `functions[].model`. Família escolhida mostra o nome, e o
+  `model_id` em uso aparece embaixo da linha em letra pequena e apagada. Família escolhida fora da lista aparece com
+  ` (indisponível)`. Sem famílias aparece só `Automático`; `Ninguém` não tem seletor de modelo. Escolher roda
+  `aidw.py providers model <função> <família|auto> --provider <efetivo> --json` com a mesma trava e os mesmos erros do
+  seletor de provedor; escolher o valor atual não chama nada. Em painel estreito os dois seletores vão para a linha de
+  baixo do nome.
 - **Botão de ligar/desligar** para cada provedor, menos o Claude: roda `aidw.py providers on|off <nome>`; enquanto
   roda, o botão mostra `…`, e um erro fica em vermelho embaixo do provedor. A mudança vale para todos os chats do
   Claude Code da máquina já na próxima delegação; o que está rodando termina normalmente.
@@ -124,9 +141,9 @@ contexto tenha `[mods] panel = false`.
   `aidw.py providers --usage --json`, as janelas do plano (`5h`, `7d`, `30d` em % usada e quando cada uma renova). O
   OpenCode mostra também os tokens de hoje e dos últimos 7 dias nesta máquina. Sem medição ou sem dado, diz por quê
   ("cota indisponível · sem dados", "não instalado", "sem login", "demorou demais para responder").
-- Dados: `aidw.py providers --json` a cada 5 s enquanto o painel desenha (provedores e funções) e
-  `providers --usage --json` a cada 5 min e ao abrir ou ligar/desligar; a mesma resposta alimenta o hover de provedores
-  na faixa. Ligar, desligar ou atribuir não gasta tokens.
+- Dados: `aidw.py providers --json` a cada 5 s enquanto o painel desenha (provedores, funções, famílias, versões e
+  modelos novos) e `providers --usage --json` a cada 5 min e ao abrir ou ligar/desligar; a mesma resposta alimenta o
+  hover de provedores na faixa. Ligar, desligar, atribuir, escolher modelo ou atualizar não gasta tokens.
 
 ## Geral
 

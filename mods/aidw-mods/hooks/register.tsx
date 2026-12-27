@@ -47,6 +47,7 @@ const providers = atom({ plugin: 'aidw-mods', key: 'providers' } as const, null)
 const providersFunctions = atom({ plugin: 'aidw-mods', key: 'providersFunctions' } as const, [])
 const providersUsage = atom({ plugin: 'aidw-mods', key: 'providersUsage' } as const, null)
 const providersBusy = atom({ plugin: 'aidw-mods', key: 'providersBusy' } as const, {})
+const providersUpdating = atom({ plugin: 'aidw-mods', key: 'providersUpdating' } as const, {})
 const providersErrors = atom({ plugin: 'aidw-mods', key: 'providersErrors' } as const, {})
 // The largest context seen since your last message: with the live strip, `usage` already shows the context after
 // compaction when the message arrives; the drop is measured against this peak (2026-11-04).
@@ -247,6 +248,7 @@ let providersKick: Timer | null = null
 let quotaRunning = false
 let quotaAgain = false
 const providerLock = new Set<string>()
+const updateLock = new Set<string>()
 
 const stripUsage = (list: ProviderInfo[]) => list.map(({ usage: _, ...rest }) => rest)
 
@@ -415,6 +417,65 @@ async function assignProvider($: EngineInterface, name: string, provider: string
     const turnedOn = parsed.providers.some(p => p.active && p.state === 'on' && !wasOn.has(p.name))
     if (turnedOn) requestProviderUsage($, await $.clock.now(), true)
   })
+}
+
+/** Chooses the model family of a function on its effective provider; the same lock and error rules as assign. */
+async function assignModel($: EngineInterface, name: string, model: string): Promise<void> {
+  const current = (await read($, providersFunctions)).find(f => f.name === name)
+  if (!current || current.provider === 'none') return
+  if ((current.model ?? 'auto') === model) return
+  await runProviderAction($, `function:${name}`, ['model', name, model, '--provider', current.provider])
+}
+
+// The host caps `$.process.run` at ten minutes (`ProcessRunInit`); 11 min is rejected before it runs.
+const UPDATES_RUN_TIMEOUT_MS = 10 * 60_000
+const UPDATES_CHECK_TIMEOUT_MS = 120_000
+
+/** Marks one provider update (or `check`) busy and clears it afterwards. */
+async function setUpdating($: EngineInterface, key: string, on: boolean): Promise<void> {
+  await update($, providersUpdating, map => {
+    if (on) return { ...map, [key]: true }
+    if (!(key in map)) return map
+    const rest = { ...map }
+    delete rest[key]
+    return rest
+  })
+}
+
+/** Runs an update for one provider; it does not use the provider lock, so the rest of the panel stays usable. */
+async function updateProvider($: EngineInterface, name: string): Promise<void> {
+  if (updateLock.has(name)) return
+  updateLock.add(name)
+  await setUpdating($, name, true)
+  try {
+    await $.process.run(
+      [python, `${root}/aidw.py`, 'updates', 'run', '--provider', name, '--json'],
+      { cwd: root, timeoutMs: UPDATES_RUN_TIMEOUT_MS },
+    ).catch(() => null)
+    providersAt = -Infinity
+    await readProviders($)
+  } finally {
+    updateLock.delete(name)
+    await setUpdating($, name, false)
+  }
+}
+
+/** Checks every provider for updates and re-reads the provider list. */
+async function checkUpdates($: EngineInterface): Promise<void> {
+  if (updateLock.has('check')) return
+  updateLock.add('check')
+  await setUpdating($, 'check', true)
+  try {
+    await $.process.run(
+      [python, `${root}/aidw.py`, 'updates', 'check', '--json'],
+      { cwd: root, timeoutMs: UPDATES_CHECK_TIMEOUT_MS },
+    ).catch(() => null)
+    providersAt = -Infinity
+    await readProviders($)
+  } finally {
+    updateLock.delete('check')
+    await setUpdating($, 'check', false)
+  }
 }
 
 /** The refresh button of the Providers panel: clears the errors, re-reads the list and asks for the quotas. */
@@ -825,6 +886,7 @@ export const register: Register = (on, options) => {
   quotaRunning = false
   quotaAgain = false
   providerLock.clear()
+  updateLock.clear()
 
   on('session.start', async ($, e, next) => {
     await loadLanguage($, true)
@@ -1101,6 +1163,9 @@ export const register: Register = (on, options) => {
         expand: () => undefined,
         toggleProvider: (name, enable) => void toggleProvider($, name, enable),
         assignProvider: (name, provider) => void assignProvider($, name, provider),
+        assignModel: (name, model) => void assignModel($, name, model),
+        updateProvider: name => void updateProvider($, name),
+        checkUpdates: () => void checkUpdates($),
       }
       return Providers(ui, {
         providers: await read($, providers),
@@ -1108,6 +1173,7 @@ export const register: Register = (on, options) => {
         usage: await read($, providersUsage),
         claude: await read($, usage),
         busy: await read($, providersBusy),
+        updating: await read($, providersUpdating),
         errors: await read($, providersErrors),
         now,
         surface: e.surface,
@@ -1132,6 +1198,9 @@ export const register: Register = (on, options) => {
       expand: key => void update($, expanded, x => ({ ...x, [key]: !x[key] })),
       toggleProvider: (name, enable) => void toggleProvider($, name, enable),
       assignProvider: () => undefined,
+      assignModel: () => undefined,
+      updateProvider: () => undefined,
+      checkUpdates: () => undefined,
     }
     return Panel(
       ui,

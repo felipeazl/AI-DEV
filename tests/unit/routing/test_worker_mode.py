@@ -32,21 +32,28 @@ class WorkerModeTest(unittest.TestCase):
         info = resolve_t3_flash_capability({"opencode": {"available": True, "models": [
             {"slug": "opencode-go/deepseek-v4.1-flash", "efforts": ["high"]}]}})
         with patch("aidw_core.execution.opencode.cli_flash", return_value=info) as discover:
-            for host, chat in [("claude-code", "claude"), ("codex", "codex"), ("antigravity", "gemini")]:
-                def route(role, task="plan"):
-                    return compute_route(cfg, {}, {}, role, host_override=host, chat_override=chat,
-                                         qa_task=task, save=False)
-                for role in ("planner", "reviewer", "qa"):
-                    self.assertEqual(route(role)["method"], "inline")
-                self.assertEqual(route("qa", "manual")["method"], "inline")
+            host, chat = "claude-code", "claude"
+
+            def route(role, task="plan"):
+                return compute_route(cfg, {}, {}, role, host_override=host, chat_override=chat,
+                                     qa_task=task, save=False)
+            for role in ("planner", "reviewer", "qa"):
+                self.assertEqual(route(role)["method"], "inline")
+            self.assertEqual(route("qa", "manual")["method"], "inline")
+            for role in ("coder", "explorer", "documenter", "qa"):
+                out = route(role, "data" if role == "qa" else "plan")
+                self.assertEqual((out["host"], out["method"], out["provider"], out["effort"]),
+                                 (host, "cli", "opencode", "high"))
+            self.assertEqual(discover.call_count, 4)
+            for host, chat in (("codex", "codex"), ("antigravity", "gemini")):
                 for role in ("coder", "explorer", "documenter", "qa"):
-                    out = route(role, "data" if role == "qa" else "plan")
-                    self.assertEqual((out["host"], out["method"], out["provider"], out["effort"]),
-                                     (host, "cli", "opencode", "high"))
-            self.assertEqual(discover.call_count, 12)
+                    out = compute_route(cfg, {}, {}, role, host_override=host, chat_override=chat,
+                                        qa_task="data" if role == "qa" else "plan", save=False)
+                    self.assertFalse(out["ok"], role)
+                    self.assertIn("own models", out["error"])
             failed = compute_route(cfg, {}, {}, "coder", host_override="t3-code", save=False)
             self.assertFalse(failed["ok"])
-            self.assertEqual(discover.call_count, 12)
+            self.assertEqual(discover.call_count, 4)
 
     def test_consecutive_failures(self):
         def run(ok, kind="default", delivery="E1", role="coder", provider=None):

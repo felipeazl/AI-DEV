@@ -193,7 +193,7 @@ class InstallTest(unittest.TestCase):
             forms = {"Bash": list(dict.fromkeys([f'"{posix}"', posix, f'"{windows}"', gitbash])),
                      "PowerShell": list(dict.fromkeys([f'"{posix}"', posix, f'"{windows}"', windows]))}
             allowed = ("route *", "guard *", "host", "host *", "models", "models *", "delegate *",
-                       "providers", "providers *", "workers", "workers *", "opencode")
+                       "providers", "providers *", "workers", "workers *", "opencode", "updates", "updates check", "updates check *", "updates models", "updates models *")
             blocked = ("install", "install *", "apply", "apply *", "setup", "setup *", "configure", "configure *",
                        "uninstall", "uninstall *", "migrate", "migrate *", "opencode *")
             for tool, tool_forms in forms.items():

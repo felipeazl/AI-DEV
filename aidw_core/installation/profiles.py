@@ -94,6 +94,9 @@ def _claude_state_ok():
 def configure_workers(targets, workers, dry):
     if workers is None:
         return True
+    if workers == "deepseek" and any(profile in ("codex", "antigravity") for profile in targets):
+        print("[error] Codex and Antigravity only use their own models: DeepSeek workers are not available there")
+        return False
     for profile in targets:
         if profile == "t3":
             continue
@@ -144,8 +147,4 @@ def worker_mode(host):
                "gemini": "antigravity"}.get(host)
     if profile == "claude":
         return "deepseek" if "opencode" in active_providers() else "native"
-    if profile:
-        path = worker_file(profile)
-        if not is_link(GEN_DIR) and not is_link(path) and path.is_file() and path.read_bytes() == b"deepseek":
-            return "deepseek"
     return "native"

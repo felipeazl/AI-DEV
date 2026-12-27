@@ -336,7 +336,7 @@ class Phase5AdaptersAndT3Test(WorktreeSupport, unittest.TestCase):
             self.assertIn("playwright", mcp)
             self.assertFalse([k for k, s in mcp.items() if "command" not in s and "serverUrl" not in s])
             entry = (ext / "skills" / "aidw" / "SKILL.md").read_text(encoding="utf-8")
-            for own in ("invoke_subagent", "route.subagent_model", "`method` `cli`", "Gemini (Antigravity)", "/aidw-done"):
+            for own in ("invoke_subagent", "route.subagent_model", "Antigravity's own models", "Gemini (Antigravity)", "/aidw-done"):
                 self.assertIn(own, entry)
             for foreign in ("native Claude Code subagents", "spawn_agent", "AskUserQuestion", "Skill tool", "$aidw"):
                 self.assertNotIn(foreign, entry)
@@ -351,7 +351,9 @@ class Phase5AdaptersAndT3Test(WorktreeSupport, unittest.TestCase):
             self.assertIn("  - edit_file\n", coder)
             self.assertNotIn("  - edit_file\n", (ext / "agents" / "aidw-explorer.md").read_text(encoding="utf-8"))
             self.assertEqual(len(list((ext / "agents").glob("*.md"))), 5, "planner and reviewer stay in chat")
-            self.assertTrue((ext / "skills" / "aidw" / "roles" / "reviewer.md").is_file())
+            self.assertTrue((ext / "agents" / "aidw-qa.md").is_file(), "QA data and automated runs are delegated")
+            for inline_role in ("planner", "reviewer", "qa"):
+                self.assertTrue((ext / "skills" / "aidw" / "roles" / f"{inline_role}.md").is_file())
 
             # Outside T3, the reviewer runs as a native Claude subagent.
             (root / "aidw.config.toml").write_text(

@@ -1,7 +1,7 @@
 // Pure reading of the AiDW artifacts: the prompt of a delegation, the agent's final JSON, the metrics file,
 // the review rounds and routing.toml. No `$`, so the tests run without the engine.
 
-import type { Delegation as MetricsRow, GoQuota, GoUsage, HoverProvider, OrchestratorRow, OrchestratorStep, OrchestratorUsage, ProviderFunction, ProviderInfo, ProviderState, ProviderUsage, ProviderWindows, RunningAgent, WorkerFailure } from '../types'
+import type { Delegation as MetricsRow, GoQuota, GoUsage, HoverProvider, OrchestratorRow, OrchestratorStep, OrchestratorUsage, ProviderFamily, ProviderFunction, ProviderInfo, ProviderState, ProviderUsage, ProviderVersion, ProviderWindows, RunningAgent, WorkerFailure } from '../types'
 import { t } from './i18n'
 import { TERM, fam } from './names'
 
@@ -272,9 +272,48 @@ function parseProviderFunctions(raw: unknown): ProviderFunction[] {
     if (!name || !provider || !Array.isArray(r.options)) continue
     const options = r.options.filter((x): x is string => typeof x === 'string' && x.trim() !== '')
     if (!options.length) continue
-    out.push({ name, provider, options })
+    const model = typeof r.model === 'string' ? (r.model.trim() || 'auto') : undefined
+    out.push({ name, provider, options, ...(model !== undefined ? { model } : {}) })
   }
   return out
+}
+
+/** The model families of a provider; undefined when the answer is from an older AiDW. */
+function parseProviderFamilies(raw: unknown): ProviderFamily[] | undefined {
+  if (raw === undefined) return undefined
+  if (!Array.isArray(raw)) return []
+  const out: ProviderFamily[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const r = item as Record<string, unknown>
+    const family = typeof r.family === 'string' ? r.family.trim() : ''
+    if (!family) continue
+    const label = typeof r.label === 'string' ? r.label.trim() : ''
+    const model_id = typeof r.model_id === 'string' ? r.model_id.trim() : ''
+    out.push({ family, label: label || family, model_id })
+  }
+  return out
+}
+
+/** The version of a provider; null without cache, undefined when the answer is from an older AiDW. */
+function parseProviderVersion(raw: unknown): ProviderVersion | null | undefined {
+  if (raw === undefined) return undefined
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  return {
+    installed: String(r.installed ?? ''),
+    latest: String(r.latest ?? ''),
+    state: String(r.state ?? ''),
+    message: String(r.message ?? ''),
+    at: String(r.at ?? ''),
+  }
+}
+
+/** The models that appeared since the last check; undefined when the answer is from an older AiDW. */
+function parseNewModels(raw: unknown): string[] | undefined {
+  if (raw === undefined) return undefined
+  if (!Array.isArray(raw)) return []
+  return raw.filter((x): x is string => typeof x === 'string' && x.trim() !== '').map(x => x.trim())
 }
 
 /** The last JSON line of an `aidw.py providers` answer (list, action or usage); null when it is not valid. */
@@ -291,6 +330,9 @@ export function parseProviders(stdout: string): { providers: ProviderInfo[]; fun
       if (!name) continue
       const usage = r.usage && typeof r.usage === 'object' ? parseProviderUsage(r.usage as Record<string, unknown>) : null
       const state = String(r.state ?? 'off')
+      const families = parseProviderFamilies(r.families)
+      const version = parseProviderVersion(r.version)
+      const newModels = parseNewModels(r.new_models)
       providers.push({
         name,
         label: String(r.label ?? name),
@@ -298,6 +340,9 @@ export function parseProviders(stdout: string): { providers: ProviderInfo[]; fun
         state: (state === 'on' || state === 'off' || state === 'not_installed' || state === 'blocked' ? state : 'off') as ProviderState,
         reason: String(r.reason ?? ''),
         ...(usage ? { usage } : {}),
+        ...(families !== undefined ? { families } : {}),
+        ...(version !== undefined ? { version } : {}),
+        ...(newModels !== undefined ? { new_models: newModels } : {}),
       })
     }
     return { providers, functions: parseProviderFunctions(d.functions), error: String(d.error ?? '') }

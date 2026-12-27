@@ -224,7 +224,8 @@ def run_opencode(agent, role, model, effort, prompt, args, ctx, cfg, servers):
     note = WORKER_NOTE.format(servers=", ".join(f"`{k}`" for k in mcp) or "none",
                               folders=f"`{demand}`" + ("" if role in READ_ONLY_ROLES else " and the working directory"))
     # --standalone: the background service ignores this process's environment, and with it the permissions below
-    command = [shutil.which("opencode"), "run", "--standalone", "--model", f"{model['model_id']}#{effort or 'high'}",
+    model_ref = f"{model['model_id']}#{effort}" if effort else model["model_id"]
+    command = [shutil.which("opencode"), "run", "--standalone", "--model", model_ref,
                "--format", "json", "--archived"]
     env = {**os.environ, **{k: str(v) for k, v in (ctx or {}).get("env", {}).items()},
            "OPENCODE_CONFIG_CONTENT": json.dumps({"permissions": worker_permissions(role, args.demand, cfg, ctx),
@@ -233,7 +234,7 @@ def run_opencode(agent, role, model, effort, prompt, args, ctx, cfg, servers):
     live = LiveRun(args.demand, {"provider": "opencode", "agent": agent["name"],
                                  "display": agent.get("display") or agent["name"],
                                  "label": args.label or Path(args.task).stem, "model_id": model["model_id"],
-                                 "effort": effort or "high"})
+                                 "effort": effort or ""})
 
     def on_line(line):
         event = _event(line)

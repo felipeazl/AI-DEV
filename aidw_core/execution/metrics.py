@@ -534,11 +534,11 @@ def record(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         rep.warn("the aidw-mods mod already recorded this delegation: nothing was written")
     else:
         append_metrics(demand, row)
-        if is_t3 and rec_provider == "opencode":
+        if is_t3 and rec_provider in ("opencode", "codex", "gemini", "antigravity", "claude"):
             state = row["state"]
             record_worker_run(demand, {
                 "role": role, "agent": a["display"], "delivery": delivery,
-                "kind": row["kind"], "provider": "opencode", "model_id": model["model_id"],
+                "kind": row["kind"], "provider": rec_provider, "model_id": model["model_id"],
                 "label": args.label, "state": state,
                 "ok": state in ROLE_STATES.get(role, ()) and state != "implementation_failed",
             }, escalate_after(routing))

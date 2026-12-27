@@ -272,6 +272,23 @@ export type GoQuota = Record<'5h' | '7d' | '30d', { percent: number; resetsAt: s
 export type GoUsage = { today: GoUse; week: GoUse; quota?: GoQuota }
 export type Usage = { percent: number; tokens: number; limits: Limit[] }
 
+/** One model family of a provider (`families` of `aidw.py providers --json`). */
+export type ProviderFamily = {
+  family: string
+  label: string
+  model_id: string
+}
+
+/** Installed and latest version of a provider (`version` of `aidw.py providers --json`). */
+export type ProviderVersion = {
+  installed: string
+  latest: string
+  /** `current`, `available`, `waiting`, `updated`, `major`, `self`, `unknown` or `error`. */
+  state: string
+  message: string
+  at: string
+}
+
 /** A CLI provider on this machine (`aidw.py providers --json`). */
 export type ProviderState = 'on' | 'off' | 'not_installed' | 'blocked'
 export type ProviderInfo = {
@@ -282,6 +299,12 @@ export type ProviderInfo = {
   reason: string
   /** Present in `providers --usage` answers. */
   usage?: ProviderUsage
+  /** Model families of the provider; absent in an older AiDW. */
+  families?: ProviderFamily[]
+  /** Version and update state; null without cache, absent in an older AiDW. */
+  version?: ProviderVersion | null
+  /** Models that appeared since the last check; absent in an older AiDW. */
+  new_models?: string[]
 }
 export type ProviderWindows = Partial<Record<'5h' | '7d' | '30d', { percent: number; resetsAt: string }>>
 /** A provider's plan, quotas and tokens (`aidw.py providers --usage`). */
@@ -299,6 +322,8 @@ export type ProviderFunction = {
   provider: string
   /** Providers allowed for the function, without blocked or not installed ones. */
   options: string[]
+  /** Chosen model family for the effective provider, or `auto`; absent in an older AiDW. */
+  model?: string
 }
 
 /** One block of the usage hover: an active CLI provider and its quotas. */
@@ -347,6 +372,8 @@ declare module 'claude-code' {
       providersUsage: Record<string, ProviderUsage> | null
       /** Provider actions running right now (provider name or `function:<name>`). */
       providersBusy: Record<string, boolean>
+      /** Provider updates running right now, by provider name (`check` for the Check now button). */
+      providersUpdating: Record<string, boolean>
       /** Last action failure (provider name or `function:<name>`), shown until the next action. */
       providersErrors: Record<string, string>
       /** The largest context (tokens) seen since your last message: compaction is measured against it. */

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from aidw_core.config.base import slugify
@@ -19,11 +20,76 @@ from aidw_core.config.defaults import (
 )
 from aidw_core.config.functions import FUNCTIONS, effective_functions, function_for_role
 from aidw_core.routing.config import escalate_after, provider_routing, routing_matrix
-from aidw_core.routing.models import CLI_EFFORTS, T3_FLASH_PROVIDER, T3_FLASH_VARIANT, resolve_t3_flash_capability
+from aidw_core.routing.families import families_from_capability, family_entries
+from aidw_core.routing.models import (
+    CLI_EFFORTS, T3_FLASH_PROVIDER, resolve_t3_flash_capability,
+)
 from aidw_core.routing.state import (
     consecutive_worker_failures, load_worker_runs, parse_demand_complexity, save_demand_route,
 )
-from aidw_core.routing.complexity import clamp_effort, classify_complexity, detect_host, enforce_floor
+from aidw_core.routing.complexity import (
+    EFFORT_ORDER, clamp_effort, classify_complexity, detect_host, enforce_floor,
+)
+
+
+def _chosen_model_family(execution: dict, function: str, provider: str) -> str:
+    models = execution.get("models")
+    if not isinstance(models, dict) or not function:
+        return ""
+    by_provider = models.get(function)
+    if not isinstance(by_provider, dict):
+        return ""
+    family = by_provider.get(provider)
+    return family.strip() if isinstance(family, str) else ""
+
+
+def _family_gone_error(function: str, family: str, provider: str, reason: str) -> str:
+    target = function or "<function>"
+    return (f"model family {family!r} for {target} is not available on {provider}: "
+            f"{reason or 'family absent from the catalog'}; choose another with "
+            f"`aidw.py providers model {target} <family|auto>`")
+
+
+def _resolve_provider_info(decision: dict, cfg: dict, catalog: dict, chat_provider: str,
+                           capabilities: dict | None) -> dict:
+    provider = decision["_provider_required"]
+    method = decision.get("_method") or ""
+    family = decision.get("_chosen_family") or ""
+    if method == "t3":
+        cap_key = "gemini" if provider == "antigravity" else provider
+        cap = capabilities.get(cap_key) if isinstance(capabilities, dict) else None
+        if provider == "opencode" and not family:
+            return resolve_t3_flash_capability(capabilities)
+        if provider == "opencode":
+            models = (cap or {}).get("models") if isinstance(cap, dict) else None
+            entries = families_from_capability("opencode", models)
+            return {
+                "available": bool(entries),
+                "reason": "" if entries else "T3 capabilities expose no OpenCode Go model families",
+                "t3_provider": (cap or {}).get("provider_instance_id") or "opencode" if isinstance(cap, dict) else "opencode",
+                "effort_option": (cap or {}).get("effort_option") or "variant" if isinstance(cap, dict) else "variant",
+                "families": entries,
+            }
+        lookup = "gemini" if provider == "antigravity" else provider
+        info = resolve_provider_models(lookup, cfg, catalog, capabilities, chat_provider)
+        models = (cap or {}).get("models") if isinstance(cap, dict) else None
+        return {**info, "families": families_from_capability(provider, models)}
+    if provider == "opencode" and family:
+        entries, reason = family_entries("opencode")
+        return {"available": bool(entries), "reason": reason, "t3_provider": "", "effort_option": "variant",
+                "families": entries}
+    if provider == T3_FLASH_PROVIDER:
+        from aidw_core.execution.opencode import cli_flash
+        return cli_flash()
+    lookup = "gemini" if provider == "antigravity" else provider
+    extra = {"route_provider": provider} if provider == "antigravity" else {}
+    info = resolve_provider_models(lookup, cfg, catalog, capabilities, chat_provider, **extra)
+    if family:
+        entries, reason = family_entries(provider)
+        info = {**info, "families": entries}
+        if not entries and reason and not info.get("reason"):
+            info["reason"] = reason
+    return info
 
 
 def compute_route(cfg: dict, catalog: dict, routing: dict, role_arg: str, *,
@@ -56,20 +122,18 @@ def compute_route(cfg: dict, catalog: dict, routing: dict, role_arg: str, *,
                       load_worker_runs(demand_dir), role, delivery, (kind or "").strip().lower()))
     decision = evaluate_route(**inputs)
     if "_provider_required" in decision:
-        provider = decision["_provider_required"]
-        if provider == T3_FLASH_PROVIDER and host != "t3-code":
-            from aidw_core.execution.opencode import cli_flash
-            info = cli_flash()
-        elif provider == T3_FLASH_PROVIDER:
-            info = resolve_t3_flash_capability(capabilities)
-        else:
-            lookup = "gemini" if provider == "antigravity" else provider
-            extra = {"route_provider": provider} if provider == "antigravity" else {}
-            info = resolve_provider_models(lookup, cfg, catalog, capabilities, chat_provider, **extra)
+        info = _resolve_provider_info(decision, cfg, catalog, chat_provider, capabilities)
         decision = evaluate_route(**inputs, provider_info=info)
     if decision.get("ok") and save and demand_dir is not None:
         demand_dir.mkdir(parents=True, exist_ok=True)
-        decision["routes_file"] = save_demand_route(demand_dir, decision).as_posix()
+        for attempt in range(20):
+            try:
+                decision["routes_file"] = save_demand_route(demand_dir, decision).as_posix()
+                break
+            except PermissionError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
     return decision
 
 
@@ -149,38 +213,50 @@ def evaluate_route(*, cfg: dict, routing: dict, role: str, host: str, chat_provi
                      for p in without_list}
     active = tuple(p for p in active if p not in without_names)
     claude_host = host == "claude-code"
+    t3_host = host == "t3-code"
     if second_opinion and not claude_host:
         return {"ok": False, "error": "--second-opinion is only for Claude Code"}
+    if t3_host and "active" not in execution:
+        # Calls without per-provider state keep the historical T3 default.
+        active = ("opencode",)
     skipped: list[dict] = []
     warnings: list[str] = []
+    chosen_functions = execution.get("functions")
+    if not isinstance(chosen_functions, dict):
+        chosen_functions = None
+    inline = False
+    chosen_family = ""
+    chosen_function = ""
     if claude_host:
-        chosen_functions = execution.get("functions")
-        if not isinstance(chosen_functions, dict):
-            chosen_functions = None
         functions = effective_functions(active, chosen_functions)
         work_remote = any(functions[name] in ("opencode", "codex", "antigravity")
                           for name in ("explore", "code", "docs", "tests"))
         if second_opinion:
+            chosen_function = "second_opinion"
             provider = functions["second_opinion"]
             if provider == "none":
                 return {"ok": False, "error": _second_opinion_error(chosen_functions)}
+            chosen_family = _chosen_model_family(execution, chosen_function, provider)
             if provider == "codex":
                 provider_spec = provider_routing(routing, "codex")
                 tier, effort, floor_applied = provider_spec["tier"], provider_spec["effort"], False
             chosen_provider, method, inline = provider, "cli", False
         elif role == "researcher":
+            chosen_function = "research"
             provider = functions["research"]
+            chosen_family = _chosen_model_family(execution, chosen_function, provider)
             inline = False
             if provider == "antigravity":
                 provider_spec = provider_routing(routing, "antigravity")
                 tier, effort, floor_applied = provider_spec["tier"], provider_spec["effort"], False
                 chosen_provider, method = "antigravity", "cli"
             else:
-                if work_remote and tier == "top":
+                if work_remote and tier == "top" and not chosen_family:
                     tier = "mid"
                 chosen_provider, method = chat_provider or "claude", "native"
         else:
             function = function_for_role(role, qa_task)
+            chosen_function = function or ""
             if function is None:
                 inline = work_remote
                 chosen_provider = chat_provider or "claude"
@@ -188,44 +264,109 @@ def evaluate_route(*, cfg: dict, routing: dict, role: str, host: str, chat_provi
             else:
                 inline = False
                 provider = functions[function]
+                chosen_family = _chosen_model_family(execution, function, provider)
                 if provider == "claude":
                     chosen_provider, method = chat_provider or "claude", "native"
                 else:
                     chosen_provider, method = provider, "cli"
+    elif t3_host:
+        inline_roles = role in ("planner", "reviewer") or (role == "qa" and qa_task in ("plan", "manual"))
+        if inline_roles:
+            inline = True
+            chosen_provider = chat_provider or "claude"
+            method = "inline"
+        else:
+            function = function_for_role(role, qa_task)
+            chosen_function = function or ""
+            explicit = chosen_functions.get(function) if function and chosen_functions else None
+            if explicit:
+                provider = str(explicit).strip().lower()
+                if provider == "none":
+                    return {"ok": False, "error": f"function {function} has no provider; assign one with "
+                                                  f"`aidw.py providers assign {function} codex`"}
+                if provider != "claude" and provider not in active:
+                    return {"ok": False, "error": f"{provider} is off in T3; turn it on with "
+                                                  f"`aidw.py providers on {provider}` or choose another provider "
+                                                  f"for {function} with `aidw.py providers assign {function} <provider>`"}
+            else:
+                provider = "opencode"
+                if provider not in active:
+                    return {"ok": False, "error": "opencode is off in T3; turn it on with "
+                                                  "`aidw.py providers on opencode` or assign a provider to "
+                                                  f"{function} with `aidw.py providers assign {function} <provider>`"}
+            cap_key = "gemini" if provider == "antigravity" else provider
+            if not isinstance(capabilities, dict):
+                return {"ok": False, "error": f"T3 delegation requires capabilities offering {provider} "
+                                              "(run orchestrator_capabilities and save t3-capabilities.json)"}
+            cap = capabilities.get(cap_key)
+            if not isinstance(cap, dict):
+                return {"ok": False, "error": f"T3 capabilities do not offer provider {provider}"}
+            if cap.get("available") is False:
+                return {"ok": False, "error": f"{provider} is disabled in T3 capabilities: "
+                                              f"{cap.get('reason') or 'not available'}"}
+            if provider == "opencode" and cap.get("cross_provider") is False:
+                return {"ok": False, "error": "T3 capabilities forbid cross-provider child tasks to OpenCode"}
+            chosen_family = _chosen_model_family(execution, function or "", provider)
+            if role == "researcher" and provider == "antigravity":
+                provider_spec = provider_routing(routing, "antigravity")
+                tier, effort, floor_applied = provider_spec["tier"], provider_spec["effort"], False
+            chosen_provider, method = provider, "t3"
     else:
-        # Host policy takes precedence over legacy provider profiles and round preferences.
-        deepseek = host != "t3-code" and "opencode" in active
-        # Web search stays with the chat's provider, on a native agent cheaper than the chat (never its top model).
-        cli = deepseek and role != "researcher" and not second_opinion
-        if deepseek and not cli and tier == "top" and not second_opinion:
-            tier = "mid"
-        native_chat_role = host in ("codex", "antigravity", "gemini") and role in ("planner", "reviewer")
-        t3_chat_role = (cli or host == "t3-code") and (role in ("planner", "reviewer") or
-                                                (role == "qa" and qa_task in ("plan", "manual")))
-        inline = native_chat_role or t3_chat_role
-        chosen_provider = chat_provider if (host != "t3-code" and not cli) or inline else T3_FLASH_PROVIDER
-        method = "inline" if inline else ("cli" if cli else "t3" if host == "t3-code" else "native")
-    if method == "native" and role == "coder" and (host == "antigravity" or (host == "codex" and level != "standard")):
-        tier = {"light": "fast", "standard": "mid", "complex": "top"}[level]
-        effort = "medium" if level == "light" or (host == "antigravity" and level == "standard") else "high"
-        floor_applied = False
-    # A CLI worker starts on Flash High and moves to Flash Max after consecutive failures on the same delivery.
-    limit = escalate_after(routing)
-    opencode_cli = method == "cli" and chosen_provider == "opencode"
-    flash = opencode_cli or method == "t3"
+        if (execution.get("workers") or "").strip().lower() == "deepseek":
+            return {"ok": False, "error": f"{host} only uses its own models: DeepSeek workers are not available "
+                                          "(remove --workers deepseek)"}
+        inline = role in ("planner", "reviewer") or (role == "qa" and qa_task in ("plan", "manual"))
+        own = "codex" if host == "codex" else "gemini"
+        chosen_provider = chat_provider or own
+        if inline:
+            method = "inline"
+        else:
+            method = "native"
+            chosen_provider = own
+            if tier == "top":
+                tier = "mid"
+                if EFFORT_ORDER[effort] < EFFORT_ORDER["high"]:
+                    effort = "high"
+            if role == "coder":
+                tier, effort = {"light": ("fast", "medium"), "standard": ("mid", "high"),
+                                "complex": ("mid", "xhigh")}[level]
+    from_choice = bool(chosen_family)
+    opencode_provider = chosen_provider == "opencode" and method in ("cli", "t3")
+    flash = opencode_provider
     model_tier = "fast" if flash else tier
-    if method == "t3" and (not capabilities or T3_FLASH_PROVIDER not in capabilities):
-        return {"ok": False, "error": "T3 delegation requires capabilities containing OpenCode DeepSeek Flash High"}
-    if method == "t3" and capabilities[T3_FLASH_PROVIDER].get("cross_provider") is False:
-        return {"ok": False, "error": "T3 capabilities forbid cross-provider child tasks to OpenCode"}
+    limit = escalate_after(routing)
     if not inline and provider_info is None:
-        return {"_provider_required": chosen_provider}
+        pending = {"_provider_required": chosen_provider, "_method": method}
+        if from_choice:
+            pending["_chosen_family"] = chosen_family
+            pending["_function"] = chosen_function
+        return pending
     info = provider_info or {}
-    if not inline and not info.get("available"):
-        return {"ok": False, "error": f"{chosen_provider} model for {model_tier!r} unavailable for {method}: "
-                f"{info.get('reason') or 'configured family absent from capabilities or catalog'}"}
-    chosen_model = ({"family": "current-chat", "model_id": "current-chat", "label": "current-chat",
-                     "name": "Current chat", "efforts": []} if inline else info.get("tiers", {}).get(model_tier))
+    chosen_model = None
+    if inline:
+        chosen_model = {"family": "current-chat", "model_id": "current-chat", "label": "current-chat",
+                        "name": "Current chat", "efforts": []}
+    elif from_choice:
+        entries = info.get("families") if isinstance(info.get("families"), list) else []
+        entry = next((e for e in entries if isinstance(e, dict) and e.get("family") == chosen_family), None)
+        if entry is None:
+            reason = info.get("reason") or f"family {chosen_family!r} is not in the {chosen_provider} catalog"
+            return {"ok": False, "error": _family_gone_error(chosen_function, chosen_family,
+                                                             chosen_provider, reason)}
+        label = entry.get("label") or chosen_family
+        chosen_model = {
+            **entry,
+            "family": entry.get("family") or chosen_family,
+            "model_id": entry.get("model_id") or chosen_family,
+            "label": label,
+            "name": entry.get("name") or label,
+            "efforts": list(entry.get("efforts") or []),
+        }
+    else:
+        if not info.get("available"):
+            return {"ok": False, "error": f"{chosen_provider} model for {model_tier!r} unavailable for {method}: "
+                                          f"{info.get('reason') or 'configured family absent from capabilities or catalog'}"}
+        chosen_model = info.get("tiers", {}).get(model_tier)
     if method == "native" and role == "coder" and host == "antigravity":
         helium = info.get("implementation_models", [])
         if helium:
@@ -236,13 +377,14 @@ def evaluate_route(*, cfg: dict, routing: dict, role: str, host: str, chat_provi
             return {"ok": False, "error": "Antigravity implementation requires Gemini Helium"}
     if not inline and not chosen_model:
         return {"ok": False, "error": f"{chosen_provider} model for {model_tier!r} unavailable for {method}: "
-                f"{info['reason'] or 'configured family absent from capabilities or catalog'}"}
-    if flash and "high" not in chosen_model.get("efforts", []):
-        return {"ok": False, "error": f"{chosen_model['name']} requires variant high"}
+                                      f"{info.get('reason') or 'configured family absent from capabilities or catalog'}"}
     efforts = chosen_model.get("efforts") or []
-    escalated = flash and worker_failures >= limit and "max" in efforts
-    if flash:
+    escalated = False
+    if flash and not from_choice:
         # A fixed worker contract, not a complexity matrix.
+        if "high" not in efforts:
+            return {"ok": False, "error": f"{chosen_model['name']} requires variant high"}
+        escalated = worker_failures >= limit and "max" in efforts
         effort = CLI_EFFORTS[1 if escalated else 0]
         if escalated:
             warnings.append(f"{worker_failures} consecutive failures on this delivery: DeepSeek Flash Max instead of High")
@@ -250,9 +392,37 @@ def evaluate_route(*, cfg: dict, routing: dict, role: str, host: str, chat_provi
             warnings.append(f"{worker_failures} consecutive failures on this delivery: catalog does not offer "
                             "DeepSeek Flash Max, staying on High")
         if worker_failures >= 2 * limit:
-            warnings.append(f"DeepSeek Flash {effort.capitalize()} keeps failing too: stop, find the cause and take it to the user before "
-                            "another round")
-    eff_final = clamp_effort(effort, efforts) if efforts else ""
+            warnings.append(
+                f"DeepSeek Flash {effort.capitalize()} keeps failing too: stop, find the cause and take it to the user "
+                "before another round")
+        eff_final = clamp_effort(effort, efforts) if efforts else ""
+    elif flash and from_choice:
+        if "high" in efforts:
+            base_effort = "high"
+        else:
+            base_effort = next((e for e in ("xhigh", "max", "medium", "low") if e in efforts), "")
+        effort = base_effort
+        name = chosen_model.get("name") or chosen_model.get("label") or "model"
+        if worker_failures >= limit and base_effort:
+            if "max" in efforts and base_effort != "max":
+                effort = "max"
+                escalated = True
+                warnings.append(f"{worker_failures} consecutive failures on this delivery: "
+                                f"{name} Max instead of {base_effort.capitalize()}")
+            elif "xhigh" in efforts and base_effort != "xhigh":
+                effort = "xhigh"
+                escalated = True
+                warnings.append(f"{worker_failures} consecutive failures on this delivery: "
+                                f"{name} XHigh instead of {base_effort.capitalize()}")
+            elif "max" not in efforts:
+                warnings.append(f"{worker_failures} consecutive failures on this delivery: catalog does not offer "
+                                f"{name} Max, staying on {base_effort.capitalize()}")
+        if worker_failures >= 2 * limit and base_effort:
+            warnings.append(f"{name} {effort.capitalize()} keeps failing too: stop, find the cause and take it to "
+                            "the user before another round")
+        eff_final = effort if effort in efforts else ""
+    else:
+        eff_final = clamp_effort(effort, efforts) if efforts else ""
     model_id = chosen_model["model_id"]
     if chosen_provider in ("gemini", "antigravity") and eff_final:
         model_id = chosen_model.get("effort_ids", {}).get(eff_final, model_id)
@@ -292,7 +462,7 @@ def evaluate_route(*, cfg: dict, routing: dict, role: str, host: str, chat_provi
         "provider": chosen_provider,
         "t3_provider": info.get("t3_provider", ""),
         "effort_option": info.get("effort_option", ""),
-        "variant": eff_final if flash else info.get("variant", T3_FLASH_VARIANT if method == "t3" else ""),
+        "variant": eff_final if flash else info.get("variant", ""),
         "model": chosen_model["family"] if chosen_provider == "claude" else model_id,
         "model_id": model_id,
         "model_label": chosen_model["label"],
@@ -304,6 +474,7 @@ def evaluate_route(*, cfg: dict, routing: dict, role: str, host: str, chat_provi
         "skipped": skipped,
         "warnings": warnings,
         **({"worker_failures": worker_failures, "escalated": escalated} if flash else {}),
+        **({"chosen_model": True} if from_choice else {}),
         "reason": "; ".join(reason_parts),
     }
     return decision

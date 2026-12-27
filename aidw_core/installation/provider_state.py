@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 
@@ -18,6 +19,7 @@ WORKER_PROVIDERS = {
 }
 STATE_FILE = "providers-claude.json"
 LEGACY_FILE = "workers-claude.txt"
+FAMILY_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 CHECK_TIMEOUT_S = 25
 
 
@@ -33,64 +35,103 @@ def _error(path, detail: str) -> str:
     return f"{path}: {detail}"
 
 
-def _read_state() -> tuple[tuple[str, ...], dict[str, str], str]:
-    """(active providers, chosen functions, error). Missing file falls back to the legacy workers-claude.txt."""
+def _read_state() -> tuple[tuple[str, ...], dict[str, str], dict[str, dict[str, str]], str]:
+    """(active providers, chosen functions, chosen models, error). Missing file falls back to the legacy
+    workers-claude.txt."""
     path = state_path()
     legacy = legacy_path()
     try:
         if is_link(GEN_DIR):
-            return (), {}, _error(GEN_DIR, "provider state directory is a link")
+            return (), {}, {}, _error(GEN_DIR, "provider state directory is a link")
         if is_link(path):
-            return (), {}, _error(path, "provider state is a link")
+            return (), {}, {}, _error(path, "provider state is a link")
         if path.exists():
             if not path.is_file():
-                return (), {}, _error(path, "provider state is not a file")
+                return (), {}, {}, _error(path, "provider state is not a file")
             data = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(data, dict) or "active" not in data or not isinstance(data["active"], list):
-                return (), {}, _error(path, 'invalid provider state (expected {"active": [...]})')
+                return (), {}, {}, _error(path, 'invalid provider state (expected {"active": [...]})')
             names = data["active"]
             for name in names:
                 if not isinstance(name, str) or name not in WORKER_PROVIDERS:
-                    return (), {}, _error(path, f"unknown provider {name!r}")
+                    return (), {}, {}, _error(path, f"unknown provider {name!r}")
             chosen = data.get("functions", {})
             if not isinstance(chosen, dict):
-                return (), {}, _error(path, 'invalid provider state (expected "functions": {...})')
+                return (), {}, {}, _error(path, 'invalid provider state (expected "functions": {...})')
             for function, provider in chosen.items():
                 if not isinstance(function, str) or function not in FUNCTIONS:
-                    return (), {}, _error(path, f"unknown function {function!r}")
+                    return (), {}, {}, _error(path, f"unknown function {function!r}")
                 options = FUNCTIONS[function]["options"]
                 if not isinstance(provider, str) or provider not in options:
-                    return (), {}, _error(
+                    return (), {}, {}, _error(
                         path, f"invalid provider {provider!r} for function {function!r} "
                               f"(valid: {', '.join(options)})")
+            raw_models = data.get("models", {})
+            if not isinstance(raw_models, dict):
+                return (), {}, {}, _error(path, 'invalid provider state (expected "models": {...})')
+            models: dict[str, dict[str, str]] = {}
+            for function in FUNCTION_NAMES:
+                if function not in raw_models:
+                    continue
+                by_provider = raw_models[function]
+                if not isinstance(by_provider, dict):
+                    return (), {}, {}, _error(path, f'invalid models for function {function!r} (expected {{...}})')
+                options = FUNCTIONS[function]["options"]
+                chosen_models: dict[str, str] = {}
+                for provider, family in by_provider.items():
+                    if not isinstance(provider, str) or provider not in options:
+                        return (), {}, {}, _error(
+                            path, f"invalid model provider {provider!r} for function {function!r} "
+                                  f"(valid: {', '.join(options)})")
+                    if not isinstance(family, str) or not FAMILY_RE.fullmatch(family):
+                        return (), {}, {}, _error(
+                            path, f"invalid model family {family!r} for function {function!r} and provider {provider!r}")
+                    chosen_models[provider] = family
+                if chosen_models:
+                    models[function] = chosen_models
+            for function in raw_models:
+                if not isinstance(function, str) or function not in FUNCTIONS:
+                    return (), {}, {}, _error(path, f"unknown function {function!r}")
             functions = {name: chosen[name] for name in FUNCTION_NAMES if name in chosen}
-            return tuple(n for n in WORKER_PROVIDERS if n in names), functions, ""
+            return tuple(n for n in WORKER_PROVIDERS if n in names), functions, models, ""
         if is_link(legacy):
-            return (), {}, _error(legacy, "legacy worker selection is a link")
+            return (), {}, {}, _error(legacy, "legacy worker selection is a link")
         if not legacy.exists():
-            return (), {}, ""
+            return (), {}, {}, ""
         if not legacy.is_file():
-            return (), {}, _error(legacy, "legacy worker selection is not a file")
-        return (("opencode",) if legacy.read_bytes() == b"deepseek" else ()), {}, ""
+            return (), {}, {}, _error(legacy, "legacy worker selection is not a file")
+        return (("opencode",) if legacy.read_bytes() == b"deepseek" else ()), {}, {}, ""
     except (OSError, UnicodeError, ValueError, TypeError) as exc:
-        return (), {}, _error(path, f"could not read provider state ({type(exc).__name__})")
+        return (), {}, {}, _error(path, f"could not read provider state ({type(exc).__name__})")
 
 
 def read_state() -> tuple[tuple[str, ...], str]:
     """(active providers, error). Missing file falls back to the legacy workers-claude.txt."""
-    active, _, error = _read_state()
+    active, _, _, error = _read_state()
     return active, error
+
+
+def has_state() -> bool:
+    """Whether the per-provider state file exists (unlike the absent default)."""
+    path = state_path()
+    return not is_link(GEN_DIR) and not is_link(path) and path.is_file()
 
 
 def read_functions() -> tuple[dict[str, str], str]:
     """(chosen functions, error). Absent `functions` means every function uses its default."""
-    _, chosen, error = _read_state()
+    _, chosen, _, error = _read_state()
     return chosen, error
+
+
+def read_models() -> tuple[dict[str, dict[str, str]], str]:
+    """(chosen model family per function and provider, error). Absent models mean automatic."""
+    _, _, models, error = _read_state()
+    return models, error
 
 
 def active_functions(ctx: dict | None = None) -> tuple[dict[str, str], str]:
     """(effective provider per function, error), with the context's restrictions applied."""
-    active, chosen, error = _read_state()
+    active, chosen, _, error = _read_state()
     if error:
         return effective_functions((), None), error
     allowed_names = allowed(ctx)
@@ -110,13 +151,24 @@ def _prepare_legacy() -> tuple[bool, str]:
         return False, _error(legacy, f"could not read legacy worker selection ({type(exc).__name__})")
 
 
-def _write_state(names: set[str], functions: dict[str, str], legacy_deepseek: bool) -> str:
+def _write_state(names: set[str], functions: dict[str, str], legacy_deepseek: bool,
+                 models: dict[str, dict[str, str]] | None = None) -> str:
     path = state_path()
     ordered = [n for n in WORKER_PROVIDERS if n in names]
     chosen = {name: functions[name] for name in FUNCTION_NAMES if name in functions}
     payload: dict = {"active": ordered}
     if chosen:
         payload["functions"] = chosen
+    chosen_models: dict[str, dict[str, str]] = {}
+    for function in FUNCTION_NAMES:
+        by_provider = (models or {}).get(function)
+        if not isinstance(by_provider, dict):
+            continue
+        kept = {provider: family for provider, family in by_provider.items() if isinstance(family, str) and family}
+        if kept:
+            chosen_models[function] = kept
+    if chosen_models:
+        payload["models"] = chosen_models
     try:
         write_json_atomic(path, payload)
         if legacy_deepseek:
@@ -130,7 +182,7 @@ def set_active(name: str, on: bool) -> str:
     """Turns one provider on or off, preserving the others and the chosen functions; returns "" or the error."""
     if name not in WORKER_PROVIDERS:
         return _error(state_path(), f"unknown provider {name!r}")
-    active, functions, error = _read_state()
+    active, functions, models, error = _read_state()
     if error:
         return error
     legacy_deepseek, error = _prepare_legacy()
@@ -141,7 +193,7 @@ def set_active(name: str, on: bool) -> str:
         names.add(name)
     else:
         names.discard(name)
-    return _write_state(names, functions, legacy_deepseek)
+    return _write_state(names, functions, legacy_deepseek, models)
 
 
 def assign_function(function: str, provider: str) -> str:
@@ -153,7 +205,7 @@ def assign_function(function: str, provider: str) -> str:
     if provider not in options:
         return _error(state_path(), f"invalid provider {provider!r} for function {function!r} "
                                     f"(valid: {', '.join(options)})")
-    active, functions, error = _read_state()
+    active, functions, models, error = _read_state()
     if error:
         return error
     legacy_deepseek, error = _prepare_legacy()
@@ -163,7 +215,34 @@ def assign_function(function: str, provider: str) -> str:
     if provider in WORKER_PROVIDERS:
         names.add(provider)
     updated = {**functions, function: provider}
-    return _write_state(names, updated, legacy_deepseek)
+    return _write_state(names, updated, legacy_deepseek, models)
+
+
+def set_model(function: str, provider: str, family: str) -> str:
+    """Saves or clears (`family == ""`) the model family of a function on one provider; returns "" or the error."""
+    if function not in FUNCTIONS:
+        return _error(state_path(), f"unknown function {function!r} "
+                                    f"(valid: {', '.join(FUNCTION_NAMES)})")
+    options = FUNCTIONS[function]["options"]
+    if provider not in options:
+        return _error(state_path(), f"invalid provider {provider!r} for function {function!r} "
+                                    f"(valid: {', '.join(options)})")
+    if family and not FAMILY_RE.fullmatch(family):
+        return _error(state_path(), f"invalid model family {family!r} for function {function!r}")
+    active, functions, models, error = _read_state()
+    if error:
+        return error
+    legacy_deepseek, error = _prepare_legacy()
+    if error:
+        return error
+    updated = {name: dict(by_provider) for name, by_provider in models.items()}
+    if family:
+        updated.setdefault(function, {})[provider] = family
+    else:
+        updated.get(function, {}).pop(provider, None)
+        if not updated.get(function):
+            updated.pop(function, None)
+    return _write_state(set(active), functions, legacy_deepseek, updated)
 
 
 def clear_state(dry: bool = False) -> str:

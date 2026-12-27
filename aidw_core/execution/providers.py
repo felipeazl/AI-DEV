@@ -11,6 +11,7 @@ import os
 import json
 from datetime import datetime
 import argparse
+from aidw_core.execution import provider_updates
 from aidw_core.execution.opencode import run_opencode
 from aidw_core.execution.contracts import contract_error
 from aidw_core.execution.task_headers import task_headers
@@ -28,7 +29,7 @@ from aidw_core.config.serialization import toml_value
 from aidw_core.routing.config import escalate_after, load_routing
 from aidw_core.infra.guard import guard_check, guard_snapshot, snapshot_file
 from aidw_core.execution.metrics import append_delivery_usage, append_metrics, claude_limits, codex_limits
-from aidw_core.routing.models import CLI_EFFORTS, EFFORTS
+from aidw_core.routing.models import EFFORTS
 from aidw_core.config.paths import (
     CLAUDE_AGENTS_JSON,
     GEN_AGENTS_DIR,
@@ -402,6 +403,7 @@ def codex_start_turn(on_wait=None, folder: Path | None = None) -> Path | None:
 
 
 def run_codex(a: dict, role: str, model: dict, effort: str, prompt: str, args, ctx, cfg, servers) -> dict:
+    provider_updates.wait_for_update("codex")
     cmd, stdin, last = build_codex_cmd(a, role, model, effort, prompt, args, ctx, cfg, servers)
     demand = Path(args.demand).resolve()
     cwd = _codex_cwd(role, args)
@@ -511,6 +513,7 @@ def run_gemini(a: dict, role: str, model: dict, effort: str, prompt: str, args, 
     if role not in ANTIGRAVITY_ROLES:
         return {"ok": False, "reason": "error",
                 "error": f"antigravity only runs read-only roles ({', '.join(ANTIGRAVITY_ROLES)}): {role} is not allowed"}
+    provider_updates.wait_for_update("antigravity")
     demand = Path(args.demand).resolve()
     demand.mkdir(parents=True, exist_ok=True)
     cmd, content, prompt_file = build_gemini_cmd(a, role, model, effort, prompt, args, ctx, cfg, servers)
@@ -588,14 +591,18 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         rep.error(f"unsupported executor provider {requested_provider!r} (valid: {', '.join((*ADAPTERS, 'antigravity'))})")
 
     if provider == "opencode":
-        if not re.fullmatch(r"opencode-go/deepseek-v\d+(?:\.\d+)*-flash", str(active_route.get("model_id"))) or active_route.get("effort") not in CLI_EFFORTS:
-            rep.error("Expected a stable OpenCode Go DeepSeek Flash High or Max route")
+        route_model = str(active_route.get("model_id") or "")
+        if not route_model.startswith("opencode-go/") or len(route_model) <= len("opencode-go/"):
+            rep.error("Expected an OpenCode Go model route")
+        if active_route.get("effort") and active_route.get("effort") not in EFFORTS:
+            rep.error("Expected a valid OpenCode Go effort route")
         if active_route.get("method") != "cli" or route_provider != provider:
-            rep.error("Run route --workers deepseek for this role first")
+            rep.error("Run route with OpenCode as the provider for this role first")
         if not args.worktree or not Path(args.worktree).is_dir():
             rep.error("OpenCode requires an explicit existing --worktree")
-        if args.model and args.model != active_route.get("model_id") or args.effort and args.effort != active_route.get("effort"):
-            rep.error("OpenCode must use the routed DeepSeek model and effort")
+        if (args.model and args.model != active_route.get("model_id")) or (
+                args.effort and args.effort != active_route.get("effort")):
+            rep.error("OpenCode must use the routed model and effort")
     if provider == "gemini" and role not in ANTIGRAVITY_ROLES:
         rep.error(f"antigravity only runs read-only roles ({', '.join(ANTIGRAVITY_ROLES)}): {role} is not allowed")
     if provider == "codex" and role in ("coder", "qa"):
@@ -625,8 +632,11 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         else:
             rep.error(f"no resolved {provider} model for tier {tier!r} (pass --model or authenticate {provider})")
 
-    effort = args.effort or (active_route.get("effort") if route_provider == provider else "") \
-        or (a["effort"] if a else "")
+    if provider == "opencode" and route_provider == provider and active_route:
+        effort = args.effort or (active_route.get("effort") or "")
+    else:
+        effort = args.effort or (active_route.get("effort") if route_provider == provider else "") \
+            or (a["effort"] if a else "")
     if effort and effort not in EFFORTS:
         rep.error(f"invalid --effort {effort!r} (valid: {', '.join(EFFORTS)})")
     if model and not model.get("efforts"):

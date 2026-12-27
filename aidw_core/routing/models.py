@@ -45,6 +45,48 @@ def parse_model_family(slug: str, known_families: set[str] | None = None) -> tup
     return s, ver
 
 
+VERSION_TOKEN_RE = re.compile(r"^(?:[a-z]?\d+(?:\.\d+)*|[a-z]{2,}\d+(?:\.\d+)*)$")
+PREFIXED_VERSION_RE = re.compile(r"^([a-z]{2,})\d+(?:\.\d+)*$")
+UNSTABLE_TOKEN_RE = re.compile(r"(?:^|[-.])(?:alpha|beta|rc|preview|nightly|dev|experimental|canary)(?:[-.\d]|$)")
+
+
+def opencode_family(model_id: str) -> str:
+    """OpenCode Go model id without the version: `kimi-k3.1-pro-fast` -> `kimi-pro-fast`."""
+    raw = str(model_id).strip().lower()
+    if "/" in raw:
+        raw = raw.rsplit("/", 1)[-1]
+    parts: list[str] = []
+    for token in (t for t in raw.split("-") if t):
+        if re.fullmatch(r"\d+(?:\.\d+)*", token):
+            continue
+        if re.fullmatch(r"[a-z]\d+(?:\.\d+)*", token):
+            continue
+        if match := PREFIXED_VERSION_RE.fullmatch(token):
+            token = match.group(1)
+        parts.append(token)
+    return "-".join(parts) or raw
+
+
+def is_unstable_model(model_id: str) -> bool:
+    """Prerelease or experimental ids are never the newest stable version."""
+    raw = str(model_id).strip().lower()
+    if "/" in raw:
+        raw = raw.rsplit("/", 1)[-1]
+    return bool(UNSTABLE_TOKEN_RE.search(raw))
+
+
+def model_version_key(model_id: str) -> tuple[int, ...]:
+    """Numeric version extracted from a model id for newest-stable selection."""
+    raw = str(model_id).strip().lower()
+    if "/" in raw:
+        raw = raw.rsplit("/", 1)[-1]
+    nums: list[int] = []
+    for token in raw.split("-"):
+        for part in token.split("."):
+            nums.extend(int(x) for x in re.findall(r"\d+", part))
+    return tuple(nums)
+
+
 def load_capabilities(path: str | Path | None) -> dict | None:
     """Reads a capabilities JSON (either T3 `orchestrator_capabilities` output or a simple `{providers: {...}}`
     snapshot for tests/scripts) and normalizes it to `{provider: {available, provider_instance_id, models}}`."""

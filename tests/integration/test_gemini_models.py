@@ -59,7 +59,7 @@ class GeminiNativeModelsTest(unittest.TestCase):
             coder = run_aidw(root, "route", "--role", "coder", "--host", "antigravity", "--no-save", "--json")
             self.assertEqual(coder.returncode, 0, coder.stdout + coder.stderr)
             decision = json.loads(coder.stdout)
-            self.assertEqual((decision["model_id"], decision["effort"]), ("gemini-helium-medium", "medium"))
+            self.assertEqual((decision["model_id"], decision["effort"]), ("gemini-helium-high", "high"))
             self.assertIn(decision["model_id"], decision["reason"])
             updated = run_aidw(root, "install", "--provider", "gemini")
             self.assertEqual(updated.returncode, 0, updated.stdout + updated.stderr)
@@ -67,4 +67,4 @@ class GeminiNativeModelsTest(unittest.TestCase):
             # the file only takes a tier; the exact model goes in the call
             self.assertIn("model: flash\n", agent.read_text(encoding="utf-8"))
             self.assertEqual((decision["subagent_type"], decision["subagent_model"]),
-                             ("aidw-coder", "Gemini Helium (Medium)"))
+                             ("aidw-coder", "Gemini Helium (High)"))

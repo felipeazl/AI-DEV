@@ -277,6 +277,55 @@ test('parseProviders: provedores, funções e cotas', () => {
   expect(parseProviders('não é json')).toBeNull()
 })
 
+test('parseProviders: famílias, versão, modelos novos e modelo por função; resposta antiga omite os campos', () => {
+  const answer = parseProviders(JSON.stringify({
+    providers: [
+      providerRow('codex', 'Codex', {
+        families: [
+          { family: 'terra', label: 'Terra', model_id: 'gpt-6.1-terra' },
+          { family: 'astra', label: 'Astra', model_id: 'gpt-6.1-astra' },
+          { family: '', label: 'ignored', model_id: 'x' },
+        ],
+        version: { installed: '0.179.0', latest: '0.180.0', state: 'available', message: '', at: '2026-12-26T22:40:00' },
+        new_models: ['gpt-6.2-terra', 1, ' gpt-6.2-sol '],
+      }),
+      providerRow('antigravity', 'Antigravity', { families: [], version: null, new_models: [] }),
+    ],
+    functions: [
+      { name: 'code', provider: 'codex', options: ['codex'], model: 'terra' },
+      { name: 'docs', provider: 'codex', options: ['codex'], model: '' },
+      { name: 'old', provider: 'codex', options: ['codex'] },
+    ],
+    error: '',
+  }))
+  expect(answer?.providers[0]?.families).toEqual([
+    { family: 'terra', label: 'Terra', model_id: 'gpt-6.1-terra' },
+    { family: 'astra', label: 'Astra', model_id: 'gpt-6.1-astra' },
+  ])
+  expect(answer?.providers[0]?.version).toEqual({
+    installed: '0.179.0', latest: '0.180.0', state: 'available', message: '', at: '2026-12-26T22:40:00',
+  })
+  expect(answer?.providers[0]?.new_models).toEqual(['gpt-6.2-terra', 'gpt-6.2-sol'])
+  expect(answer?.providers[1]?.name).toBe('antigravity')
+  expect(answer?.functions).toEqual([
+    { name: 'code', provider: 'codex', options: ['codex'], model: 'terra' },
+    { name: 'docs', provider: 'codex', options: ['codex'], model: 'auto' },
+    { name: 'old', provider: 'codex', options: ['codex'] },
+  ])
+  expect(answer?.providers[1]?.families).toEqual([])
+  expect(answer?.providers[1]?.version).toBeNull()
+  expect(answer?.providers[1]?.new_models).toEqual([])
+  // old AiDW: no fields; they stay absent so the panel draws as before
+  const old = parseProviders(JSON.stringify({
+    providers: [providerRow('claude', 'Claude', { active: true, state: 'on' })],
+    functions: [{ name: 'code', provider: 'claude', options: ['claude'] }],
+  }))
+  expect('families' in (old?.providers[0] ?? {})).toBe(false)
+  expect('version' in (old?.providers[0] ?? {})).toBe(false)
+  expect('new_models' in (old?.providers[0] ?? {})).toBe(false)
+  expect('model' in (old?.functions[0] ?? {})).toBe(false)
+})
+
 test('hoverUsageFrom: um provedor, três provedores e desligado fora da lista', () => {
   const map = {
     opencode: {

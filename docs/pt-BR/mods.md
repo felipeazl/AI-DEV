@@ -96,9 +96,15 @@ O `/providers` (ou o botão **Provedores** da faixa) abre os provedores de CLI d
 funciona fora do modo orquestrador. Detalhado em [panel.md](panel.md#provedores).
 
 - **Cartões** de **Claude**, **OpenCode**, **Codex** e **Antigravity**: os ligados mostram as funções atuais, as cotas e o
-  botão **Desligar**; os desligados ficam apagados com **Ligar**; bloqueado ou não instalado mostra o motivo.
-- **Quem faz o quê** atribui cada função a um provedor com `aidw.py providers assign <função> <provedor>`; provedor
-  desligado é ligado junto, e uma ação de provedores roda por vez.
+  botão **Desligar**; os desligados ficam apagados com **Ligar** e continuam mostrando a versão; bloqueado ou não
+  instalado mostra o motivo. Cada cartão mostra a versão instalada, o estado da atualização (com **Atualizar** quando
+  há) e os modelos novos desde a última checagem (`novo: …`); o rodapé mostra a última checagem e **Checar agora**.
+- **Quem faz o quê** atribui cada função a um provedor com `aidw.py providers assign <função> <provedor>` e escolhe a
+  família de modelo com `aidw.py providers model <função> <família|auto> --provider <efetivo>` (ou `Automático`); a
+  família escolhida mostra o `model_id` embaixo da linha. Provedor desligado é ligado junto, e uma ação de provedores
+  roda por vez.
+- **Atualizar** roda `aidw.py updates run --provider <nome> --json` (limite de 10 minutos, o máximo do host) sem bloquear o resto do
+  painel, um por provedor, e **Checar agora** roda `aidw.py updates check --json`.
 - O botão de ligar/desligar roda `aidw.py providers on|off <nome>`. A mudança vale para todos os chats do Claude Code da
   máquina já na próxima delegação, e o que está rodando termina normalmente; não gasta tokens.
 - Cada provedor ligado mostra as cotas do plano (`5h`, `7d`, `30d`), consultadas na CLI do provedor; um erro aparece

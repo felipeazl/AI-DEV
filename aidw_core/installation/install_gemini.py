@@ -95,12 +95,14 @@ def build_gemini_install(cfg: dict, catalog: dict, rep: Report, capabilities: di
     for role, g in b["agents"].items():
         a = resolved[role]
         route = evaluate_route(cfg=cfg, routing=b["routing"], role=role, host="antigravity",
-                               chat_provider="gemini", ctx_signals={}, resolved=resolved, provider_info=gem_models)
+                               chat_provider="gemini", ctx_signals={}, resolved=resolved, provider_info=gem_models,
+                               qa_task="automated")
         if not route["ok"]:
             rep.error(f"Gemini agent {role}: {route['error']}")
             return None
-        if route["method"] == "inline":
+        if route["method"] == "inline" or role == "qa":  # QA plans in the chat and runs the automatic part as an agent
             files[entry / "roles" / f"{a['name']}.md"] = g["prompt"].encode("utf-8")
+        if route["method"] == "inline":
             continue
         files[ANTIGRAVITY_PLUGIN_DIR / "agents" / f"{CODEX_NS}{a['name']}.md"] = render_antigravity_subagent(
             role, a, g["meta"], g["prompt"], route["effective_tier"]).encode("utf-8")

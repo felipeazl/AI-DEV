@@ -108,8 +108,16 @@ The CLI providers of this machine; it needs no demand and opens outside orchestr
 - **Cards:** one rounded card per provider, in a two-column grid that wraps to one column in a narrow panel. **Claude**
   has the orange border and no button. A provider that is on has the line border, its name, the **Turn off** button, the
   functions it currently does in small dim text (Claude starts with "orchestrate, plan and review" and adds its own;
-  "no function" when it has none) and its quotas. A provider that is off is dimmed and shows only its name and
-  **Turn on**; blocked or not installed shows the reason instead of the button.
+  "no function" when it has none) and its quotas. A provider that is off is dimmed, keeps its version line, and shows
+  only its name and **Turn on**; blocked or not installed shows the reason instead of the button.
+- **Version and updates:** a small dim line per card shows the installed version. `available` shows
+  `0.179.0 → 0.180.0` with **Update**; `waiting` says "updates when not in use"; `major` warns with no button; `error`
+  shows the short reason in dim text with **Update**; `unknown` (Antigravity) shows the version and **Update**;
+  `self`, `current` and `updated` show only the version; no version shows nothing. Models that appeared since the last
+  check appear as `new: gpt-6.2-terra` (up to two, then `+N`) in a discreet highlight color.
+- **Update** runs `aidw.py updates run --provider <name> --json` (10-minute limit, the host maximum), shows `updating…` in the card,
+  does not block the other panel actions, and re-reads the list when it ends; one update per provider at a time. The
+  footer shows the latest check time (**Last check: 22:40**) and **Check now** runs `aidw.py updates check --json`.
 - **Who does what:** below the cards, the fixed line **Orchestrate, plan and review** with Claude, then one line per
   function — Explore the code, Write the code, Document, Test data and automated tests, Search the web, Second opinion in
   review — with its name on the left and a selector on the right. `Nobody` is an option; a provider that is off is marked
@@ -117,6 +125,13 @@ The CLI providers of this machine; it needs no demand and opens outside orchestr
   <provider>`; only one provider action runs at a time (the selector shows `…` while it runs, and other clicks are
   ignored), a failure leaves the reason in red on the function line and the selector on the real value, and choosing the
   current value calls nothing. Without `functions` in the answer (an older AiDW) the section does not appear.
+- **Model per function:** each function line has a second selector, to the right of the provider, with `Automatic`
+  and the families of the effective provider in the order received; the value is `functions[].model`. A chosen family
+  shows its name, and the `model_id` in use appears below the row in small dim text. A chosen family missing from the
+  list appears with ` (unavailable)`. Without families only `Automatic` is shown; `Nobody` has no model selector.
+  Choosing runs `aidw.py providers model <function> <family|auto> --provider <effective> --json` with the same lock and
+  error rules as the provider selector; choosing the current value calls nothing. In a narrow panel both selectors move
+  to the line below the name.
 - **On/off button** for each provider except Claude: runs `aidw.py providers on|off <name>`; while it runs the button
   shows `…`, and an error stays in red under the provider. The change applies to every Claude Code chat on the machine
   at the next delegation; what is running finishes normally.
@@ -124,9 +139,9 @@ The CLI providers of this machine; it needs no demand and opens outside orchestr
   `aidw.py providers --usage --json`, the plan windows (`5h`, `7d`, `30d` as % used and when each one resets).
   OpenCode also shows its tokens today and in the last 7 days on this machine. Without measurement or data it says
   why ("quota unavailable · no data", "not installed", "not signed in", "timed out").
-- Data: `aidw.py providers --json` every 5 s while the panel draws (providers and functions) and
-  `providers --usage --json` every 5 min and on opening or toggling; the same answer feeds the strip's provider hover.
-  Toggling or assigning does not spend tokens.
+- Data: `aidw.py providers --json` every 5 s while the panel draws (providers, functions, families, versions and new
+  models) and `providers --usage --json` every 5 min and on opening or toggling; the same answer feeds the strip's
+  provider hover. Toggling, assigning, choosing a model or updating does not spend tokens.
 
 ## General
 

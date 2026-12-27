@@ -32,7 +32,8 @@ def global_managed_settings(cfg: dict, ctx: dict | None, servers: dict) -> dict:
                   for sub in ("record *", "status", "status *", "doctor", "project *", "demand *", "session *",
                               "worktree *", "context *", "kb *",
                               "route *", "guard *", "host", "host *", "models", "models *", "delegate *",
-                              "providers", "providers *", "workers", "workers *", "opencode")]
+                              "providers", "providers *", "workers", "workers *", "opencode",
+                              "updates", "updates check", "updates check *", "updates models", "updates models *")]
     return {
         "allow": list(dict.fromkeys([*perms.get("allow", []), *aidw_rules,
                                      *[f"mcp__{k}" for k, s in servers.items() if s.get("allow")]])),

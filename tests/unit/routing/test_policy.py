@@ -30,10 +30,11 @@ class PureRoutingPolicyTest(unittest.TestCase):
             "top": {"family": "sol", "model_id": "gpt-6.2-sol", "label": "sol", "name": "Sol",
                     "efforts": ["medium", "high"]}},
                  "t3_provider": "codex", "effort_option": "reasoningEffort"}
-        for files, expected in ((1, ("luna", "medium")), (3, ("terra", "high")), (8, ("sol", "high"))):
+        for files, expected in ((1, ("luna", "medium")), (3, ("terra", "high")), (8, ("terra", "high"))):
             route = evaluate_route(cfg={}, routing={}, role="coder", host="codex", chat_provider="codex",
                                    ctx_signals={"files": files, "systems": 1, "signals": []}, provider_info=codex)
             self.assertEqual((route["model_id"].split("-")[-1], route["effort"]), expected)
+            self.assertNotEqual(route["tier"], "top")
 
         helium = {"available": True, "reason": "", "tiers": {
             "fast": {"family": "helium", "model_id": "gemini-helium", "label": "helium", "name": "Helium",
@@ -43,10 +44,11 @@ class PureRoutingPolicyTest(unittest.TestCase):
             "top": {"family": "helium", "model_id": "gemini-helium", "label": "helium", "name": "Helium",
                     "efforts": ["medium", "high"]}},
                   "t3_provider": "antigravity", "effort_option": "thought_level"}
-        for files, effort in ((1, "medium"), (3, "medium"), (8, "high")):
+        for files, effort in ((1, "medium"), (3, "high"), (8, "high")):
             route = evaluate_route(cfg={}, routing={}, role="coder", host="antigravity", chat_provider="gemini",
                                    ctx_signals={"files": files, "systems": 1, "signals": []}, provider_info=helium)
             self.assertEqual((route["model_id"], route["effort"]), ("gemini-helium", effort))
+            self.assertNotEqual(route["tier"], "top")
 
     def test_qa_routing_uses_resolved_inputs_without_io(self) -> None:
         with patch.object(sys, "path", [str(REPO), *sys.path]):

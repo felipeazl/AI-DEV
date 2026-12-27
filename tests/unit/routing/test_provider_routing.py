@@ -184,20 +184,24 @@ class ProviderRoutingTest(unittest.TestCase):
         off = self.route((), "coder", functions={"code": "codex"})
         self.assertEqual((off["method"], off["provider"]), ("native", "claude"))
 
-    def test_hosts_codex_antigravity_and_t3_ignore_functions(self) -> None:
+    def test_hosts_codex_antigravity_and_t3_use_their_own_rules(self) -> None:
         cfg = {"execution": {"active": ("opencode", "codex", "antigravity"),
                              "functions": {"code": "claude", "explore": "claude", "research": "claude",
                                            "second_opinion": "antigravity"}}}
         codex_coder = compute_route(cfg, {}, {}, "coder", host_override="codex", chat_override="codex",
                                     save=False)
-        self.assertEqual((codex_coder["method"], codex_coder["provider"]), ("cli", "opencode"))
+        self.assertEqual((codex_coder["method"], codex_coder["provider"], codex_coder["model_id"]),
+                         ("native", "codex", "gpt-6.1-terra"))
         ag_researcher = compute_route(cfg, {}, {}, "researcher", host_override="antigravity",
                                       chat_override="gemini", save=False)
-        self.assertEqual((ag_researcher["method"], ag_researcher["provider"]), ("native", "gemini"))
+        self.assertEqual((ag_researcher["method"], ag_researcher["provider"], ag_researcher["model_id"]),
+                         ("native", "gemini", "gemini-4-neon-medium"))
+        t3_cfg = {"execution": {"active": ("opencode",), "functions": {"code": "opencode"}}}
         with patch("aidw_core.routing.policy.resolve_t3_flash_capability", return_value=OPENCODE_INFO):
-            t3_coder = compute_route(cfg, {}, {}, "coder", host_override="t3-code", chat_override="claude",
+            t3_coder = compute_route(t3_cfg, {}, {}, "coder", host_override="t3-code", chat_override="claude",
                                      capabilities={"opencode": {"cross_provider": True}}, save=False)
-        self.assertEqual((t3_coder["method"], t3_coder["provider"]), ("t3", "opencode"))
+        self.assertEqual((t3_coder["method"], t3_coder["provider"], t3_coder["model_id"]),
+                         ("t3", "opencode", "opencode-go/deepseek-v4.1-flash"))
 
     def test_second_opinion_and_researcher_use_provider_config(self) -> None:
         routing = {"routing": {"providers": {
@@ -233,7 +237,7 @@ class ProviderRoutingTest(unittest.TestCase):
         planner = self.route(active, "planner", without=("opencode",))
         self.assertEqual((planner["method"], planner["provider"]), ("native", "claude"))
 
-    def test_hosts_codex_antigravity_and_t3_stay_as_before(self) -> None:
+    def test_hosts_codex_antigravity_and_t3_routes(self) -> None:
         legacy = {"execution": {"workers": "deepseek"}}
         with patch("aidw_core.routing.policy.resolve_provider_models", side_effect=self._resolve), \
                 patch("aidw_core.execution.opencode.cli_flash", return_value=OPENCODE_INFO), \
@@ -242,13 +246,8 @@ class ProviderRoutingTest(unittest.TestCase):
             for host, chat in (("codex", "codex"), ("antigravity", "gemini")):
                 coder = compute_route(legacy, {}, {}, "coder", host_override=host, chat_override=chat,
                                       save=False)
-                self.assertEqual((coder["method"], coder["provider"]), ("cli", "opencode"))
-                planner = compute_route(legacy, {}, {}, "planner", host_override=host, chat_override=chat,
-                                        save=False)
-                self.assertEqual((planner["method"], planner["provider"]), ("inline", chat))
-                researcher = compute_route(legacy, {}, {}, "researcher", host_override=host,
-                                           chat_override=chat, save=False)
-                self.assertEqual((researcher["method"], researcher["provider"]), ("native", chat))
+                self.assertFalse(coder["ok"])
+                self.assertIn("own models", coder["error"])
             t3 = compute_route(legacy, {}, {}, "coder", host_override="t3-code", chat_override="claude",
                                capabilities={"opencode": {"cross_provider": True}}, save=False)
             self.assertEqual((t3["method"], t3["provider"]), ("t3", "opencode"))
@@ -256,11 +255,12 @@ class ProviderRoutingTest(unittest.TestCase):
                                           chat_override="claude",
                                           capabilities={"opencode": {"cross_provider": True}}, save=False)
             self.assertEqual((t3_researcher["method"], t3_researcher["provider"]), ("t3", "opencode"))
-            # Active providers are a Claude Code concept; other hosts keep the workers switch.
+            # Active providers and functions belong to Claude Code and T3; Codex ignores them.
             codex_host = compute_route({"execution": {"active": ("opencode", "codex", "antigravity")}}, {},
                                        {}, "researcher", host_override="codex", chat_override="codex",
                                        save=False)
-            self.assertEqual((codex_host["method"], codex_host["provider"]), ("native", "codex"))
+            self.assertEqual((codex_host["method"], codex_host["provider"], codex_host["model_id"]),
+                             ("native", "codex", "gpt-6.1-terra"))
 
     def test_second_opinion_is_refused_outside_claude_code(self) -> None:
         for host, chat in (("codex", "codex"), ("antigravity", "gemini")):

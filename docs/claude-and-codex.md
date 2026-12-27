@@ -12,7 +12,9 @@ AiDW is a multi-provider workflow supporting **T3 Code** (cross-provider orchest
 
 ## Host routing
 
-In T3 the chat plans, reviews, defines QA criteria and guides manual testing. Search, research, documentation, implementation, test data and automation use DeepSeek Flash through OpenCode Go at `variant=high`; after 2 consecutive failures of the role on the same delivery `route` moves it to `variant=max` when the catalog offers it (otherwise it stays on High with a warning). Missing support stops delegation. In Codex and Antigravity the host chat plans and reviews. Codex routes implementation to Luna, Terra or Sol by increasing complexity. Antigravity uses Helium at medium or high.
+In T3 the chat plans, reviews, defines QA criteria and guides manual testing. The same functions, active providers and chosen models as the panel apply, with the model coming from the provider's capabilities; planner, reviewer and QA planning stay inline. With only OpenCode on and nothing chosen, delegated work uses DeepSeek Flash through OpenCode Go at `variant=high`, moving to `variant=max` after 2 consecutive failures when the catalog offers it (otherwise it stays on High with a warning). A disabled provider or one missing from capabilities stops the route with its name.
+
+In Codex and Antigravity the host chat plans, designs and reviews. They use only their own models: planner, reviewer and QA planning stay inline, every delegated role is capped at `mid` (never the chat's top family), and complexity raises the effort. The coder runs `fast`/`mid`/`mid` with efforts `medium`/`high`/`xhigh` — Luna/Terra on Codex and Helium on Antigravity, clamped to what the model accepts. The chat orchestrates, designs and reviews; the heavy work goes to the agents, in models cheaper than the chat's.
 
 On Claude Code the chat orchestrates. Three CLI providers can be turned on for the machine with `/aidw providers` (or `python aidw.py providers on <name>`, or the Providers panel):
 
@@ -33,7 +35,7 @@ Each function chooses its provider with `python aidw.py providers assign <functi
 | `research` | researcher | `claude`, `antigravity` | `antigravity` |
 | `second_opinion` | reviewer with `--second-opinion` | `none`, `codex`, `antigravity` | `codex` |
 
-A saved choice falls back to `claude` (`none` for `second_opinion`) while its provider is off, blocked or excluded with `--without`, and applies again when turned back on. Prompt text and the details are in [commands.md](commands.md#providers-in-claude-code).
+A saved choice falls back to `claude` (`none` for `second_opinion`) while its provider is off, blocked or excluded with `--without`, and applies again when turned back on. Each function also has a model family (`python aidw.py providers model <function> <family|auto>`): `auto` keeps today's rules; a chosen family replaces the tier's family on the effective provider and keeps the effort (clamped to the model's efforts). Prompt text and the details are in [commands.md](commands.md#providers-in-claude-code).
 
 
 ## Comparison
@@ -44,7 +46,7 @@ A saved choice falls back to `claude` (`none` for `second_opinion`) while its pr
 | Calling the orchestrator | `/aidw <mode or text>`, `/aidw:list`, `/aidw:done` | `/aidw <mode or text>`, `/aidw-list`, `/aidw-done` | `$aidw <mode or text>`, `$aidw-list`, `$aidw-done` |
 | User commands | only the 3 above in `/` menu (`knowledge`, `context`, and agent skills hidden) | the plugin's `aidw*` skills | every `$aidw-*` skill shows up (Codex does not hide skills) |
 | Agents | 7 base agents `aidw:<name>` (model and effort routed per delegation) | 5 subagents `aidw-<name>`; the chat plans and reviews | 7 base agents `aidw-<name>` (`model` and `model_reasoning_effort` per TOML) |
-| Models | aliases `opus`, `sonnet`, `haiku` (newest per family) | Gemini families from `agy models`; the exact model goes in each `invoke_subagent` | `sol`, `terra`, `luna` from `~/.codex/models_cache.json` / T3 |
+| Models | aliases `opus`, `sonnet`, `haiku`, `fable` (newest per family; a family can be chosen per function) | Gemini families from `agy models`; the exact model goes in each `invoke_subagent`, delegated roles capped at `mid` | `terra`, `luna` from `~/.codex/models_cache.json` (delegated roles capped at `mid`, never `sol`/`astra`) |
 | Workflows (`development`, `pr-review`, `survey`), QA, review | ✅ | ✅ (via modes & skills) | ✅ (via skills) |
 | Open and resume a demand | ✅ | ✅ | ✅ |
 | A worktree per demand (also `--pr`) | ✅ | ✅ | ✅ (sandbox asks approval on `worktree create`) |
@@ -65,10 +67,9 @@ This installs the AiDW plugin into `~/.gemini/config/plugins/aidw/`, read by the
 Gemini CLI extension (`~/.gemini/extensions/aidw/`), which Antigravity never read, is no longer generated and is removed
 by this install. `aidw.py uninstall --provider antigravity` removes only what `install` added.
 
-- Inside **T3 Code**, Antigravity can be the chat; the delegated work goes to DeepSeek Flash, as with any other
-  T3 chat.
-- Standalone, everything runs on Antigravity's own models and subagents, unless you turn on its DeepSeek workers
-  (`python aidw.py workers --profile antigravity deepseek`; Codex has its own switch, `--profile codex`).
+- Inside **T3 Code**, Antigravity can be the chat; delegated work uses the provider and model selected for each
+  function, as in Claude Code.
+- Standalone, everything runs on Antigravity's own models and subagents.
 - Antigravity loads only the first 24,000 bytes of a skill, so the systems, the policies and the context's rules sit in
   `skills/aidw/reference/context-rules.md`, which the `aidw` skill tells the chat to read first.
 - Antigravity also lists the skills installed for Codex in `~/.agents/skills/aidw-*`. Codex's `aidw` skill sends an

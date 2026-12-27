@@ -98,9 +98,15 @@ and where its data comes from: [panel.md](panel.md).
 and works outside orchestrator mode. Detailed in [panel.md](panel.md#providers).
 
 - **Cards** for **Claude**, **OpenCode**, **Codex** and **Antigravity**: active ones show their current functions, quotas
-  and a **Turn off** button; off ones are dimmed with **Turn on**; blocked or not installed show why.
-- **Who does what** routes each function to a provider with `aidw.py providers assign <function> <provider>`; a provider
-  that is off is turned on along with it, and one provider action runs at a time.
+  and a **Turn off** button; off ones are dimmed with **Turn on** and keep their version line; blocked or not installed
+  show why. Each card shows the installed version, the update state (with **Update** when available) and the models that
+  appeared since the last check (`new: …`); the footer shows the latest check time and **Check now**.
+- **Who does what** routes each function to a provider with `aidw.py providers assign <function> <provider>` and picks
+  its model family with `aidw.py providers model <function> <family|auto> --provider <effective>` (or `Automatic`); the
+  chosen family shows its `model_id` below the row. A provider that is off is turned on along with the assignment, and
+  one provider action runs at a time.
+- **Update** runs `aidw.py updates run --provider <name> --json` (10-minute limit, the host maximum) without blocking the rest of the
+  panel, one per provider, and **Check now** runs `aidw.py updates check --json`.
 - The on/off button runs `aidw.py providers on|off <name>`. The change applies to every Claude Code chat on the machine at
   its next delegation, and anything already running finishes normally; it spends no tokens.
 - Each active provider shows its plan quotas (`5h`, `7d`, `30d`), asked from the provider CLI; an error appears under

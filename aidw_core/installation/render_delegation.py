@@ -40,8 +40,9 @@ def effort_table(resolved: dict, routing: dict, cfg: dict, ns: str = "") -> str:
         "[--round N]` — it computes the complexity level from the delivery's *Complexity* block, applies the local "
         "execution profile and floor, resolves the provider's newest model for the tier and saves the decision to "
         "`routes.json`.", "",
-        "This table shows native defaults. T3 workers use DeepSeek Flash High, moving to Max after consecutive "
-        "failures on the same delivery via `route`. Inline tasks keep the chat settings.", "",
+        "This table shows native defaults. T3 workers use the model `route` selects for each function (OpenCode by "
+        "default), moving within the model's efforts after consecutive failures on the same delivery via `route`. "
+        "Inline tasks keep the chat settings.", "",
         *rows, "",
         f"Pass the `model` and `effort` returned by `route` to the base agent (`{len(roles)}` agents total; no variant copies). "
         "You may raise at most **one** level with `--raise-to <level> --reason \"<why>\"` and never go below the "
@@ -177,13 +178,14 @@ def cross_provider_delegation_section(global_mode: bool = False) -> str:
         "including review rounds; do not spawn them. Read the installed role contract (portable T3: .aidw/t3/agents/<route.agent>.md) and follow "
         "its role instructions and output contract.",
         "On T3 or with DeepSeek CLI workers, for QA use --qa-task plan|manual|data|automated (default plan): plan and manual run in the current chat; "
-        "data and automated use DeepSeek. All T3 workers use OpenCode Go DeepSeek Flash High, moving to Max after "
-        "consecutive failures on the same delivery via `route`. For T3 delegation obtain orchestrator_capabilities and save its JSON to "
+        "data and automated use the routed worker. T3 workers use the provider, model and effort `route` selects for "
+        "each function (OpenCode Go DeepSeek Flash High when nothing is chosen), moving within the model's efforts "
+        "after consecutive failures on the same delivery via `route`. For T3 delegation obtain orchestrator_capabilities and save its JSON to "
         "<State dir>/t3-capabilities.json before routing. Call delegate_task with "
         "target.providerInstanceId=route.t3_provider and target.model=route.model_id. When effort is supplied set "
         "target.options[route.effort_option]=route.effort; otherwise omit options.",
         "", DEEPSEEK_WORK, "",
-        "When capabilities or DeepSeek Flash High are unavailable, stop and report the error. On a quota or login "
+        "When capabilities or the routed model are unavailable, stop and report the error. On a quota or login "
         "failure: for the researcher run `route --role researcher --without antigravity` and continue, telling the "
         "user; for the second opinion skip it and say so; for a work function (`explore`, `code`, `docs`, `tests`) on "
         "OpenCode, Codex or Antigravity stop and tell the user. Never swap providers silently.",
@@ -208,9 +210,11 @@ def antigravity_delegation_section(resolved: dict) -> str:
         "## How to delegate", "",
         "The agents are **native Antigravity subagents** that this plugin brings (`aidw-<name>`, one per role): call "
         "them with `invoke_subagent`. Never create one with `define_subagent` for a role of the *Team* table.", "",
+        "The chat orchestrates, designs and reviews; the heavy work goes to the agents, on Antigravity's own models "
+        "and in models cheaper than the chat's (never the top family).", "",
         f"- First, run `{cmd} route --role <role> --demand <demand dir> [--delivery E1] [--round N]` to resolve the "
         "model, effort and delegation method for this task (saved to `routes.json` in the demand folder).",
-        "- `method` `inline` (the planner and the reviewer): do it yourself in this chat, following "
+        "- `method` `inline` (planner, reviewer and QA planning): do it yourself in this chat, following "
         "`roles/<agent>.md` of the `aidw` skill. Do not call a subagent for it.",
         "- `method` `native`: `TypeName` = `route.subagent_type`; `Model` = `route.subagent_model`, exactly as "
         "returned (it carries the effort; without it the subagent uses another model); `Role` = the display name; "
@@ -226,12 +230,8 @@ def antigravity_delegation_section(resolved: dict) -> str:
         "--effort <route.effort> --label <label> --demand <demand dir> --state <state>",
         "```", "",
         "  Antigravity does not report the subagent's tokens: leave them out, never estimate.",
-        "- `method` `cli`: only when the user turned on the DeepSeek workers of Antigravity (`workers --profile "
-        f"antigravity deepseek`). Run `{cmd} delegate --provider <route.provider> --agent <role> --task <task.md> "
-        "--demand <dir> --worktree <path> [--delivery E1]`, wait for it to end (it takes minutes) and do not run "
-        "`record`: it records itself. Never swap it for a subagent on a failure: tell the user.",
-        "- Otherwise everything runs on the models of Antigravity. `providers` and the second opinion belong to Claude "
-        "Code: never call another provider's CLI on your own.",
+        "- Everything runs on the models of Antigravity; `providers` and the second opinion belong to Claude Code: "
+        "never call another provider's CLI on your own.",
         "- For read-only roles run "
         f"`{cmd} guard snapshot --worktree <wt> --demand <demand dir>` before and "
         f"`{cmd} guard check --worktree <wt> --demand <demand dir>` after delegation. If changed, stop for "
@@ -286,7 +286,13 @@ def delegation_section(cfg: dict, resolved: dict, global_mode: bool = False) -> 
             "## How to delegate", "",
             "The agents are **native Codex sub-agents** installed as roles (`~/.codex/agents/aidw-*.toml`, one per "
             "role): spawn them with `spawn_agent`.", "",
+            "The chat orchestrates, designs and reviews; the heavy work goes to the agents, on Codex's own models "
+            "and in models cheaper than the chat's (never the top family).", "",
             f"- First, run `{route_cmd}` to resolve the model and reasoning effort for this task.",
+            "- `method` `inline` (planner, reviewer and QA planning): do it yourself in this chat, following the "
+            "instructions of that role in `~/.codex/agents/aidw-<role's agent>.toml`. Do not spawn it.",
+            "- Everything runs on Codex's models; `providers` and the second opinion belong to Claude Code: never call "
+            "another provider's CLI on your own. Inside T3 Code, follow the AiDW T3 profile instead.",
             "- Set `agent_type` to `route.subagent_type`. When the role accepts overrides, set `model` to "
             "`route.model` and pass `route.effort` as `reasoning_effort` only when nonempty. If the role fixes "
             "these values, report any mismatch before delegating. Never claim an unverified override took effect.",
@@ -301,13 +307,18 @@ def delegation_section(cfg: dict, resolved: dict, global_mode: bool = False) -> 
             "- Wait for the sub-agent to finish. Then record it — this reads the real token usage of the sub-agent "
             "session, appends `metrics.md` and prints the `header` and `summary` you must show:",
             "", "```", record_hint(codex=True, global_mode=True), "```", "",
+            "- For read-only roles run "
+            f"`{aidw_command(True)} guard snapshot --worktree <wt> --demand <demand dir>` before and "
+            f"`{aidw_command(True)} guard check --worktree <wt> --demand <demand dir>` after delegation. If changed, "
+            "stop for HUMAN_APPROVAL and show the diff.",
             explore_line(resolved, fallback=f"spawn `{CODEX_NS}{example}` (its lowest-effort route) "
                          "asking for `file:line` pointers, or read short excerpts yourself"),
-            "", cross_provider_delegation_section(True),
         ])
     lines = [
         "## How to delegate", "",
         "The agents are **native Codex sub-agents**: spawn them with `spawn_agent` (multi-agent).", "",
+        "The chat orchestrates, designs and reviews; the heavy work goes to the agents, on Codex's own models and in "
+        "models cheaper than the chat's (never the top family).", "",
         "- `task_name`: `<agent>_<label>` (e.g. `coder_t1_r1`), unique in the demand: Codex only accepts lowercase letters, digits and underscores.",
         "- Agent type/role: the agent's default from *Agents and effort*, or one of its exceptions when its reason "
         "applies — each role in `.codex/agents/` has its model and effort pinned. That is how you choose the "

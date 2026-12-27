@@ -49,7 +49,7 @@ class CodexNativeModelsTest(unittest.TestCase):
             self.assertEqual(set(actual), set(ROLES))
 
             routed = run_aidw(root, "route", "--session", "--host", "codex",
-                              "--chat-provider", "codex", "--json")
+                              "--chat-provider", "codex", "--qa-task", "data", "--json")
             self.assertEqual(routed.returncode, 0, routed.stdout + routed.stderr)
             session = json.loads(routed.stdout)
             expected = {item["role"]: (item["standard"]["model_id"], item["standard"]["effort"])
@@ -71,7 +71,7 @@ class CodexNativeModelsTest(unittest.TestCase):
             install = run_aidw(root, "install", "--provider", "codex")
             self.assertEqual(install.returncode, 0, install.stdout + install.stderr)
             routed = run_aidw(root, "route", "--session", "--host", "codex",
-                              "--chat-provider", "codex", "--json")
+                              "--chat-provider", "codex", "--qa-task", "data", "--json")
             self.assertEqual(routed.returncode, 0, routed.stdout + routed.stderr)
             session = json.loads(routed.stdout)
             self.assertTrue(all(item["standard"]["provider"] == "codex" for item in session["roles"]))
@@ -85,7 +85,7 @@ class CodexNativeModelsTest(unittest.TestCase):
                              {item["role"]: (item["standard"]["model_id"], item["standard"]["effort"])
                               for item in session["roles"] if item["standard"]["method"] == "native"})
 
-    def test_explicit_codex_pin_is_preserved_in_native_agent_toml(self) -> None:
+    def test_explicit_codex_pin_is_capped_to_mid_and_never_sol_or_astra(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-codex-models-") as tmp:
             root = make_sandbox(Path(tmp).resolve(), "codex", "native", "exemplo")
             write_cache(root, {"gpt-6-sol": ("low", "medium", "high"),
@@ -96,14 +96,14 @@ class CodexNativeModelsTest(unittest.TestCase):
                            '\n[agents.coder]\nmodel = "gpt-6-sol"\n', encoding="utf-8")
             install = run_aidw(root, "install", "--provider", "codex")
             self.assertEqual(install.returncode, 0, install.stdout + install.stderr)
-            self.assertEqual(installed_models(root)["coder"], ("gpt-6-sol", "high"))
+            self.assertEqual(installed_models(root)["coder"], ("gpt-6-terra", "high"))
             # A static installation pin does not replace dynamic routing for an individual task.
             routed = run_aidw(root, "route", "--role", "coder", "--host", "codex",
                               "--chat-provider", "codex", "--no-save", "--json")
             self.assertEqual(routed.returncode, 0, routed.stdout + routed.stderr)
             self.assertEqual(json.loads(routed.stdout)["model_id"], "gpt-6-terra")
 
-    def test_context_routing_override_changes_standard_codex_route(self) -> None:
+    def test_context_routing_override_changes_standard_codex_route_within_the_mid_ceiling(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-codex-models-") as tmp:
             root = make_sandbox(Path(tmp).resolve(), "codex", "native", "exemplo")
             write_cache(root, {"gpt-7-sol": ("low", "medium", "high"),
@@ -115,11 +115,11 @@ class CodexNativeModelsTest(unittest.TestCase):
                               "--chat-provider", "codex", "--kind", "default", "--no-save", "--json")
             self.assertEqual(routed.returncode, 0, routed.stdout + routed.stderr)
             result = json.loads(routed.stdout)
-            self.assertEqual((result["tier"], result["effective_tier"], result["model_id"]),
-                             ("top", "top", "gpt-7-sol"))
+            self.assertEqual((result["tier"], result["effective_tier"], result["model_id"], result["effort"]),
+                             ("mid", "mid", "gpt-7-terra", "high"))
             install = run_aidw(root, "install", "--provider", "codex")
             self.assertEqual(install.returncode, 0, install.stdout + install.stderr)
-            self.assertEqual(installed_models(root)["coder"], ("gpt-7-sol", "low"))
+            self.assertEqual(installed_models(root)["coder"], ("gpt-7-terra", "high"))
 
     def test_partial_cache_missing_required_family_fails_without_writing_agents(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-codex-models-") as tmp:

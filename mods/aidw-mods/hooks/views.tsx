@@ -25,6 +25,9 @@ export type Actions = {
   expand: (key: string) => void
   toggleProvider: (name: string, enable: boolean) => void
   assignProvider: (name: string, provider: string) => void
+  assignModel: (name: string, model: string) => void
+  updateProvider: (name: string) => void
+  checkUpdates: () => void
 }
 
 export type ViewState = {
@@ -52,6 +55,7 @@ export type ProviderViewState = {
   usage: Record<string, ProviderUsage> | null
   claude: Usage | null
   busy: Record<string, boolean>
+  updating: Record<string, boolean>
   errors: Record<string, string>
   now: number
   surface: string
@@ -1527,6 +1531,96 @@ function providerControl(ui: UI, p: ProviderInfo, v: ProviderViewState, act: Act
   )
 }
 
+/** The installed version, the update state and the Update button of a provider card. */
+function providerVersion(ui: UI, p: ProviderInfo, v: ProviderViewState, act: Actions) {
+  const { Box, Text, Button } = ui
+  const version = p.version
+  if (!version) return null
+  const { installed, latest } = version
+  const updating = !!v.updating[p.name]
+  let text = installed
+  let note = ''
+  let warning = ''
+  let action = false
+  switch (version.state) {
+    case 'available':
+      text = installed && latest ? `${installed} → ${latest}` : installed || latest
+      action = true
+      break
+    case 'waiting':
+      text = installed
+      note = t('providers.version.waiting')
+      break
+    case 'major':
+      text = installed && latest ? `${installed} → ${latest}` : installed || latest
+      warning = version.message || t('providers.version.major')
+      break
+    case 'error':
+      text = installed
+      note = version.message || t('providers.version.error')
+      action = true
+      break
+    case 'unknown':
+      text = installed || t('providers.version.unknown')
+      action = true
+      break
+    default:
+      text = installed
+      break
+  }
+  const right = updating
+    ? <Text key={`updating-${p.name}`} size="footnote" color={C.claude}>{t('providers.updating')}</Text>
+    : action
+      ? <Button key={`update-${p.name}`} label={t('providers.update')} plain dimColor onPress={() => act.updateProvider(p.name)} />
+      : null
+  return (
+    <Box key={`version-${p.name}`} flexDirection="column" rowGap="xs">
+      <Box justifyContent="space-between" alignItems="center" columnGap="md">
+        <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap="xs">
+          {text && <Text size="footnote" color={C.dim}>{text}</Text>}
+          {note && <Text size="footnote" color={C.dim}>{note}</Text>}
+        </Box>
+        {right as never}
+      </Box>
+      {warning && <Text size="footnote" color={C.amber}>{warning}</Text>}
+    </Box>
+  )
+}
+
+/** The models that appeared since the last check, in the discreet highlight color. */
+function providerNewModels(ui: UI, p: ProviderInfo) {
+  const { Text } = ui
+  const models = p.new_models ?? []
+  if (!models.length) return null
+  const shown = models.slice(0, 2)
+  const extra = models.length - shown.length
+  const list = `${shown.join(', ')}${extra > 0 ? ` +${extra}` : ''}`
+  return <Text key={`models-${p.name}`} size="footnote" color={C.blue}>{t('providers.newModels', { list })}</Text>
+}
+
+const hhmm = (at: string): string => {
+  if (!at) return ''
+  const d = new Date(at)
+  if (Number.isNaN(d.getTime())) return ''
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+/** The local time of the most recent check among the providers. */
+function latestCheckText(providers: ProviderInfo[]): string {
+  let best = -Infinity
+  let latest = ''
+  for (const p of providers) {
+    const at = p.version?.at ?? ''
+    const time = at ? Date.parse(at) : NaN
+    if (!Number.isFinite(time)) continue
+    if (time > best) {
+      best = time
+      latest = at
+    }
+  }
+  return hhmm(latest)
+}
+
 function providerSection(ui: UI, p: ProviderInfo, v: ProviderViewState, act: Actions, cardWidth: number | string) {
   const { Box, Text } = ui
   const claude = p.name === 'claude'
@@ -1546,6 +1640,8 @@ function providerSection(ui: UI, p: ProviderInfo, v: ProviderViewState, act: Act
         </Box>
         {control as never}
       </Box>
+      {providerVersion(ui, p, v, act)}
+      {providerNewModels(ui, p)}
       {active && <Text size="footnote" color={C.dim}>{providerFunctionsText(p, v)}</Text>}
       {reason && <Text size="footnote" color={C.dim}>{reason}</Text>}
       {error && <Text size="footnote" color={C.red}>{error}</Text>}
@@ -1558,12 +1654,32 @@ function providerSection(ui: UI, p: ProviderInfo, v: ProviderViewState, act: Act
 function functionsSection(ui: UI, v: ProviderViewState, act: Actions) {
   const { Box, Text, Select } = ui
   const anyBusy = Object.values(v.busy).some(Boolean)
+  const narrow = v.columns > 0 && v.columns < 80
   const optionLabel = (value: string) => {
     if (value === 'none') return t('providers.none')
     const p = v.providers?.find(x => x.name === value)
     const label = p?.label || providerLabel(value)
     const on = p?.active === true && p.state === 'on'
     return on ? label : `${label}${t('providers.turnOnSuffix')}`
+  }
+  const modelControl = (f: ProviderFunction) => {
+    if (f.model === undefined || f.provider === 'none') return null
+    const provider = v.providers?.find(x => x.name === f.provider)
+    const families = provider?.families ?? []
+    const current = f.model || 'auto'
+    const known = families.some(x => x.family === current)
+    const options = [
+      { value: 'auto', label: t('providers.modelAuto') },
+      ...families.map(x => ({ value: x.family, label: x.label || x.family })),
+      ...(current !== 'auto' && !known
+        ? [{ value: current, label: `${current}${t('providers.modelUnavailable')}` }]
+        : []),
+    ]
+    if (options.length <= 1) return <Text key={`model-auto-${f.name}`} color={C.dim}>{t('providers.modelAuto')}</Text>
+    return (
+      <Select key={`model-${f.name}`} value={current} options={options}
+        onSelect={value => { if (value !== current) act.assignModel(f.name, value) }} />
+    )
   }
   const lines = [
     <Box key="fn-orchestrate" justifyContent="space-between" alignItems="center" gap={2}>
@@ -1574,20 +1690,40 @@ function functionsSection(ui: UI, v: ProviderViewState, act: Actions) {
       const error = v.errors[`function:${f.name}`]
       const current = f.provider
       const options = f.options.map(value => ({ value, label: optionLabel(value) }))
-      const picker = anyBusy
-        ? <Text key={`function-${f.name}-busy`} size="footnote" color={C.dim}>…</Text>
-        : options.length > 0
-          ? (
-            <Select key={`function-${f.name}`} value={current} options={options}
-              onSelect={value => { if (value !== current) act.assignProvider(f.name, value) }} />
-          )
-          : <Text key={`function-${f.name}-none`} color={C.dim}>—</Text>
+      const picker = options.length > 0
+        ? (
+          <Select key={`function-${f.name}`} value={current} options={options}
+            onSelect={value => { if (value !== current) act.assignProvider(f.name, value) }} />
+        )
+        : <Text key={`function-${f.name}-none`} color={C.dim}>—</Text>
+      const model = modelControl(f)
+      const controls = anyBusy
+        ? [<Text key={`function-${f.name}-busy`} size="footnote" color={C.dim}>…</Text>]
+        : [picker, ...(model ? [model] : [])]
+      const row = narrow
+        ? (
+          <Box key={`fn-line-${f.name}`} flexDirection="column" rowGap="xs">
+            <Text key={`fn-name-${f.name}`}>{functionLabel(f.name)}</Text>
+            <Box key={`fn-controls-${f.name}`} flexDirection="row" flexWrap="wrap" alignItems="center" columnGap="sm" rowGap="xs">
+              {controls}
+            </Box>
+          </Box>
+        )
+        : (
+          <Box key={`fn-line-${f.name}`} flexDirection="row" justifyContent="space-between" alignItems="center" gap={2}>
+            <Text key={`fn-name-${f.name}`}>{functionLabel(f.name)}</Text>
+            <Box key={`fn-controls-${f.name}`} flexDirection="row" flexWrap="wrap" justifyContent="flex-end" alignItems="center" columnGap="sm" rowGap="xs">
+              {controls}
+            </Box>
+          </Box>
+        )
+      const family = f.model && f.model !== 'auto'
+        ? (v.providers?.find(x => x.name === f.provider)?.families ?? []).find(x => x.family === f.model)
+        : undefined
       return (
         <Box key={`fn-row-${f.name}`} flexDirection="column" rowGap="xs">
-          <Box justifyContent="space-between" alignItems="center" gap={2}>
-            <Text>{functionLabel(f.name)}</Text>
-            {picker}
-          </Box>
+          {row}
+          {family?.model_id && <Text key={`model-id-${f.name}`} size="footnote" color={C.dim}>{family.model_id}</Text>}
           {error && <Text key={`function-${f.name}-error`} size="footnote" color={C.red}>{error}</Text>}
         </Box>
       )
@@ -1600,6 +1736,20 @@ function functionsSection(ui: UI, v: ProviderViewState, act: Actions) {
     <Box key="providers-functions-rows" flexDirection="column" rowGap="xs">
       {lines.flatMap((line, i) => (i === 0 ? [line] : [rule(ui, `providers-functions-rule-${i}`), line]))}
     </Box>,
+  )
+}
+
+/** The panel footer: the latest check time and the Check now button (only when the answer has update data). */
+function updatesFooter(ui: UI, v: ProviderViewState, act: Actions) {
+  const { Box, Text, Button } = ui
+  const time = latestCheckText(v.providers ?? [])
+  const checking = !!v.updating.check
+  return (
+    <Box key="providers-updates" justifyContent="space-between" alignItems="center" columnGap="md">
+      <Text size="footnote" color={C.dim}>{time ? t('providers.lastCheck', { time }) : ''}</Text>
+      <Button key="updates-check" label={checking ? '…' : t('providers.checkNow')} plain dimColor
+        onPress={() => { if (!checking) act.checkUpdates() }} />
+    </Box>
   )
 }
 
@@ -1628,6 +1778,7 @@ export function Providers(ui: UI, v: ProviderViewState, act: Actions) {
         {v.providers.map(p => providerSection(ui, p, v, act, cardWidth))}
       </Box>
       {v.functions.length > 0 && functionsSection(ui, v, act)}
+      {v.providers.some(p => p.version !== undefined) && updatesFooter(ui, v, act)}
     </Box>
   )
 }

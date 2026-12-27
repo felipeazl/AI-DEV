@@ -103,6 +103,16 @@ STUB = '''import json, os, sys
 if sys.argv[1] == "models":
     print("opencode-go/deepseek-v4.1-flash")
     sys.exit()
+if sys.argv[1:4] == ["api", "GET", "/api/model"]:
+    print(json.dumps({"data": [
+        {"id": "deepseek-v4.1-flash", "providerID": "opencode-go", "name": "DeepSeek V4.1 Flash",
+         "status": "active", "enabled": True, "variants": [{"id": "low"}, {"id": "high"}, {"id": "max"}]},
+        {"id": "kimi-k3.1-pro-fast", "providerID": "opencode-go", "name": "Kimi K3.1 Pro Fast",
+         "status": "active", "enabled": True, "variants": [{"id": "low"}, {"id": "high"}, {"id": "max"}]},
+        {"id": "step-5", "providerID": "opencode-go", "name": "Step 5",
+         "status": "active", "enabled": True, "variants": []},
+    ]}))
+    sys.exit()
 sys.stdin.buffer.read()
 with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "config": os.environ["OPENCODE_CONFIG_CONTENT"]}) + "\\n")
@@ -481,6 +491,105 @@ class WorkersTest(unittest.TestCase):
         self.assertEqual((rows["codex"]["state"], rows["codex"]["active"]), ("off", False))
         self.assertFalse((self.root / ".aidw" / "providers-claude.json").exists())
         self.assertFalse((self.root / ".aidw" / "workers-claude.txt").exists())
+
+    def test_providers_model_and_opencode_delegation_with_chosen_family(self) -> None:
+        state = self.root / ".aidw" / "providers-claude.json"
+        data = json.loads(run_aidw(self.root, "providers", "--json", env_extra=self.env).stdout)
+        functions = {f["name"]: f for f in data["functions"]}
+        self.assertEqual(functions["code"]["model"], "auto")
+        self.assertEqual((data["providers"][0]["families"], data["providers"][0]["version"],
+                          data["providers"][0]["new_models"]), ([], None, []))
+
+        proc = run_aidw(self.root, "providers", "model", "code", "opus", "--json", env_extra=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        data = json.loads(proc.stdout)
+        functions = {f["name"]: f for f in data["functions"]}
+        self.assertEqual((functions["code"]["provider"], functions["code"]["model"]), ("claude", "opus"))
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8")),
+                         {"active": [], "models": {"code": {"claude": "opus"}}})
+        routed = self.route("coder")
+        self.assertEqual((routed["ok"], routed["model"], routed["model_id"], routed["effort"],
+                          routed["chosen_model"]), (True, "opus", "opus", "high", True))
+        text = run_aidw(self.root, "providers", env_extra=self.env)
+        self.assertEqual(text.returncode, 0, text.stdout + text.stderr)
+        self.assertTrue(any(line.split() == ["code", "claude", "opus"] for line in text.stdout.splitlines()),
+                        text.stdout)
+
+        before = state.read_bytes()
+        bad = run_aidw(self.root, "providers", "model", "code", "nope", "--json", env_extra=self.env)
+        self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+        failed = json.loads(bad.stdout)
+        self.assertIn("valid:", failed["error"])
+        self.assertIn("opus", failed["error"])
+        self.assertEqual(state.read_bytes(), before)
+
+        cleared = run_aidw(self.root, "providers", "model", "code", "auto", "--json", env_extra=self.env)
+        self.assertEqual(cleared.returncode, 0, cleared.stdout + cleared.stderr)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8")), {"active": []})
+        nobody = run_aidw(self.root, "providers", "model", "second_opinion", "opus", "--json",
+                          env_extra=self.env)
+        self.assertEqual(nobody.returncode, 1, nobody.stdout + nobody.stderr)
+        self.assertIn("no provider", json.loads(nobody.stdout)["error"])
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8")), {"active": []})
+
+        self.write_codex_models()
+        explicit = run_aidw(self.root, "providers", "model", "code", "terra", "--provider", "codex", "--json",
+                            env_extra=self.env)
+        self.assertEqual(explicit.returncode, 0, explicit.stdout + explicit.stderr)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8")),
+                         {"active": [], "models": {"code": {"codex": "terra"}}})
+        cleared = run_aidw(self.root, "providers", "model", "code", "auto", "--provider", "codex", "--json",
+                           env_extra=self.env)
+        self.assertEqual(cleared.returncode, 0, cleared.stdout + cleared.stderr)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8")), {"active": []})
+
+        self.assertEqual(run_aidw(self.root, "providers", "on", "opencode", "--json",
+                                  env_extra=self.env).returncode, 0)
+        proc = run_aidw(self.root, "providers", "model", "code", "kimi-pro-fast", "--json", env_extra=self.env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(json.loads(state.read_text(encoding="utf-8")),
+                         {"active": ["opencode"], "models": {"code": {"opencode": "kimi-pro-fast"}}})
+        first = self.route("coder", "--delivery", "E1")
+        self.assertEqual((first["ok"], first["method"], first["provider"], first["model_id"], first["effort"],
+                          first["chosen_model"]),
+                         (True, "cli", "opencode", "opencode-go/kimi-k3.1-pro-fast", "high", True))
+        code, out = self.delegate("implementation_complete", "coder", "--delivery", "E1")
+        self.assertEqual((code, out["model"], out["effort"]),
+                         (0, "opencode-go/kimi-k3.1-pro-fast", "high"))
+        runs = [json.loads(x) for x in self.log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(runs[-1]["argv"][runs[-1]["argv"].index("--model") + 1],
+                         "opencode-go/kimi-k3.1-pro-fast#high")
+
+        self.assertEqual(run_aidw(self.root, "providers", "model", "code", "step", "--json",
+                                  env_extra=self.env).returncode, 0)
+        second = self.route("coder", "--delivery", "E1")
+        self.assertEqual((second["ok"], second["model_id"], second["effort"], second["chosen_model"]),
+                         (True, "opencode-go/step-5", "", True))
+        code, out = self.delegate("implementation_complete", "coder", "--delivery", "E1", "--label", "no-effort")
+        self.assertEqual((code, out["model"], out["effort"]), (0, "opencode-go/step-5", ""))
+        runs = [json.loads(x) for x in self.log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(runs[-1]["argv"][runs[-1]["argv"].index("--model") + 1], "opencode-go/step-5")
+
+        refused = run_aidw(self.root, "workers", "--profile", "codex", "deepseek", env_extra=self.env)
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn("own models", refused.stdout)
+        refused = run_aidw(self.root, "workers", "--profile", "antigravity", "deepseek", env_extra=self.env)
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        legacy = self.root / ".aidw" / "workers-codex.txt"
+        legacy.write_bytes(b"deepseek")
+        listed = run_aidw(self.root, "workers", env_extra=self.env)
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+        self.assertTrue(any(line.split() == ["codex", "native"] for line in listed.stdout.splitlines()),
+                        listed.stdout)
+        self.assertEqual(run_aidw(self.root, "workers", "--profile", "codex", "native",
+                                  env_extra=self.env).returncode, 0)
+        self.assertFalse(legacy.exists())
+        legacy.write_bytes(b"deepseek")
+        install_refused = run_aidw(self.root, "install", "--profile", "codex", "--skip-cli", "--workers", "deepseek",
+                                   env_extra=self.env)
+        self.assertEqual(install_refused.returncode, 1, install_refused.stdout + install_refused.stderr)
+        self.assertIn("own models", install_refused.stdout)
+        self.assertFalse((self.tmp / "codex-home" / "agents").exists())
 
     def test_providers_assign_functions_route_and_survive_off_on(self) -> None:
         self.stub_cli("codex", CODEX_STUB)

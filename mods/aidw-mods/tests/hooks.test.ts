@@ -1527,6 +1527,389 @@ test('provedores: cotas leem Codex e Antigravity e desligar tira do hover', asyn
   await band.unmount()
 })
 
+test('provedores: seletor de modelo chama uma vez com os argumentos certos; valor atual não chama', async ($, on) => {
+  const rows = [
+    providerRow('claude', 'Claude', {
+      active: true, state: 'on',
+      families: [{ family: 'sonnet', label: 'Sonnet', model_id: 'sonnet' }],
+    }),
+    providerRow('opencode', 'OpenCode', {
+      active: true, state: 'on',
+      families: [
+        { family: 'kimi-pro-fast', label: 'Kimi Pro Fast', model_id: 'opencode-go/kimi-k3.1-pro-fast' },
+        { family: 'deepseek-flash', label: 'DeepSeek Flash', model_id: 'opencode-go/deepseek-v4.1-flash' },
+      ],
+    }),
+    providerRow('codex', 'Codex'),
+  ]
+  const functions = [{ name: 'code', provider: 'opencode', options: ['claude', 'opencode', 'codex'], model: 'kimi-pro-fast' }]
+  const updatedFunctions = [{ ...functions[0], model: 'deepseek-flash' }]
+  const initial = providersJson(rows, '', functions)
+  const updated = providersJson(rows, '', updatedFunctions)
+  let resolveAction: ((value: unknown) => void) | undefined
+  const action = new Promise((resolve) => { resolveAction = resolve })
+  const calls: (readonly string[])[] = []
+  const f = fake(on, {
+    orchestrating: false, demand: 'us-1', providers: initial, providersUsage: providersJson([]),
+    onProcess: argv => {
+      if (argv.includes('providers') && argv.includes('model')) {
+        calls.push([...argv])
+        return action
+      }
+      return undefined
+    },
+  })
+  await $.session.start(START('us-1'))
+  await $.command.run({ command: 'providers', args: '' } as never)
+  await flush()
+  const mount = async () => $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers', props: PROPS_PANE })
+  let pane = await mount()
+  const model = await pane.find({ key: 'model-code' })
+  expect(model?.props?.value).toBe('kimi-pro-fast')
+  expect((model?.props?.options as { value: string; label: string }[]).map(o => [o.value, o.label])).toEqual([
+    ['auto', 'Automático'], ['kimi-pro-fast', 'Kimi Pro Fast'], ['deepseek-flash', 'DeepSeek Flash'],
+  ])
+  const id = await pane.find({ type: 'Text', text: /^opencode-go\/kimi-k3\.1-pro-fast$/ })
+  expect(id?.props?.color).toBe(C.dim)
+  expect(id?.props?.size).toBe('footnote')
+  await pane.select({ key: 'model-code', value: 'kimi-pro-fast' })
+  await flush()
+  await f.clock.advance(1)
+  expect(calls).toEqual([])
+  await pane.select({ key: 'model-code', value: 'deepseek-flash' })
+  await flush()
+  await f.clock.advance(1)
+  expect(calls).toEqual([['python', 'C:/AiDW/aidw.py', 'providers', 'model', 'code', 'deepseek-flash', '--provider', 'opencode', '--json']])
+  await pane.unmount()
+  pane = await mount()
+  expect(await pane.find({ key: 'model-code' })).toBeUndefined()
+  await has(pane, /^…$/)
+  await pane.press({ key: 'provider-codex' })
+  await flush()
+  expect(calls.length).toBe(1)
+  resolveAction?.(proc(updated))
+  await flush()
+  await f.clock.advance(1)
+  await pane.unmount()
+  pane = await mount()
+  expect((await pane.find({ key: 'model-code' }))?.props?.value).toBe('deepseek-flash')
+  await has(pane, /^opencode-go\/deepseek-v4\.1-flash$/)
+  await pane.unmount()
+})
+
+test('provedores: falha do seletor de modelo mostra o motivo na linha da função e mantém o valor real', async ($, on) => {
+  const rows = [
+    providerRow('opencode', 'OpenCode', {
+      active: true, state: 'on',
+      families: [
+        { family: 'kimi-pro-fast', label: 'Kimi Pro Fast', model_id: 'opencode-go/kimi-k3.1-pro-fast' },
+        { family: 'deepseek-flash', label: 'DeepSeek Flash', model_id: 'opencode-go/deepseek-v4.1-flash' },
+      ],
+    }),
+  ]
+  const functions = [{ name: 'code', provider: 'opencode', options: ['opencode'], model: 'kimi-pro-fast' }]
+  const list = providersJson(rows, '', functions)
+  const f = fake(on, {
+    orchestrating: false, demand: 'us-1', providers: list, providersUsage: list,
+    onProcess: argv => {
+      if (argv.includes('providers') && argv.includes('model')) {
+        return proc(providersJson(rows, 'modelo fora do ar', functions), 1)
+      }
+      return undefined
+    },
+  })
+  await $.session.start(START('us-1'))
+  await $.command.run({ command: 'providers', args: '' } as never)
+  await flush()
+  const mount = async () => $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers', props: PROPS_PANE })
+  let pane = await mount()
+  await pane.select({ key: 'model-code', value: 'deepseek-flash' })
+  await flush()
+  await f.clock.advance(1)
+  await pane.unmount()
+  pane = await mount()
+  const error = await pane.find({ type: 'Text', text: /^modelo fora do ar$/ })
+  expect(error?.props?.color).toBe(C.red)
+  expect((await pane.find({ key: 'model-code' }))?.props?.value).toBe('kimi-pro-fast')
+  await pane.unmount()
+})
+
+test('provedores: escolha indisponível, sem famílias e ninguém no seletor de modelo', async ($, on) => {
+  const rows = [
+    providerRow('claude', 'Claude', {
+      active: true, state: 'on',
+      families: [{ family: 'opus', label: 'Opus', model_id: 'opus' }],
+    }),
+    providerRow('codex', 'Codex', { families: [] }),
+  ]
+  const functions = [
+    { name: 'docs', provider: 'claude', options: ['claude'], model: 'haiku' },
+    { name: 'code', provider: 'codex', options: ['codex'], model: 'auto' },
+    { name: 'second_opinion', provider: 'none', options: ['none', 'codex'], model: 'auto' },
+  ]
+  const f = fake(on, {
+    orchestrating: false, demand: 'us-1', providers: providersJson(rows, '', functions), providersUsage: providersJson([]),
+  })
+  await $.session.start(START('us-1'))
+  await $.command.run({ command: 'providers', args: '' } as never)
+  await flush()
+  const pane = await $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers', props: PROPS_PANE })
+  const docs = await pane.find({ key: 'model-docs' })
+  expect(docs?.props?.value).toBe('haiku')
+  expect((docs?.props?.options as { value: string; label: string }[]).map(o => [o.value, o.label])).toEqual([
+    ['auto', 'Automático'], ['opus', 'Opus'], ['haiku', 'haiku (indisponível)'],
+  ])
+  expect(await pane.find({ key: 'model-code' })).toBeUndefined()
+  await has(pane, /^Automático$/)
+  expect(await pane.find({ key: 'model-second_opinion' })).toBeUndefined()
+  // unavailable family has no model_id to show below the row
+  expect(await pane.find({ type: 'Text', text: /^haiku$/ })).toBeUndefined()
+  await pane.unmount()
+})
+
+test('provedores: cada estado de versão no cartão, modelos novos e a última checagem', async ($, on) => {
+  const opts = {
+    orchestrating: false, demand: 'us-1', providers: providersJson([]), providersUsage: providersJson([]),
+  }
+  const f = fake(on, opts)
+  await $.session.start(START('us-1'))
+  await $.command.run({ command: 'providers', args: '' } as never)
+  await flush()
+  const mount = async () => $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers', props: PROPS_PANE })
+  let pane = await mount()
+  const reload = async (rows: unknown[]) => {
+    opts.providers = providersJson(rows)
+    await pane.press({ key: 'refresh' })
+    await flush()
+    await f.clock.advance(1)
+    await pane.unmount()
+    pane = await mount()
+  }
+  const version = (installed: string, latest: string, state: string, message = '', at = '2026-12-26T22:40:00') =>
+    ({ installed, latest, state, message, at })
+  await reload([
+    providerRow('codex', 'Codex', { version: version('0.179.0', '0.180.0', 'available', '', '2026-12-26T21:10:00'), new_models: ['gpt-6.2-terra'] }),
+    providerRow('opencode', 'OpenCode', { active: true, state: 'on', version: version('1.0.0', '1.0.0', 'current', '', '2026-12-26T22:40:00'), new_models: ['m1', 'm2', 'm3'] }),
+  ])
+  await has(pane, /^0\.179\.0 → 0\.180\.0$/)
+  expect(await pane.find({ key: 'update-codex' })).toBeDefined()
+  expect((await pane.find({ type: 'Text', text: /^novo: gpt-6\.2-terra$/ }))?.props?.color).toBe(C.blue)
+  await has(pane, /^novo: m1, m2 \+1$/)
+  await has(pane, /^Última checagem: 22:40$/)
+
+  await reload([providerRow('codex', 'Codex', { version: version('0.179.0', '0.180.0', 'waiting') })])
+  await has(pane, /^0\.179\.0$/)
+  await has(pane, /^atualiza quando não estiver em uso$/)
+  expect(await pane.find({ key: 'update-codex' })).toBeUndefined()
+
+  await reload([providerRow('codex', 'Codex', { version: version('0.179.0', '0.200.0', 'major', 'atualização principal: faça manualmente') })])
+  await has(pane, /^0\.179\.0 → 0\.200\.0$/)
+  expect((await pane.find({ type: 'Text', text: /^atualização principal: faça manualmente$/ }))?.props?.color).toBe(C.amber)
+  expect(await pane.find({ key: 'update-codex' })).toBeUndefined()
+
+  await reload([providerRow('codex', 'Codex', { version: version('0.179.0', '0.180.0', 'error', 'sem resposta do npm') })])
+  await has(pane, /^0\.179\.0$/)
+  const errorLine = await pane.find({ type: 'Text', text: /^sem resposta do npm$/ })
+  expect(errorLine?.props?.color).toBe(C.dim)
+  expect(await pane.find({ key: 'update-codex' })).toBeDefined()
+
+  await reload([providerRow('antigravity', 'Antigravity', { active: false, state: 'off', version: version('0.4.2', '', 'unknown', '', '2026-12-26T21:10:00') })])
+  await has(pane, /^0\.4\.2$/)
+  expect(await pane.find({ key: 'update-antigravity' })).toBeDefined()
+  expect((await pane.find({ type: 'Text', text: /^Antigravity$/ }))?.props?.color).toBe(C.dim)
+  await has(pane, /^Última checagem: 21:10$/)
+
+  await reload([providerRow('claude', 'Claude', { active: true, state: 'on', version: version('2.1.0', '2.1.0', 'self') })])
+  await has(pane, /^2\.1\.0$/)
+  expect(await pane.find({ key: 'update-claude' })).toBeUndefined()
+
+  for (const state of ['current', 'updated']) {
+    await reload([providerRow('codex', 'Codex', { version: version('0.180.0', '0.180.0', state) })])
+    await has(pane, /^0\.180\.0$/)
+    expect(await pane.find({ key: 'update-codex' })).toBeUndefined()
+  }
+
+  await reload([providerRow('codex', 'Codex', { version: null })])
+  expect(await pane.find({ key: 'version-codex' })).toBeUndefined()
+  expect(await pane.find({ key: 'update-codex' })).toBeUndefined()
+  expect((await pane.find({ key: 'updates-check' }))?.props?.label).toBe('Checar agora')
+  await pane.unmount()
+})
+
+test('provedores: Atualizar chama updates run, mostra atualizando…, não bloqueia o painel e relê a lista', async ($, on) => {
+  const rows = [
+    providerRow('codex', 'Codex', {
+      version: { installed: '0.179.0', latest: '0.180.0', state: 'available', message: '', at: '2026-12-26T22:40:00' },
+    }),
+    providerRow('opencode', 'OpenCode', {
+      active: true, state: 'on',
+      version: { installed: '1.0.0', latest: '1.0.0', state: 'current', message: '', at: '2026-12-26T22:40:00' },
+    }),
+  ]
+  const updatedRows = [
+    providerRow('codex', 'Codex', {
+      version: { installed: '0.180.0', latest: '0.180.0', state: 'current', message: '', at: '2026-12-26T22:50:00' },
+    }),
+    rows[1],
+  ]
+  let resolveUpdate: ((value: unknown) => void) | undefined
+  const updateAction = new Promise((resolve) => { resolveUpdate = resolve })
+  const calls: (readonly string[])[] = []
+  const opts = {
+    orchestrating: false, demand: 'us-1', providers: providersJson(rows), providersUsage: providersJson([]),
+    onProcess: (argv: readonly string[]) => {
+      if (argv.includes('updates') && argv.includes('run')) {
+        calls.push([...argv])
+        return updateAction
+      }
+      if (argv.includes('providers') && (argv.includes('on') || argv.includes('off')) && argv.includes('codex')) {
+        calls.push([...argv])
+        return proc(providersJson(rows))
+      }
+      return undefined
+    },
+  }
+  const f = fake(on, opts)
+  await $.session.start(START('us-1'))
+  await $.command.run({ command: 'providers', args: '' } as never)
+  await flush()
+  const mount = async () => $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers', props: PROPS_PANE })
+  let pane = await mount()
+  expect((await pane.find({ key: 'update-codex' }))?.props?.label).toBe('Atualizar')
+  await pane.press({ key: 'update-codex' })
+  await flush()
+  await f.clock.advance(1)
+  expect(calls).toEqual([['python', 'C:/AiDW/aidw.py', 'updates', 'run', '--provider', 'codex', '--json']])
+  await pane.unmount()
+  pane = await mount()
+  await has(pane, /^atualizando…$/)
+  expect(await pane.find({ key: 'update-codex' })).toBeUndefined()
+  // another action is not blocked while the update runs
+  await pane.press({ key: 'provider-codex' })
+  await flush()
+  await f.clock.advance(1)
+  expect(calls).toHaveLength(2)
+  expect(calls[1]?.[3]).toBe('on')
+  opts.providers = providersJson(updatedRows)
+  resolveUpdate?.(proc(JSON.stringify({ providers: {}, error: '' })))
+  await flush()
+  await f.clock.advance(1)
+  await pane.unmount()
+  pane = await mount()
+  await has(pane, /^0\.180\.0$/)
+  expect(await pane.find({ key: 'update-codex' })).toBeUndefined()
+  expect(await pane.find({ type: 'Text', text: /atualizando/ })).toBeUndefined()
+  expect(calls.filter(c => c.includes('run'))).toHaveLength(1)
+  await pane.unmount()
+})
+
+test('provedores: Checar agora chama updates check e relê a lista', async ($, on) => {
+  const rows = [
+    providerRow('codex', 'Codex', {
+      version: { installed: '0.180.0', latest: '0.180.0', state: 'current', message: '', at: '2026-12-26T22:40:00' },
+    }),
+  ]
+  const updatedRows = [
+    providerRow('codex', 'Codex', {
+      version: { installed: '0.180.0', latest: '0.180.0', state: 'current', message: '', at: '2026-12-26T23:05:00' },
+    }),
+  ]
+  let resolveCheck: ((value: unknown) => void) | undefined
+  const checkAction = new Promise((resolve) => { resolveCheck = resolve })
+  const calls: (readonly string[])[] = []
+  const opts = {
+    orchestrating: false, demand: 'us-1', providers: providersJson(rows), providersUsage: providersJson([]),
+    onProcess: (argv: readonly string[]) => {
+      if (argv.includes('updates') && argv.includes('check')) {
+        calls.push([...argv])
+        return checkAction
+      }
+      return undefined
+    },
+  }
+  const f = fake(on, opts)
+  await $.session.start(START('us-1'))
+  await $.command.run({ command: 'providers', args: '' } as never)
+  await flush()
+  const mount = async () => $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers', props: PROPS_PANE })
+  let pane = await mount()
+  await has(pane, /^Última checagem: 22:40$/)
+  await pane.press({ key: 'updates-check' })
+  await flush()
+  await f.clock.advance(1)
+  expect(calls).toEqual([['python', 'C:/AiDW/aidw.py', 'updates', 'check', '--json']])
+  await pane.unmount()
+  pane = await mount()
+  expect((await pane.find({ key: 'updates-check' }))?.props?.label).toBe('…')
+  opts.providers = providersJson(updatedRows)
+  resolveCheck?.(proc(JSON.stringify({ providers: {}, error: '' })))
+  await flush()
+  await f.clock.advance(1)
+  await pane.unmount()
+  pane = await mount()
+  await has(pane, /^Última checagem: 23:05$/)
+  expect((await pane.find({ key: 'updates-check' }))?.props?.label).toBe('Checar agora')
+  await pane.unmount()
+})
+
+test('provedores: resposta antiga sem os campos desenha como hoje', async ($, on) => {
+  const oldRows = [
+    providerRow('claude', 'Claude', { active: true, state: 'on' }),
+    providerRow('opencode', 'OpenCode', { active: true, state: 'on' }),
+    providerRow('codex', 'Codex'),
+  ]
+  const oldFunctions = [{ name: 'code', provider: 'opencode', options: ['claude', 'opencode', 'codex'] }]
+  fake(on, { orchestrating: false, demand: 'us-1', providers: providersJson(oldRows, '', oldFunctions), providersUsage: providersJson([]) })
+  await $.session.start(START('us-1'))
+  await $.command.run({ command: 'providers', args: '' } as never)
+  await flush()
+  const pane = await $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers', props: PROPS_PANE })
+  expect(await pane.find({ key: 'function-code' })).toBeDefined()
+  expect(await pane.find({ key: 'model-code' })).toBeUndefined()
+  for (const text of [/^Automático$/, /^novo:/, /^Última checagem:/]) {
+    expect(await pane.find({ type: 'Text', text })).toBeUndefined()
+  }
+  expect(await pane.find({ key: 'update-codex' })).toBeUndefined()
+  expect(await pane.find({ key: 'updates-check' })).toBeUndefined()
+  await pane.unmount()
+})
+
+test('provedores: painel estreito desce os dois seletores para a linha de baixo do nome', async ($, on) => {
+  const rows = [
+    providerRow('opencode', 'OpenCode', {
+      active: true, state: 'on',
+      families: [
+        { family: 'kimi-pro-fast', label: 'Kimi Pro Fast', model_id: 'opencode-go/kimi-k3.1-pro-fast' },
+        { family: 'deepseek-flash', label: 'DeepSeek Flash', model_id: 'opencode-go/deepseek-v4.1-flash' },
+      ],
+    }),
+  ]
+  const functions = [{ name: 'code', provider: 'opencode', options: ['opencode'], model: 'kimi-pro-fast' }]
+  fake(on, { orchestrating: false, demand: 'us-1', providers: providersJson(rows, '', functions), providersUsage: providersJson([]) })
+  await $.session.start(START('us-1'))
+  await $.command.run({ command: 'providers', args: '' } as never)
+  await flush()
+  type Node = { type?: string; props?: Record<string, unknown>; children?: (Node | string)[] }
+  const all = (n: Node | string): Node[] => (typeof n === 'string' ? [] : [n, ...(n.children ?? []).flatMap(all)])
+  const wide = await $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers', props: PROPS_PANE })
+  expect(await wide.find({ key: 'function-code' })).toBeDefined()
+  expect(await wide.find({ key: 'model-code' })).toBeDefined()
+  const wideNodes = all((await wide.drawn()) as Node)
+  expect(wideNodes.find(n => n.props?.key === 'fn-line-code')?.props?.flexDirection).toBe('row')
+  expect(wideNodes.find(n => n.props?.key === 'fn-controls-code')?.props?.flexWrap).toBe('wrap')
+  await wide.unmount()
+  const narrow = await $.ui.mount({
+    plugin: 'aidw-mods', surface: 'terminal', component: 'Pane', requestId: 'aidw-providers',
+    props: { ...PROPS_PANE, bodyColumns: 60 },
+  })
+  expect(await narrow.find({ key: 'function-code' })).toBeDefined()
+  expect(await narrow.find({ key: 'model-code' })).toBeDefined()
+  const narrowNodes = all((await narrow.drawn()) as Node)
+  expect(narrowNodes.find(n => n.props?.key === 'fn-line-code')?.props?.flexDirection).toBe('column')
+  expect(narrowNodes.find(n => n.props?.key === 'fn-controls-code')?.props?.flexWrap).toBe('wrap')
+  await narrow.unmount()
+})
+
 test('Métricas: falhas dos provedores com o provedor na linha; contagem até o Max só no OpenCode', async ($, on) => {
   const f = fake(on, { orchestrating: true, demand: 'us-1' })
   await $.session.start(START('us-1'))

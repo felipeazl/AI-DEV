@@ -278,13 +278,20 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
                       help="JSON with the OpenCode Go plan quota (asked with the login saved in OpenCode) and this machine's use "
                       "({} while Claude uses its native agents)")
     p_prov = sub.add_parser("providers", help="turns CLI providers on or off in Claude Code; without an action, lists them")
-    p_prov.add_argument("action", nargs="?", choices=("on", "off", "assign"),
-                        help="on, off, or assign a function to a provider")
-    p_prov.add_argument("name", nargs="?", help="provider for on/off; function for assign")
-    p_prov.add_argument("provider", nargs="?", help="provider for assign (e.g. codex)")
+    p_prov.add_argument("action", nargs="?", choices=("on", "off", "assign", "model"),
+                        help="on, off, assign a function to a provider, or choose a function's model family")
+    p_prov.add_argument("name", nargs="?", help="provider for on/off; function for assign/model")
+    p_prov.add_argument("provider", nargs="?", help="provider for assign; family or auto for model")
+    p_prov.add_argument("--provider", dest="target_provider",
+                        help="with model: provider of the function (default: its effective provider)")
     p_prov.add_argument("--usage", action="store_true",
                         help="also show each active provider's plan windows and reset times")
     p_prov.add_argument("--json", action="store_true", help="JSON output")
+    p_upd = sub.add_parser("updates", help="keeps the provider CLIs up to date and checks their model families")
+    p_upd.add_argument("action", nargs="?", choices=("check", "run", "models", "schedule", "unschedule"),
+                       help="check | install | refresh model families | schedule | unschedule")
+    p_upd.add_argument("--provider", help="limit to one provider")
+    p_upd.add_argument("--json", action="store_true", help="JSON output")
     p_oc = sub.add_parser("opencode", help="keeps the OpenCode CLI up to date. Without an action, shows the schedule and the "
                           "last check")
     p_oc.add_argument("action", nargs="?", choices=("check", "update", "schedule", "unschedule"),
@@ -343,7 +350,8 @@ from aidw_core.installation.t3_state import t3_present
 from aidw_core.installation.profiles import PROFILE_NAMES, configure_workers, selected_profiles, workers_command
 from aidw_core.config.functions import FUNCTION_NAMES, FUNCTIONS, effective_functions
 from aidw_core.installation.provider_state import (
-    WORKER_PROVIDERS, allowed, assign_function, check_ready, clear_state, read_functions, read_state, set_active,
+    WORKER_PROVIDERS, active_functions, allowed, assign_function, check_ready, clear_state,
+    read_functions, read_models, read_state, set_active, set_model,
 )
 from aidw_core.knowledge.commands import kb_command
 from aidw_core.execution.metrics import record, record_accepted, record_orchestrator
@@ -382,7 +390,7 @@ def _provider_rows(ctx):
     return rows, state_error
 
 
-def _functions_rows(rows, chosen) -> list[dict]:
+def _functions_rows(rows, chosen, models=None) -> list[dict]:
     active = [row["name"] for row in rows if row["name"] != "claude" and row["active"]]
     effective = effective_functions(active, chosen)
     by_name = {row["name"]: row for row in rows}
@@ -394,13 +402,52 @@ def _functions_rows(rows, chosen) -> list[dict]:
                 options.append(option)
             elif (row := by_name.get(option)) and row["state"] in ("on", "off"):
                 options.append(option)
-        result.append({"name": name, "provider": effective[name], "options": options})
+        provider = effective[name]
+        model = "auto"
+        if provider != "none" and isinstance(models, dict):
+            picked = (models.get(name) or {}).get(provider)
+            if isinstance(picked, str) and picked:
+                model = picked
+        result.append({"name": name, "provider": provider, "model": model, "options": options})
     return result
+
+
+def _apply_update_cache(rows) -> None:
+    """Families, version and new models come only from the provider-updates cache (no CLI is called here)."""
+    from aidw_core.execution import provider_updates
+
+    try:
+        data = provider_updates.read_updates()
+    except Exception:
+        data = {}
+    cached = data.get("providers") if isinstance(data, dict) else {}
+    if not isinstance(cached, dict):
+        cached = {}
+    for row in rows:
+        entry = cached.get(row["name"])
+        entry = entry if isinstance(entry, dict) else {}
+        families = []
+        for family in entry.get("families") or []:
+            if isinstance(family, dict) and family.get("family"):
+                families.append({"family": family.get("family"), "label": family.get("label", ""),
+                                 "model_id": family.get("model_id", "")})
+        version = None
+        if any(key in entry for key in ("installed", "latest", "state", "message", "at")):
+            version = {key: entry.get(key, "") for key in ("installed", "latest", "state", "message", "at")}
+        new_models = []
+        for model in entry.get("new_models") or []:
+            value = model.get("model_id") if isinstance(model, dict) else model
+            if value:
+                new_models.append(str(value))
+        row["families"] = families
+        row["version"] = version
+        row["new_models"] = new_models
 
 
 def providers_command(args) -> int:
     action, name, as_json = args.action, args.name, args.json
     requested = getattr(args, "provider", None)
+    target_provider = getattr(args, "target_provider", None)
     if action in ("on", "off") and not name:
         message = "providers on/off needs a provider name (opencode, codex, antigravity)"
         if as_json:
@@ -410,6 +457,13 @@ def providers_command(args) -> int:
         return 2
     if action == "assign" and (not name or not requested):
         message = "providers assign needs a function and a provider (e.g. code codex)"
+        if as_json:
+            print(json.dumps({"providers": [], "functions": [], "error": message}, ensure_ascii=False))
+        else:
+            print(f"[error] {message}")
+        return 2
+    if action == "model" and (not name or not requested):
+        message = "providers model needs a function and a family or auto (e.g. code terra)"
         if as_json:
             print(json.dumps({"providers": [], "functions": [], "error": message}, ensure_ascii=False))
         else:
@@ -455,13 +509,47 @@ def providers_command(args) -> int:
                     error = assign_function(name, requested)
         else:
             error = assign_function(name, requested)
+    elif not error and action == "model":
+        if name not in FUNCTIONS:
+            error = f"unknown function {name!r} (valid: {', '.join(FUNCTION_NAMES)})"
+        else:
+            effective, effective_error = active_functions(ctx)
+            provider = (target_provider or effective.get(name) or "").strip().lower()
+            if effective_error:
+                error = effective_error
+            elif not provider or provider == "none":
+                error = (f"function {name!r} has no provider; assign one with "
+                         f"`aidw.py providers assign {name} codex` first")
+            elif provider not in FUNCTIONS[name]["options"]:
+                error = (f"invalid provider {provider!r} for function {name!r} "
+                         f"(valid: {', '.join(FUNCTIONS[name]['options'])})")
+            else:
+                value = str(requested).strip().lower()
+                if value == "auto":
+                    error = set_model(name, provider, "")
+                else:
+                    from aidw_core.routing.families import provider_families
+
+                    families, reason = provider_families(provider)
+                    valid = [family["family"] for family in families]
+                    if not valid:
+                        error = (f"no model families available for {provider}"
+                                 + (f": {reason}" if reason else "") + "; nothing changed")
+                    elif value not in valid:
+                        error = f"unknown model family {requested!r} for {provider} (valid: {', '.join(valid)})"
+                    else:
+                        error = set_model(name, provider, value)
     rows, state_error = _provider_rows(ctx)
     if not error and state_error:
         error = state_error
     chosen, functions_error = read_functions()
     if not error and functions_error:
         error = functions_error
-    functions = _functions_rows(rows, chosen)
+    chosen_models, models_error = read_models()
+    if not error and models_error:
+        error = models_error
+    functions = _functions_rows(rows, chosen, chosen_models)
+    _apply_update_cache(rows)
     if args.usage:
         from aidw_core.execution.quotas import usage as quota_usage
 
@@ -487,7 +575,10 @@ def providers_command(args) -> int:
                 _print_usage(row["usage"])
         print("  functions:")
         for function in functions:
-            print(f"    {function['name']:<15} {function['provider']}")
+            line = f"    {function['name']:<15} {function['provider']}"
+            if function.get("model") and function["model"] != "auto":
+                line += f"  {function['model']}"
+            print(line)
     return 1 if error else 0
 
 
@@ -523,7 +614,14 @@ def dispatch(args):
         return workers_command(args.mode, args.profile, args.usage)
     if command == "providers":
         return providers_command(args)
+    if command == "updates":
+        from aidw_core.execution.provider_updates import updates_command
+        return updates_command(getattr(args, "action", None), getattr(args, "provider", "") or "",
+                               bool(getattr(args, "json", False)))
     if command == "opencode":
+        if args.action in ("schedule", "unschedule"):
+            from aidw_core.execution.provider_updates import updates_command
+            return updates_command(args.action)
         from aidw_core.execution.opencode_update import opencode_command
         return opencode_command(args.action)
     if command == "host":

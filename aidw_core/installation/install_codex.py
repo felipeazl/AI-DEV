@@ -23,7 +23,7 @@ from aidw_core.installation.render_runtime import write_if_changed
 from aidw_core.installation.render_skills import (
     aidw_skill, guard_skill, list_skill, mode_file, sha, shipped_skills,
 )
-from aidw_core.routing.complexity import clamp_effort, enforce_floor
+from aidw_core.routing.complexity import EFFORT_ORDER, clamp_effort, enforce_floor
 from aidw_core.routing.config import routing_matrix
 
 
@@ -65,14 +65,28 @@ def codex_role_model(role: str, agent: dict, cfg: dict, catalog: dict, model_inf
                      matrix: dict, cached_models: dict[str, dict]) -> tuple[dict | None, str, str]:
     """Concrete model/effort for one Codex role, or an unavailable standard tier."""
     row = matrix.get(role, {})
-    standard = row.get("standard", {})
-    tier, requested_effort, _ = enforce_floor(row, standard.get("tier"), standard.get("effort"))
+    if role == "coder":
+        tier, requested_effort = "mid", "high"
+    else:
+        standard = row.get("standard", {})
+        tier, requested_effort, _ = enforce_floor(row, standard.get("tier"), standard.get("effort"))
+        if tier == "top":
+            tier = "mid"
+            if EFFORT_ORDER.get(requested_effort, 0) < EFFORT_ORDER["high"]:
+                requested_effort = "high"
     pinned_key = (cfg.get("agents", {}).get(role, {}) or {}).get("model")
     pinned = catalog.get(pinned_key) if pinned_key else None
+    pinned_family = str((pinned or {}).get("model_id") or "").split("-")[-1]
+    pinned_top = bool(pinned and pinned.get("provider") == "codex" and (
+        "top" in (pinned.get("tiers") or []) or pinned_family in ("sol", "astra")))
 
-    if pinned and pinned.get("provider") == "codex":
+    if pinned and pinned.get("provider") == "codex" and not pinned_top:
         model = {**agent["model"], **cached_models.get(pinned["model_id"], {})}
     else:
+        if pinned_top:
+            tier = "mid"
+            if EFFORT_ORDER.get(requested_effort, 0) < EFFORT_ORDER["high"]:
+                requested_effort = "high"
         resolved = model_info.get("tiers", {}).get(tier)
         if not resolved:
             return None, "", tier
