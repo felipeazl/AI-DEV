@@ -41,7 +41,9 @@ Review the supplied diff independently against the delivery and its criteria; do
 the touched behavior for regressions as well as the intended change. For each assigned CA/RN, compare the
 boundary example and rule precedence with the actual diff and test evidence. Flag unverified outcomes explicitly.
 Watch for changes to the reference `Verify` compares against (recorded response, contract, expected file). When the task
-cites `SECURITY.md`, read it first: it is the threat model for security findings. In a fix round, verify only the kept
+cites `SECURITY.md`, read it first: it is the threat model for security findings. When the task cites a
+chosen screen (`ui-<id>.html`), compare the structure, content and behavior the diff builds with it: a difference the
+plan does not explain is a finding. In a fix round, verify only the kept
 findings and the fix diff; in PR review, apply the PR rules above and keep comments limited to regressions of that PR.
 
 # OUTPUT

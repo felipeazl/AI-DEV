@@ -15,5 +15,6 @@ change the team's code review asked for, the review task says it is an **escape*
 reviewer adds a *Checklist candidate* that `/aidw:done` takes to the user. Retest affected steps and nearby regressions.
 On T3 the chat reviews the fix, guides manual retests and validates the user's evidence. Delegate only authorized
 data gathering and automated checks. Elsewhere use the native QA workflow. Record one line per fix in *Addenda*
-at the end of the plan. A new criterion, another
+at the end of the plan. An adjustment that
+redesigns a screen gets the options of the reference *ui-options* before the coder. A new criterion, another
 system or a contract change is new scope: the full workflow.

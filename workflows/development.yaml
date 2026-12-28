@@ -7,6 +7,8 @@ steps:
     agent: orchestrator
   - id: explore         # numbered questions: where the change goes, current behavior, contracts, real ids and data
     agent: explorer
+  - id: ui_options      # only a visual change with no ready design: at least 3 options, the user chooses (reference ui-options)
+    agent: orchestrator
   - id: plan            # simple, self-contained SDD plan, with the card's CA/RN and the deliveries E1…
     agent: planner
     skill: to-spec

@@ -15,13 +15,13 @@ etapas:
   do coder —, grava o resultado na pasta da demanda e devolve um JSON com um `state`.
 - **Cada agente roda uma vez por etapa.** Uma rodada nova precisa de um motivo nomeado: o seu ajuste, um achado
   mantido, um teste que falhou ou um resultado que não fez sentido.
-- **Você decide** o plano, os achados da revisão, a sua revisão de código, os passos manuais do teste e a PR; o resto
+- **Você decide** o modelo de tela (quando houver), o plano, os achados da revisão, a sua revisão de código, os passos manuais do teste e a PR; o resto
   roda sozinho.
 
 ## Etapas (`development`)
 
 ```text
-Entender → Explorar → Plano → Sua aprovação
+Entender → Explorar → (mudança visual sem design: você escolhe 1 de 3+ modelos de tela) → Plano → Sua aprovação
         → Implementar (em paralelo: o README e as Tasks no board, o roteiro de testes e a massa)
         → Revisão → você decide os achados → Correção ⇄ Re-revisão
         → Sua revisão de código → Testes (o qa roda API e navegador; os passos manuais você roda com o orquestrador)
@@ -32,6 +32,7 @@ Entender → Explorar → Plano → Sua aprovação
 |---|---|---|---|
 | **Entender** | orquestrador | `summary-<id>.md`: campos do card, critérios de aceite e regras de negócio (o texto do card), decisões dos comentários (autor e data), trabalho existente, as notas da base que importam | só se já houver trabalho (Tasks, PR, branch): continuação, correção ou retrabalho? |
 | **Explorar** | explorer (opcional `researcher`) | `exploration-<assunto>.md`: perguntas numeradas respondidas com `arquivo:linha`, contratos entre sistemas, ids e dados reais; `research-<assunto>.md` opcional se restar lacuna externa/documental | — |
+| **Modelos de tela** (só em mudança visual sem design pronto) | orquestrador | pelo menos 3 modelos desenhados no chat (ou arquivos HTML na pasta da demanda), com prós, contras, esforço e uma recomendação; `ui-options-<id>.md` e o escolhido em `ui-<id>.html`, a referência do plano, do código, da revisão e dos testes | **sim: você escolhe, combina ou pede outra rodada** |
 | **Plano** | planner | `plan-<id>.md`: spec-driven, curto e autossuficiente — premissas verificadas, comportamento atual e desejado, os `CA`/`RN` do card, as entregas `E1…` com os arquivos e o build | — |
 | **Sua aprovação** | você + orquestrador | o orquestrador lê o plano e aponta o que não fecha; você aprova ou pede ajuste (planner em modo fix) | **sim: nada vai para o código sem o seu OK** |
 | **Implementar** | coder (um por entrega), documenter, qa | o código no worktree; `readme-<id>.md` (no card quando o contexto anexa) e uma Task por entrega no board; `test-script-<id>.md` com a massa | as escritas da massa, de uma vez |
@@ -40,6 +41,10 @@ Entender → Explorar → Plano → Sua aprovação
 | **Sua revisão de código** | você | um pedido seu vira correção e revisão só dela | **sim** |
 | **Testes** | qa, depois você + orquestrador | o qa confere o roteiro contra o diff final, roda os passos automáticos e marca o resultado; os manuais você executa, um por vez | **sim, nos passos manuais** |
 | **PR** | documenter, depois o orquestrador | `pr-<id>.md` (mensagem de commit, título, descrição, pendências para a QA); com o seu OK: commit, push, PR | **sim: um OK** |
+
+Os modelos de tela são dispensados quando um design pronto (ex.: Figma) cobre a tela ou quando não há decisão de design
+(um texto, um alinhamento quebrado, mais um campo no mesmo padrão); o orquestrador avisa em uma linha, e você pode
+pedir os modelos mesmo assim.
 
 Bug, melhoria, dívida técnica e correção urgente usam este workflow. Num bug, a causa-raiz é a primeira pergunta do
 explorer (reproduzir ou mostrar a causa); numa dívida sem mudança de comportamento, o plano diz isso e o roteiro cobre a

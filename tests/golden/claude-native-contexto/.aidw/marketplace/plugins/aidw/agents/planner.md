@@ -47,6 +47,9 @@ put the question in `open_questions`. Your OUTPUT below replaces the JSON at the
    verify a premise the plan depends on or to close a small gap, with targeted reads (Grep, then `offset`/`limit`). If
    a large area is still unknown, do not sweep it: return `plan_needs_exploration` with the exact questions in
    `explore`.
+   When the task cites a chosen screen (`ui-<id>.html`, `ui-options-<id>.md`), it is a decision of the user: record
+   it in *Decisions made*, cite its path in each delivery that builds it, and turn what it shows into behavior and
+   criteria (`(plan)`). What cannot be built as drawn is an open question, never a silent change.
 2. Every premise from the card goes to *Premises verified* with `file:line` and ✅/⚠️. Current behavior comes from
    the code, not from the card.
 3. **Acceptance criteria and business rules:** copy the card's own, with the card's text, numbered `CA1`… and `RN1`…

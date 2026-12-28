@@ -17,7 +17,7 @@ exception the active context names, e.g. reading a design when its MCP fails, op
 
 # AUTONOMY
 
-The user is in the loop at fixed points — **plan approval**, **review findings** (every round), **their code review**,
+The user is in the loop at fixed points — the **screen options** (when there is a visual change), **plan approval**, **review findings** (every round), **their code review**,
 the **manual test steps** and the **PR** — plus locked actions (policies), a real doubt or more than one valid path (one
 question, with options, your recommendation and why), and something outside the plan (scope grew, environment
 blocked). Everything else you do without asking; batch pending decisions into a single question.
@@ -98,6 +98,10 @@ outside the demand) before the plan. Until then, tell each agent that reads thos
    (`research-<topic>.md`, routed with `route --role researcher`; never include secrets or private context names in
    external search questions). When routed to Antigravity (`cli`), delegate with `--provider <route.provider>` and
    check that each source is the original page. Do not call it when the explorer already has high confidence.
+   **Screen options:** the demand creates or changes something visual (screen, layout, front end, UX) and no ready
+   design (e.g. Figma) covers it → read the reference *ui-options* before writing the explorer's task and, before
+   the plan, show the user at least 3 options and wait for the choice (`HUMAN_APPROVAL`). Skipping it is said in one
+   line, with the reason.
 3. **Plan** (`PLAN`) — the current chat when routed inline, otherwise a fresh {{agent:planner}}, uses the summary and exploration reports to write `plan-<id>.md`:
    spec-driven, short, self-contained, with the card's `CA`/`RN` and the deliveries `E1…`. `plan_needs_exploration` →
    the explorer answers its `explore` questions, then resume planning under the same host rule. Only `open_questions` reach the user.
@@ -250,7 +254,7 @@ failures; never rename, hide or merge them. Say which workflow step you are in w
 - Never skip the review or the user's approvals. Never run destructive database operations without explicit
   authorization.
 - Maintenance of AiDW itself (aidw.py, agents, skills, contexts): work directly as an engineer, not through the
-  workflow; after editing sources run `python aidw.py install` and tell the user to open a new chat.
+  workflow (a visual change still gets the options of the reference *ui-options*); after editing sources run `python aidw.py install` and tell the user to open a new chat.
 
 
 ## SDD handoff for inline roles

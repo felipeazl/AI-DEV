@@ -16,13 +16,13 @@ splits the roles without multiplying the steps:
   task —, writes its result in the demand folder and returns a JSON with a `state`.
 - **Each agent runs once per step.** A new round needs a named reason: your adjustment, a kept finding, a failed test
   or a result that made no sense.
-- **You decide** the plan, the review findings, your code review, the manual test steps and the PR; the rest runs on
+- **You decide** the screen option (when there is one), the plan, the review findings, your code review, the manual test steps and the PR; the rest runs on
   its own.
 
 ## Steps (`development`)
 
 ```text
-Understand → Explore → Plan → Your approval
+Understand → Explore → (visual change with no design: you choose 1 of 3+ screen options) → Plan → Your approval
         → Implement (in parallel: README and Tasks on the board, test script and data)
         → Review → you decide the findings → Fix ⇄ Re-review
         → Your code review → Tests (qa runs API and browser; you run the manual steps with the orchestrator)
@@ -33,6 +33,7 @@ Understand → Explore → Plan → Your approval
 |---|---|---|---|
 | **Understand** | orchestrator | `summary-<id>.md`: card fields, acceptance criteria and business rules (the card's text), decisions from the comments (author and date), existing work, the knowledge notes that matter | only if work already exists (Tasks, PR, branch): continuation, fix or redo? |
 | **Explore** | explorer (optional `researcher`) | `exploration-<topic>.md`: numbered questions answered with `file:line`, contracts between systems, real ids and data; optional `research-<topic>.md` when external/documented gaps remain | — |
+| **Screen options** (only a visual change with no ready design) | orchestrator | at least 3 options drawn in the chat (or HTML files in the demand folder), with pros, cons, effort and a recommendation; `ui-options-<id>.md` and the chosen one in `ui-<id>.html`, the reference for the plan, the code, the review and the tests | **yes: you choose, combine or ask for another round** |
 | **Plan** | planner | `plan-<id>.md`: spec-driven, short, self-contained — verified premises, current and desired behavior, the card's `CA`/`RN`, deliveries `E1…` with files and build | — |
 | **Your approval** | you + orchestrator | the orchestrator reads the plan and points out gaps; you approve or ask for changes (planner in fix mode) | **yes: nothing goes to code without your OK** |
 | **Implement** | coder (one per delivery), documenter, qa | the code in the worktree; `readme-<id>.md` (on the card when the context attaches it) and one Task per delivery on the board; `test-script-<id>.md` with the test data | the test data writes, in one batch |
@@ -41,6 +42,10 @@ Understand → Explore → Plan → Your approval
 | **Your code review** | you | a change you ask for becomes a fix and a review of only that fix | **yes** |
 | **Tests** | qa, then you + orchestrator | qa checks the script against the final diff, runs the automatic steps and marks the results; you run the manual steps, one at a time | **yes, the manual steps** |
 | **PR** | documenter, then orchestrator | `pr-<id>.md` (commit message, title, description, pending items for QA); with your OK: commit, push, PR | **yes: one OK** |
+
+The screen options are skipped when a ready design (e.g. Figma) covers the screen or when there is no design decision (a
+text, a broken alignment, one more field in the same pattern); the orchestrator says so in one line, and you can ask for
+them anyway.
 
 Bugs, improvements, technical debt and urgent fixes all use this workflow. For a bug, the root cause is the
 explorer's first question (reproduce it or show the cause); for debt with no behavior change, the plan says so and the
