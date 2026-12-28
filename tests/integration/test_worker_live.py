@@ -80,14 +80,19 @@ class WorkerLiveTest(unittest.TestCase):
 
     def test_timeout_ends_the_children_too(self):
         with tempfile.TemporaryDirectory() as tmp:
-            mark = Path(tmp) / "mark"
-            child = f"import time; time.sleep(3); open({str(mark)!r}, 'w').close()"
+            # The child signals all the time instead of once at a fixed hour: how long the kill takes does not matter.
+            beat = Path(tmp) / "beat"
+            child = ("import time\nfor _ in range(300):\n"
+                     f"    with open({str(beat)!r}, 'a') as f: f.write('.')\n    time.sleep(0.1)")
             parent = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"
             with self.assertRaises(subprocess.TimeoutExpired):
-                run_streaming([sys.executable, "-c", parent], cwd=".", text="", env=dict(os.environ), timeout=1.5,
+                run_streaming([sys.executable, "-c", parent], cwd=".", text="", env=dict(os.environ), timeout=3,
                               on_line=lambda line: None, on_beat=lambda: None)
-            time.sleep(3)
-            self.assertFalse(mark.exists())
+            self.assertTrue(beat.exists(), "the child started before the timeout")
+            time.sleep(0.3)  # a write already under way when the kill returned
+            size = beat.stat().st_size
+            time.sleep(1.5)
+            self.assertEqual(beat.stat().st_size, size, "the child kept running after the kill")
 
 
 if __name__ == "__main__":
