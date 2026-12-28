@@ -175,6 +175,13 @@ async function runtimeJson($: EngineInterface): Promise<Record<string, unknown>>
   return value
 }
 
+/** The context of this chat, for the strip: null = none; undefined = unknown (not installed), and nothing is shown. */
+async function contextName($: EngineInterface): Promise<string | null | undefined> {
+  if (boundContext !== undefined) return boundContext
+  const name = (await runtimeJson($)).context
+  return typeof name === 'string' || name === null ? name : undefined
+}
+
 async function stateDir($: EngineInterface): Promise<string | null> {
   const r = await runtimeJson($)
   return typeof r.state_dir === 'string' ? norm(r.state_dir) : null
@@ -1153,7 +1160,7 @@ export const register: Register = (on, options) => {
       : undefined
     return Band(ui, s, await atWork($), await read($, usage), await $.clock.now(), nav,
       { columns: e.props.bodyColumns ?? 0, rows: e.props.maxRows ?? 0 },
-      hoverUsageFrom(await read($, providers), await read($, providersUsage)))
+      hoverUsageFrom(await read($, providers), await read($, providersUsage)), await contextName($))
   })
 
   for (const view of Object.keys(PANE) as View[]) on('ui.render', { component: 'Pane', requestId: PANE[view] }, async ($, e) => {

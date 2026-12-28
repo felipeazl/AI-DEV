@@ -460,6 +460,31 @@ test('o contexto é o da sessão: as opções do painel vêm do pacote dele, nã
   expect(JSON.stringify(await $.command.run({ command: 'panel', args: '' } as never))).not.toContain('painel está desligado')
 })
 
+test('faixa: o contexto da demanda em laranja, sem contexto em cinza, e o que espera você em azul', async ($, on) => {
+  const f = fake(on, { orchestrating: true, demand: 'pr-7' })
+  const bind = (context?: string | null) => {
+    f.files['C:/AiDW/state/sessions.json'] = JSON.stringify({ [SESSION]: { plugin: 'aidw', folder: `${STATE}/pr-7`, context } })
+  }
+  const color = async (text: RegExp) => {
+    await $.prompt.submit({ text: 'segue', origin: { kind: 'composer' } } as never)
+    const band = await $.ui.mount({ plugin: 'aidw-mods', surface: 'terminal', component: 'AbovePrompt', props: PROPS_BAND })
+    const found = (await band.find({ type: 'Text', text })) as { props?: { color?: string } } | undefined
+    await band.unmount()
+    return found?.props?.color
+  }
+  bind('acme')
+  await $.session.start(START('pr-7'))
+  expect(await color(/^Acme$/)).toBe('claude')
+  expect(await color(/^Espera você$/)).toBe('suggestion')
+  bind(null)
+  expect(await color(/^Sem contexto$/)).toBe('inactive')
+  expect(await color(/^Acme$/)).toBeUndefined()
+  // a session that recorded no context: the default's, from runtime.json
+  f.files['C:/AiDW/.aidw/runtime.json'] = JSON.stringify({ ...RUNTIME, context: 'padrao' })
+  bind()
+  expect(await color(/^Padrao$/)).toBe('claude')
+})
+
 test('fora do modo orquestrador, o mod não trava, não grava nem mostra nada', async ($, on) => {
   const f = fake(on, { orchestrating: false, demand: 'us-1' })
   await $.session.start(START('us-1'))

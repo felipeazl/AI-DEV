@@ -615,7 +615,7 @@ const hoverCard = (ui: UI, block: HoverProvider, now: number, first: boolean) =>
 
 /** The strip; without a demand (`/aidw go` before one is chosen) it says so and keeps the usage and the providers. */
 export function Band(ui: UI, s: Snapshot | null, running: RunningAgent[], usage: Usage | null, now: number, nav?: BandNav,
-  space: BandSpace = { columns: 0, rows: 0 }, hover: HoverProvider[] = []) {
+  space: BandSpace = { columns: 0, rows: 0 }, hover: HoverProvider[] = [], context?: string | null) {
   const { Box, Text, Button } = ui
   const parts: unknown[] = []
   // quiet while there is room: the bar is the context's, or of a window near its limit
@@ -662,7 +662,9 @@ export function Band(ui: UI, s: Snapshot | null, running: RunningAgent[], usage:
         <Box columnGap="xs" alignItems="center">
           <Text size="footnote" weight="medium">{s ? idLabel(s.id) : 'AiDW'}</Text>
           {where && <Text size="footnote" color={C.dim}>{where}</Text>}
-          {s?.waiting && pill(ui, 'waiting', t('band.waitsForYou'), C.claude)}
+          {/* always there, in orange; what waits for you is in blue, so the two never look alike */}
+          {context !== undefined && pill(ui, 'context', context ? context.charAt(0).toUpperCase() + context.slice(1) : t('band.noContext'), context ? C.claude : C.dim)}
+          {s?.waiting && pill(ui, 'waiting', t('band.waitsForYou'), C.blue)}
         </Box>
         {/* the metrics together, with a fixed gap between them; loose in space-between, they spread across the line */}
         {parts.length > 0 && (
@@ -694,7 +696,7 @@ export function Band(ui: UI, s: Snapshot | null, running: RunningAgent[], usage:
             <Button key="open-decide" plain dimColor={!nav.pending} onPress={() => nav.open('decide')}>
               <Text>
                 {viewTitle('decide', s.kind)}
-                {nav.pending > 0 && <Text color={C.claude}>{` ${nav.pending}`}</Text>}
+                {nav.pending > 0 && <Text color={C.blue}>{` ${nav.pending}`}</Text>}
               </Text>
             </Button>
           )}

@@ -18,13 +18,13 @@ no `context.toml`); dentro deles, cada aba só aparece quando há o arquivo que 
   ([Provedores](#provedores)) é a exceção: tem o interruptor de ligar/desligar dos provedores de CLI da máquina.
 - **Sem orçamento de tokens nem limite de rodadas** em nenhuma tela: a demanda itera até terminar.
 - **Cores** vêm do tema do Claude, então acompanham o modo claro e o escuro: laranja = agora ou espera você; azul = com o
-  time, a QA ou o UX; amarelo = atenção (barras a partir de 75%, voltou do time ou da QA, implementado sem teste);
+  time, a QA ou o UX (na faixa, laranja é o contexto da demanda e azul é o que espera você); amarelo = atenção (barras a partir de 75%, voltou do time ou da QA, implementado sem teste);
   vermelho = a partir de 90%, falhou; verde = coberto, corrigido, passou, concluída; roxo = dúvida.
 
 ## Faixa
 
 ```text
-US 1234  Revisão  Espera você                    Contexto ▰▰▱▱▱ 41%, 82k   7d 58%   5h ▰▰▰▰▰ 91%, renova 16:40
+US 1234  Revisão  Acme  Espera você              Contexto ▰▰▱▱▱ 41%, 82k   7d 58%   5h ▰▰▰▰▰ 91%, renova 16:40
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ● Coder  Sonnet medium              fix r1                                                     184k, 2m10s
 ● Busca  DeepSeek v4.1 Flash high   E2   editou calc.py                                          42k, 1m12s
@@ -32,7 +32,7 @@ US 1234  Revisão  Espera você                    Contexto ▰▰▱▱▱ 41%,
 ```
 
 1. **A demanda e o consumo:** AiDW, o id, a etapa atual (com o uso na frente quando não é desenvolvimento: "Revisão de
-   PR · Revisão final") e **Espera você** quando a etapa é sua (`HUMAN_APPROVAL`, aprovação do plano, triagem, sua
+   PR · Revisão final"), o **contexto da demanda** (em laranja; **Sem contexto**, em cinza, com `-NC`) e, em azul, **Espera você** quando a etapa é sua (`HUMAN_APPROVAL`, aprovação do plano, triagem, sua
    revisão de código, teste manual, PR, revisão final); do outro lado, o contexto em % da janela em que o Claude compacta a conversa (a mesma conta do medidor do app) com os
    tokens, e as janelas 7d e 5h.
 2. **Os agentes rodando**, uma linha por agente (nome, modelo e effort, label da tarefa, tokens da última resposta,
