@@ -317,7 +317,7 @@ class SessionModeTest(WorktreeSupport, unittest.TestCase):
                 self.assertIn(part, fix)
             self.assertNotIn("# WORKFLOW", fix, "fix reads go's file instead of a copy of it")
             self.assertIn("reference/survey.md", rules)
-            for ref in ("short-path", "testing", "pr-triage", "pr-review"):
+            for ref in ("short-path", "testing", "pr-triage", "pr-review", "ui-options"):
                 self.assertIn(f"reference/{ref}.md", rules)
             for old in ("caminho-curto", "testes", "triagem-pr", "levantamento"):
                 self.assertNotIn(f"reference/{old}.md", rules, "old reference names are not generated")
