@@ -24,15 +24,15 @@ from datetime import date
 from aidw_core.config.agents import attach_variants, resolve
 from aidw_core.config.base import slugify
 from aidw_core.config.catalog import resolve_provider_models
-from aidw_core.config.context_data import available_skills, code_dirs, load_context
+from aidw_core.config.context_data import (
+    agent_definition, available_skills, claude_agents_file, code_dirs, load_context,
+)
 from aidw_core.config.serialization import toml_value
 from aidw_core.routing.config import escalate_after, load_routing
 from aidw_core.infra.guard import guard_check, guard_snapshot, snapshot_file
 from aidw_core.execution.metrics import append_delivery_usage, append_metrics, claude_limits, codex_limits
 from aidw_core.routing.models import EFFORTS
 from aidw_core.config.paths import (
-    CLAUDE_AGENTS_JSON,
-    GEN_AGENTS_DIR,
     ROOT,
     ROOT_CLAUDE_MD_EXCLUDE,
 )
@@ -219,7 +219,7 @@ def build_claude_cmd(a: dict, role: str, model: dict, effort: str, prompt: str, 
                      exe: str | None = None) -> tuple[list[str], str, Path | None]:
     settings = {"claudeMdExcludes": [ROOT_CLAUDE_MD_EXCLUDE]}
     profile = RUN_PROFILE.get(role, {})
-    cmd = [exe or shutil.which("claude") or "claude", "-p", "--agents", str(CLAUDE_AGENTS_JSON),
+    cmd = [exe or shutil.which("claude") or "claude", "-p", "--agents", str(claude_agents_file(ctx)),
            "--agent", a["name"], "--model", model["model_id"], "--output-format", "stream-json", "--verbose",
            "--settings", json.dumps(settings),
            "--permission-mode", profile.get("claude_mode", "default"),
@@ -322,7 +322,7 @@ def _codex_cwd(role: str, args) -> Path:
 def build_codex_cmd(a: dict, role: str, model: dict, effort: str, prompt: str, args, ctx, cfg, servers,
                     exe: str | None = None) -> tuple[list[str], str, Path | None]:
     profile = RUN_PROFILE.get(role, {})
-    definition = (GEN_AGENTS_DIR / f"{a['name']}.md").read_text(encoding="utf-8")
+    definition = agent_definition(ctx, a["name"]).read_text(encoding="utf-8")
     last = Path(args.demand).resolve() / f".last-{a['name']}-{os.getpid()}.txt"
     sandbox = "read-only" if role in CODEX_READ_ONLY_ROLES else "workspace-write"
     cwd = _codex_cwd(role, args)
@@ -456,7 +456,7 @@ def build_gemini_cmd(a: dict, role: str, model: dict, effort: str, prompt: str, 
         raise ValueError(f"antigravity only runs read-only roles ({', '.join(ANTIGRAVITY_ROLES)}): {role} is not allowed")
     demand = Path(args.demand).resolve()
     prompt_file = demand / f".prompt-{a['name']}-{os.getpid()}.md"
-    definition = (GEN_AGENTS_DIR / f"{a['name']}.md").read_text(encoding="utf-8")
+    definition = agent_definition(ctx, a["name"]).read_text(encoding="utf-8")
     task_path = getattr(args, "task", None)
     task_text = Path(task_path).read_text(encoding="utf-8") if task_path and Path(task_path).is_file() else ""
     content = (f"# Agent definition\n\n{definition}\n\n# Task\n\n{with_read_only_note(role, prompt)}\n\n{task_text}")
@@ -648,11 +648,11 @@ def delegate(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     adapter = ADAPTERS.get(provider)
     if adapter and not shutil.which(adapter["cli"]):
         rep.error(f"CLI `{adapter['cli']}` not found in PATH")
-    gen = GEN_AGENTS_DIR / f"{a['name']}.md" if a else None
+    gen = agent_definition(ctx, a["name"]) if a else None
     if gen and not gen.exists():
         rep.error(f"{rel(gen)} does not exist — run `python aidw.py apply` (or `install`)")
-    if provider == "claude" and not CLAUDE_AGENTS_JSON.exists():
-        rep.error(f"{rel(CLAUDE_AGENTS_JSON)} does not exist — run `python aidw.py apply` (or `install`)")
+    if provider == "claude" and not claude_agents_file(ctx).exists():
+        rep.error(f"{rel(claude_agents_file(ctx))} does not exist — run `python aidw.py apply` (or `install`)")
     if rep.errors:
         print(json.dumps({"state": "environment_blocked", "error": "; ".join(rep.errors)}, ensure_ascii=False))
         return 2

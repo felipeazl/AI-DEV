@@ -440,12 +440,42 @@ Pela linha de comando, só o esqueleto:
 ## Ativar, validar, listar
 
 ```text
-/aidw context use <nome>                ← valida, grava [context] active, regenera; abra um chat novo
+/aidw context use <nome>                ← valida, faz dele o padrão, regenera; abra um chat novo
 python aidw.py context check <nome>     ← build completo com o contexto, repositório próprio, pasta de estado exclusiva, kb check
 python aidw.py context list             ← (ou /aidw context list)
 ```
 
-Só um contexto fica ativo por vez. A pasta de estado de cada contexto é exclusiva: dois contextos nunca dividem demandas.
+Um contexto é o **padrão**: o usado quando você não pede outro. A pasta de estado de cada contexto é exclusiva: dois
+contextos nunca dividem demandas.
+
+## Um contexto por demanda
+
+No Claude Code, uma opção logo antes ou logo depois do modo escolhe o contexto daquele chat e da demanda dele:
+
+| Você escreve | O que acontece |
+|---|---|
+| `/aidw go <pedido>` | O contexto padrão |
+| `/aidw go -acme <pedido>` | O contexto `acme` (maiúsculas não importam) |
+| `/aidw go -NC <pedido>` | **Sem contexto**: a demanda fica em `state/<id>/`; nenhuma base de conhecimento é lida ou gravada, e o `/aidw:done` só fecha a demanda |
+| `/aidw go -outro <pedido>`, que não existe | Nada é criado: ele pergunta se cria o contexto (e segue com o pedido nele), usa um existente ou segue com `-NC` |
+
+- O **padrão nunca muda**, e chats em contextos diferentes rodam ao mesmo tempo. Só o `/aidw context use` muda o padrão.
+- O `demand.json` guarda o contexto da demanda em `context` (`null` = nenhum). Retomar uma demanda usa o contexto dela, sem
+  a opção; pedir outro é recusado, e uma demanda nunca é movida.
+- `nc`, `none` e `no-context` são nomes reservados.
+
+**Como funciona.** O plugin instalado não tem regra de contexto. O `install` grava um pacote por contexto em
+`.aidw/contexts/<nome>/` (e em `no-context/`); o orquestrador lê o da sessão dele, e um hook `SubagentStart` entrega a
+cada agente as regras do papel. Dos sistemas, só vão inteiros os que têm repositório na demanda; os outros são uma linha
+com o caminho do arquivo. Um contexto com erro que não é o padrão fica fora do install, com aviso.
+
+**Limites.**
+
+- O `~/.claude/settings.json` é da máquina: as regras `allow` e o `env` do contexto **padrão** valem em todo chat,
+  inclusive no `-NC`. O `ask`, o `deny` e as pastas são a soma de todos os contextos, então nenhuma proteção se perde.
+- Um agente com mais de 9.000 caracteres de regras gasta uma leitura a mais ao começar.
+- Codex, Antigravity e T3 como chat principal continuam no contexto padrão. Como provedores chamados pelo Claude Code,
+  seguem o da demanda.
 
 ## Boas práticas
 

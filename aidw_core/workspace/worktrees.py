@@ -12,6 +12,7 @@ from aidw_core.config.defaults import T3_LAUNCH_TOOL
 from aidw_core.config.paths import ROOT
 from aidw_core.config.base import slugify
 from aidw_core.config.context_data import load_context
+from aidw_core.workspace.context_selection import ContextError, select_context
 from aidw_core.config.store import load_config
 from aidw_core.infra.filesystem import norm_path, path_inside
 from aidw_core.infra.report import Report
@@ -96,6 +97,11 @@ def worktree_hook_create() -> int:
     cfg = load_config()
     if cfg is None:
         print("AiDW: aidw.config.toml not found", file=sys.stderr)
+        return 1
+    try:
+        cfg = select_context(cfg, argparse.Namespace(demand=name))
+    except ContextError as error:
+        print(f"AiDW: {error}", file=sys.stderr)
         return 1
     if at_root and demand_path(load_context(cfg, Report(quiet=True)), name).exists():
         print(f"AiDW: demand {name} has no worktree yet; create it with `worktree create --repo <repo> --demand "

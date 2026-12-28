@@ -12,7 +12,7 @@ Calling this skill authorizes commit and push of the **current branch of the con
 
 ## 1. Gather only what matters
 
-- Get the active context with `python "<ROOT>/aidw.py" status --json` → `context.name`; it is `<ROOT>/contexts/<name>`. Without one, report that there is nowhere to record and stop.
+- Get this demand's context with `python "<ROOT>/aidw.py" status --json` → `context.name` (the session's; with the demand known, `python "<ROOT>/aidw.py" demand show <id>` → `context`); it is `<ROOT>/contexts/<name>`. Every command below runs in that context; it may not be the machine's default. **`null` = no context** (`/aidw -NC`): record nothing anywhere — no note, no commit, no push, and never in another context. Skip sections 1 and 2, only do *Close* of section 3 (`demand set … --status done`, `worktree inspect`, `session unbind`) and report in two lines what was delivered and that nothing was recorded.
 - Use this session's demand/request. If unclear, use `python "<ROOT>/aidw.py" project detect --json` (`demand`) and `python "<ROOT>/aidw.py" demand list --active --json`. Maintenance and investigation without a demand use the conversation.
 - Read `[knowledge] dir` in the context `context.toml`; its conventions are in `<context>/<dir>/README.md`. Without `[knowledge]`, use `context.toml` and `reference/` as below.
 - Start with `python "<ROOT>/aidw.py" kb collect <id>` and this conversation. Open a full exploration/plan/review/survey only to add needed context; inspect only relevant worktree diffs. Use `python "<ROOT>/aidw.py" kb show <note> --brief` before its full version.

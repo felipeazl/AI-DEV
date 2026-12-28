@@ -8,6 +8,9 @@
   (temporary test adjustment; the old `AIDW-TESTE` matches too) is refused, for any session: the adjustment is
   reverted before the commit.
   `git commit`/`git push` on a T3 review branch (`review/pr-<n>`, someone else's PR as pending changes) is refused.
+- PreToolUse (a tool some context blocks for a role) — refused when the session's context is that one.
+- SubagentStart (`aidw:*`) — gives the agent the rules of the session's context (`.aidw/contexts/<name>/`): the text
+  itself when it is short, or the file to read first. The plugin's agents carry no context of their own.
 - UserPromptSubmit — takes out of orchestrator mode the session that left it (`/aidw exit` or `/aidw:done` on
   Claude, `$aidw exit` or `$aidw-done` on Codex), in state/sessions.json. The mode is turned on by the `/aidw` router
   itself, once it has chosen the mode (`aidw.py session bind --mode <mode>`). On any other message it only matches
@@ -36,7 +39,10 @@ ROOT = Path(__file__).resolve().parent
 REGISTRY = ROOT / "state" / "worktrees.json"
 SESSIONS = ROOT / "state" / "sessions.json"
 RUNTIME = ROOT / ".aidw" / "runtime.json"
-MARKETPLACE = ROOT / ".aidw" / "marketplace"
+CONTEXT_RULES = ROOT / ".aidw" / "contexts"
+CONFIG_STATE = ROOT / "state" / "config.json"
+NO_CONTEXT = "no-context"
+INLINE_LIMIT = 9000  # Claude Code moves a longer additionalContext to a file and shows only its start (10,000)
 CODEX_SKILLS = Path(os.environ.get("AIDW_CODEX_SKILLS_DIR") or Path.home() / ".agents" / "skills")
 # What ends orchestrator mode: Claude `/aidw exit` (also `/aidw:aidw exit`) or `/aidw:done`; Codex `$aidw exit` or
 # `$aidw-done`. The old `/aidw:exit` too.
@@ -160,6 +166,92 @@ def commit_guard(data: dict) -> dict | None:
     return None
 
 
+def session_rules_dir(session: str) -> Path:
+    """The rules folder of the session's context: the one it was bound to or, without one, the machine's default."""
+    entry = read_json(SESSIONS, {}).get(session or "")
+    if isinstance(entry, dict) and "context" in entry:
+        name = entry["context"]
+    else:
+        name = (read_json(CONFIG_STATE, {}).get("context") or {}).get("active")
+    return CONTEXT_RULES / (name or NO_CONTEXT)
+
+
+def agent_role(agent: str, runtime: dict) -> str:
+    """The role of `aidw:<agent>` (or one of its variants), "" when it is not an AiDW agent."""
+    base = agent.split(":", 1)[-1]
+    names = {a["name"]: role for role, a in (runtime.get("agents") or {}).items()}
+    hits = [n for n in names if base == n or base.startswith(n + "-")]
+    return names[max(hits, key=len)] if hits else ""
+
+
+def demand_systems(folder: str, systems: dict) -> list[str]:
+    """The systems of the demand's repositories (demand.json)."""
+    demand = read_json(Path(folder) / "demand.json", {}) if folder else {}
+    repos = {norm(r["repo"]) for r in demand.get("repos") or [] if r.get("repo")}
+    return [k for k, s in systems.items() if repos & {norm(r) for r in s.get("repos") or []}]
+
+
+def agent_rules(rules: Path, role: str, folder: str = "") -> str:
+    """The context's part of the agent: its rules, whole, and the systems — in full only the demand's, for the roles
+    that build and plan; the others are one line each, with the file to read."""
+    text = (rules / "agents" / f"{role}.md").read_text(encoding="utf-8").rstrip()
+    systems = read_json(rules / "systems.json", {})
+    mode = (read_json(rules / "runtime.json", {}).get("systems_by_role") or {}).get(role, "none")
+    if not systems or mode == "none":
+        return text + "\n"
+    mine = demand_systems(folder, systems) if mode == "full" else []
+    parts = [text, *[(rules / "systems" / f"{k}.md").read_text(encoding="utf-8").rstrip() for k in mine]]
+    rest = [f"- {s['name']} (`{k}`): {', '.join(f'`{r}`' for r in s.get('repos') or []) or 'no repository'} — "
+            f"`{(rules / 'systems' / f'{k}.md').as_posix()}`" for k, s in systems.items() if k not in mine]
+    if rest:
+        parts.append(f"### {'Other systems' if mine else 'The systems'}\n\nWhen the task touches one of these, read its "
+                     "file first (knowledge note, stack, dependencies, build and test).\n\n" + "\n".join(rest))
+    return "\n\n".join(parts) + "\n"
+
+
+def composed_rules(rules: Path, role: str, folder: str = "") -> tuple[str, Path]:
+    """(the agent's rules, the file that holds them): one file per role and demand, so that it is a single read."""
+    text = agent_rules(rules, role, folder)
+    path = rules / "composed" / f"{Path(folder).name if folder else 'default'}-{role}.md"
+    try:
+        same = path.read_text(encoding="utf-8") == text
+    except OSError:
+        same = False
+    if not same:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(text, encoding="utf-8", newline="\n")
+        os.replace(tmp, path)
+    return text, path
+
+
+def subagent_start(data: dict) -> dict | None:
+    session = str(data.get("session_id") or "")
+    rules = session_rules_dir(session)
+    role = agent_role(str(data.get("agent_type") or ""), read_json(rules / "runtime.json", {}))
+    if not role:
+        return None
+    entry = read_json(SESSIONS, {}).get(session) or {}
+    text, path = composed_rules(rules, role, str(entry.get("folder") or ""))
+    if len(text) <= INLINE_LIMIT:
+        note = f"# AiDW context rules\n\nPart of your definition.\n\n{text}"
+    else:
+        note = (f"# AiDW context rules\n\nBefore anything else, read the whole file `{path.as_posix()}` (one Read, no "
+                "limit): it is part of your definition — folders, language, systems, policies and the team's rules. "
+                "Then do the task and end with the JSON of your OUTPUT.")
+    return {"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": note}}
+
+
+def context_block(data: dict, agent: str) -> dict | None:
+    """A tool the session's context blocks for the agent's role."""
+    runtime = read_json(session_rules_dir(str(data.get("session_id") or "")) / "runtime.json", {})
+    if data.get("tool_name") in (runtime.get("disallowed") or {}).get(agent_role(agent, runtime), []):
+        return deny(f"AiDW: {data['tool_name']} is blocked for agent {agent} in context {runtime.get('context')}. "
+                    "Propose the action and return `policy_requires_approval`; the orchestrator runs it, with the "
+                    "user's OK.")
+    return None
+
+
 def agent_policy(agent: str) -> tuple[dict, set]:
     """(the runtime's `tools` for the agent — `aidw:coder-high`, `aidw-coder` or `coder-high` —, the MCPs AiDW
     distributes among the roles). A server outside that set belongs to the CLI itself and is not judged here."""
@@ -186,9 +278,11 @@ def mcp_guard(agent: str, tool: str) -> dict | None:
 
 
 def pre_tool_use(data: dict) -> dict | None:
+    agent = data.get("agent_type") or ""
+    if agent and is_aidw_agent(agent) and (blocked := context_block(data, agent)):
+        return blocked
     if data.get("tool_name") in ("Bash", "PowerShell"):
         return commit_guard(data)
-    agent = data.get("agent_type") or ""
     if not agent or not is_aidw_agent(agent):
         return None
     if str(data.get("tool_name") or "").startswith("mcp__"):
@@ -282,15 +376,17 @@ def session_start(data: dict) -> dict | None:
         )
     if source in ("compact", "resume", "") and entry:
         codex = entry.get("provider") == "codex"
-        skill_dir = CODEX_SKILLS / "aidw" if codex else MARKETPLACE / "plugins" / entry["plugin"] / "skills" / "aidw"
+        rules = session_rules_dir(data.get("session_id") or "")
         mode = str(entry.get("mode") or "")
         if not re.fullmatch(r"[\w-]+", mode):
             mode = mode_of_demand(entry.get("demand") or "")
-        skill = f"{(skill_dir / 'SKILL.md').as_posix()} and {(skill_dir / 'modes' / f'{mode}.md').as_posix()}"
+        shared, modes = ((CODEX_SKILLS / "aidw" / "SKILL.md", CODEX_SKILLS / "aidw" / "modes") if codex else
+                         (rules / "orchestrator.md", rules / "modes"))
+        skill = f"{shared.as_posix()} and {(modes / f'{mode}.md').as_posix()}"
         leave = "$aidw exit" if codex else f"/{entry['plugin']} exit"
         arg = f' (the user\'s literal request: "{entry["argument"]}")' if entry.get("argument") else ""
         if entry.get("demand"):
-            arg += f", on demand {entry['demand']} of context {entry.get('context') or '?'} ({entry.get('folder')})"
+            arg += f", on demand {entry['demand']} of context {entry.get('context') or NO_CONTEXT} ({entry.get('folder')})"
         parts.append(
             f"AiDW: this session has been in orchestrator mode{arg} since {entry['since']}. Before going on, "
             f"re-read {skill} and the demand's demand.json (python \"{ROOT.as_posix()}/aidw.py\" demand list "
@@ -423,7 +519,7 @@ def main() -> int:
         event = data.get("hook_event_name")
         handler = {"PreToolUse": pre_tool_use, "UserPromptSubmit": user_prompt_submit,
                    "SessionStart": session_start, "StopFailure": stop_failure,
-                   "PreCompact": pre_compact}.get(event)
+                   "PreCompact": pre_compact, "SubagentStart": subagent_start}.get(event)
         result = handler(data) if handler else None
     except Exception:  # the hooks never block the session
         return 0

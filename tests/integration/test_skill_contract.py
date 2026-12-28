@@ -64,12 +64,16 @@ class SkillContractTest(unittest.TestCase):
         gemini = tmp / "antigravity-plugins" / "aidw"
         for base, prefix in ((claude / "skills", ""), (codex, "aidw-"), (gemini / "skills", "aidw-")):
             for name in EXPECTED_SKILLS:
-                skill = base / f"{prefix}{name}" / "SKILL.md"
+                if base == claude / "skills" and name in CONTEXT_SKILLS:  # the plugin is neutral
+                    base_dir = root / ".aidw" / "contexts" / "exemplo" / "skills"
+                else:
+                    base_dir = base
+                skill = base_dir / f"{prefix}{name}" / "SKILL.md"
                 self.assertTrue(skill.is_file(), f"{skill} was not installed")
 
         # Context references are copied into each provider's own managed tree.
         for ref in (
-            claude / "reference" / "etapa.md",
+            root / ".aidw" / "contexts" / "exemplo" / "reference" / "etapa.md",
             codex / "aidw" / "reference" / "etapa.md",
             gemini / "skills" / "aidw" / "reference" / "etapa.md",
         ):

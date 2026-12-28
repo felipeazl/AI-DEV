@@ -67,7 +67,7 @@ Worktrees criados antes da pasta por demanda, em `<root>/<repo>/<demanda>`, cont
 Se o working copy principal tem alterações locais, o `worktree create` avisa e o orquestrador pergunta uma vez.
 
 No app desktop, depois de mudar (ou quando o chat já abriu na pasta da demanda), o orquestrador também adiciona à sessão
-a **pasta do contexto ativo** (e a pasta de estado, quando ela fica fora do contexto) com o `request_directory` do app,
+a **pasta do contexto da demanda** (e a pasta de estado, quando ela fica fora do contexto) com o `request_directory` do app,
 uma vez por sessão, para que o plano, o roteiro de testes e os relatórios abram no app. O `aidw open --demand` faz o
 mesmo com `--add-dir`.
 

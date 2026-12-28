@@ -34,6 +34,7 @@ from aidw_core.knowledge.notes import KB_TYPES
 from aidw_core.config.paths import (
     CONTEXTS_DIR,
     KB_README_TEMPLATE,
+    NO_CONTEXT_NAMES,
     ROOT,
 )
 from aidw_core.config.defaults import (
@@ -394,7 +395,7 @@ def context_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         result = context_check(cfg, catalog, args.name, fetch=not args.no_fetch)
     elif action == "create":
         name = args.name.strip().lower()
-        if not SLUG_RE.match(name) or name in RESERVED_NAMES:
+        if not SLUG_RE.match(name) or name in RESERVED_NAMES or name in NO_CONTEXT_NAMES:
             result = {"ok": False, "errors": [f"invalid name {name!r} (lowercase, digits and hyphen)"], "warnings": []}
         elif (CONTEXTS_DIR / name).exists():
             result = {"ok": False, "errors": [f"{rel(CONTEXTS_DIR / name)} already exists"], "warnings": []}

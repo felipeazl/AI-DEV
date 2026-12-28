@@ -241,7 +241,8 @@ project_dirs = ["C:/Repos"]         # onde ficam os seus repositórios
 name = "Dev"
 ```
 
-O contexto ativo fica em `state/config.json` via `python aidw.py context use <nome>` (fora do `aidw.config.toml`).
+O contexto padrão fica em `state/config.json` via `python aidw.py context use <nome>` (fora do `aidw.config.toml`); no
+Claude Code, `/aidw go -<contexto>` ou `-NC` (nenhum) escolhe outro para uma demanda.
 `python aidw.py configure` refaz pelo wizard; ou edite à mão, rode `python aidw.py install` e abra um chat novo. Campo a
 campo, idioma e perfis de execução: [docs/pt-BR/configuration.md](docs/pt-BR/configuration.md).
 

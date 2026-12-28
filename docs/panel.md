@@ -18,13 +18,13 @@ The strip works in every context. The panels and the strip buttons disappear in 
   ([Providers](#providers)) is the exception: it has the on/off switch of the machine's CLI providers.
 - **No token budget or round limit** on any screen: a demand iterates until it is done.
 - **Colors** come from the Claude theme, so they follow light and dark mode: orange = now or waiting for you; blue =
-  with the team, QA or UX; yellow = attention (bars from 75%, returned from the team or QA, implemented without a test);
+  with the team, QA or UX (in the strip, orange is the demand's context and blue is what waits for you); yellow = attention (bars from 75%, returned from the team or QA, implemented without a test);
   red = from 90%, failed; green = covered, fixed, passed, done; purple = a question.
 
 ## Strip
 
 ```text
-US 1234  Review  Waits for you                    Context ▰▰▱▱▱ 41%, 82k   7d 58%   5h ▰▰▰▰▰ 91%, renews 16:40
+US 1234  Review  Acme  Waits for you              Context ▰▰▱▱▱ 41%, 82k   7d 58%   5h ▰▰▰▰▰ 91%, renews 16:40
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ● Coder   Sonnet medium              fix r1                                                    184k, 2m10s
 ● Search  DeepSeek v4.1 Flash high   E2   edited calc.py                                         42k, 1m12s
@@ -32,7 +32,7 @@ US 1234  Review  Waits for you                    Context ▰▰▱▱▱ 41%, 8
 ```
 
 1. **Demand and usage:** AiDW, the id, the current step (with the use in front when it is not development: "PR review ·
-   Final review") and **Waits for you** when the step is yours (`HUMAN_APPROVAL`, plan approval, triage, your code
+   Final review"), the **demand's context** (orange; gray **No context** with `-NC`) and, in blue, **Waits for you** when the step is yours (`HUMAN_APPROVAL`, plan approval, triage, your code
    review, manual test, PR, final review); on the other side, the context as a % of the window Claude compacts the conversation at (the same figure as the app's meter) with the
    tokens, and the 7d and 5h windows.
 2. **Running agents**, one line each (name, model and effort, task label, tokens of the latest response, time), with

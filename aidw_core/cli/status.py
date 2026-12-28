@@ -17,7 +17,7 @@ from aidw_core.installation.t3_state import t3_installed
 from aidw_core.installation.profiles import worker_mode
 from aidw_core.installation.provider_state import WORKER_PROVIDERS, active_providers
 from aidw_core.knowledge.notes import KB_TYPES, kb_dir
-from aidw_core.config.paths import ROOT
+from aidw_core.config.paths import CONTEXT_RULES_DIR, NO_CONTEXT, ROOT
 from aidw_core.config.defaults import CLOSED_STATUS, DEMAND_RE
 from aidw_core.workspace.registry import load_registry
 from aidw_core.installation.render import build_plugin
@@ -161,9 +161,8 @@ def status_data(cfg: dict, catalog: dict) -> dict:
                 and not (notes_dir / f"{d['id']}.md").is_file()):
             attention.append(f"finished demand {d['id']} has learnings that did not go to the knowledge "
                              "base: run `/aidw:done` in one of its sessions")
-    if claude["installed"] and ctx and claude.get("context") != ctx["name"]:
-        attention.append(f"the plugin was installed with context {claude.get('context')!r} and the active one is "
-                         f"{ctx['name']!r}: `aidw.py install`")
+    if claude["installed"] and not (CONTEXT_RULES_DIR / (ctx["name"] if ctx else NO_CONTEXT) / "runtime.json").is_file():
+        attention.append(f"no rules generated for {ctx['name'] if ctx else NO_CONTEXT}: `aidw.py install`")
     return {"context": {"name": ctx["name"], "description": ctx["description"]} if ctx else None,
             "execution": {"profile": cfg["execution"]["profile"], "providers": execution_providers(cfg)},
             "state_dir": state_dir(ctx).as_posix(), "claude": claude, "codex": codex, "demands": demands,

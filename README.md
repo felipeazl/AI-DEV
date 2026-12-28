@@ -240,7 +240,8 @@ project_dirs = ["C:/Repos"]         # where your repositories live
 name = "Dev"
 ```
 
-The active context is kept in `state/config.json` via `python aidw.py context use <name>` (not in `aidw.config.toml`).
+The default context is kept in `state/config.json` via `python aidw.py context use <name>` (not in `aidw.config.toml`); in
+Claude Code, `/aidw go -<context>` or `-NC` (none) chooses another for one demand.
 `python aidw.py configure` reruns the wizard; or edit by hand, run `python aidw.py install` and open a new chat. Field
 by field, language settings, and host routing:
 [docs/configuration.md](docs/configuration.md).

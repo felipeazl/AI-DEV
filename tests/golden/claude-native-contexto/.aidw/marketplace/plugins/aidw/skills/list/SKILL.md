@@ -1,6 +1,6 @@
 ---
 name: list
-description: "[AiDW] Only inside a demand run by the AiDW orchestrator. Lists the unfinished demands of the active context (not closed by done or dropped), grouped by whose turn it is, and closes the abandoned ones as dropped with the user's OK."
+description: "[AiDW] Only inside a demand run by the AiDW orchestrator. Lists the unfinished demands (not closed by done or dropped), grouped by whose turn it is, and closes the abandoned ones as dropped with the user's OK."
 disable-model-invocation: true
 ---
 
@@ -11,6 +11,8 @@ disable-model-invocation: true
 Request (may be empty): $ARGUMENTS
 
 This command does not enter orchestrator mode and delegates to no agent: it reads the demands and, only with the user's OK, closes some of them.
+
+In the commands below, add `--all-contexts` to `demand list`: it covers every context and the demands without one, and says whose each is.
 
 1. **List.** Empty request: `python "<ROOT>/aidw.py" demand list --active` (already grouped: your turn, waiting outside AiDW, paused, idle). `all`: `python "<ROOT>/aidw.py" demand list` (every demand, flat). A number of days (`30`): `python "<ROOT>/aidw.py" demand list --active --stale-days 30`. Show the output as a short table per group, the headings in the user's language, keeping each id, step, idle days, title (shortened if long), PRs, note and T3 thread link (`continue in <link>`, as a clickable link); no extra commentary. Nothing open: say so in one line.
 2. **Next step per group**, one line under the table: *your turn* and *idle* resume with `/aidw go <id>`; *waiting outside AiDW* (code review, QA, UX) waits for the team, and the user moves it when it comes back; *paused* resumes with `/aidw go <id>`.

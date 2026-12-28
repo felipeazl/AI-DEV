@@ -11,6 +11,17 @@
         ]
       }
     ],
+    "SubagentStart": [
+      {
+        "matcher": "^aidw:.*$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"<ROOT>/aidw_guard.py\""
+          }
+        ]
+      }
+    ],
     "UserPromptSubmit": [
       {
         "hooks": [

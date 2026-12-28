@@ -56,14 +56,14 @@ Everything else (metrics, locks, secret filter, notes in the prompt, state after
 ## Demand strip
 
 ```text
-US 1234  Review  Waits for you                    Context ▰▰▱▱▱ 41%, 82k   7d 58%   5h ▰▰▰▰▰ 91%, renews 16:40
+US 1234  Review  Acme  Waits for you              Context ▰▰▱▱▱ 41%, 82k   7d 58%   5h ▰▰▰▰▰ 91%, renews 16:40
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ● Coder   Sonnet medium              fix r1                                                    184k, 2m10s
 ● Search  DeepSeek v4.1 Flash high   E2   edited calc.py                                         42k, 1m12s
                                                               Diff  General  Metrics  Tests and Review 4
 ```
 
-1. **Demand and usage:** the id, the step, **Waits for you** when the step is yours (approval, triage, your code
+1. **Demand and usage:** the id, the step, the demand's context, **Waits for you** when the step is yours (approval, triage, your code
    review, manual test, PR, final review) and, on the other side, this chat's context as a % of the window Claude compacts the conversation at,
    and the plan's usage windows (7d and 5h). The context has a thin bar; a window only gets one near its limit.
 2. **Running agents**, one line each: name, model and effort, label, last action (DeepSeek runs), tokens and elapsed

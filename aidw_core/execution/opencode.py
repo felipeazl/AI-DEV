@@ -213,9 +213,9 @@ def _worker_prompt(prompt, task_path):
 
 
 def run_opencode(agent, role, model, effort, prompt, args, ctx, cfg, servers):
-    from aidw_core.config.paths import GEN_AGENTS_DIR
+    from aidw_core.config.context_data import agent_definition
     wait_for_update()
-    definition = (GEN_AGENTS_DIR / (agent["name"] + ".md")).read_text(encoding="utf-8")
+    definition = agent_definition(ctx, agent["name"]).read_text(encoding="utf-8")
     task = Path(args.task).read_text(encoding="utf-8")
     definition = _worker_definition(definition, task, ctx)
     prompt = _worker_prompt(prompt, args.task)

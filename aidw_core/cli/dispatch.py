@@ -165,6 +165,7 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     d_list.add_argument("--active", action="store_true",
                         help="only the unfinished ones (not done or dropped), grouped: your turn, waiting outside "
                              "AiDW, paused, idle")
+    d_list.add_argument("--all-contexts", action="store_true", help="the demands of every context and the ones without")
     d_list.add_argument("--stale-days", type=int, default=stale_days,
                         help=f"days without a `demand set` after which an unfinished demand is idle (default {stale_days})")
     for d in dm.choices.values():
@@ -178,6 +179,10 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     s_bind.add_argument("--request", help="the user's request, as the router received it (a reminder after a "
                                           "compaction; up to 200 characters)")
     ss.add_parser("unbind", help="takes the session out of orchestrator mode")
+    s_rules = ss.add_parser("rules", help="the context of this session: its name, its own modes and, with --role, "
+                                          "the rules of an agent")
+    s_rules.add_argument("--role", help="agent role (coder, reviewer…): prints the file with its context rules")
+    s_rules.add_argument("--request", help="the user's request: a demand it names chooses the context")
     for s in ss.choices.values():
         s.add_argument("--session", help=f"session id (default: ${session_env})")
         s.add_argument("--json", action="store_true", help="JSON output")
@@ -327,7 +332,21 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     p_rec.add_argument("--level", help="complexity level of this delegation (default: from routes.json)")
     p_rec.add_argument("--signals", help="comma-separated complexity signals (default: from routes.json)")
     p_rec.add_argument("--step", help="with --orchestrator: demand step in which the turn happened")
+    for name in CONTEXT_COMMANDS:
+        for leaf in leaf_parsers(sub.choices[name]):
+            leaf.add_argument("--context", metavar="NAME", help="work context of this command only; `nc` = none "
+                              "(default: the demand's, the session's or the active one)")
     return parser
+
+
+CONTEXT_COMMANDS = ("worktree", "t3", "demand", "session", "kb", "project", "route", "guard", "delegate", "record",
+                    "status", "open")  # commands that work on a demand: their context is chosen per call (`select_context`)
+
+
+def leaf_parsers(parser):
+    """The parsers that take the options: the subcommands', or the command's own when it has none."""
+    groups = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
+    return [leaf for g in groups for child in g.choices.values() for leaf in leaf_parsers(child)] or [parser]
 
 
 import shutil
@@ -338,6 +357,7 @@ from aidw_core.config.catalog import load_catalog
 from aidw_core.config.context_data import context_missing
 from aidw_core.config.store import load_config, save_config
 from aidw_core.config.context import context_command
+from aidw_core.workspace.context_selection import ContextError, select_context
 from aidw_core.workspace.demands import demand_command, session_command
 from aidw_core.installation.doctor import doctor, ensure_folders, ensure_tools, offer_mcp_registration, show
 from aidw_core.cli.guard_commands import guard_command
@@ -677,6 +697,12 @@ def dispatch(args):
     if cfg is None:
         print("aidw.config.toml not found. Run `python aidw.py setup` or `configure`.")
         return 1
+    if command in CONTEXT_COMMANDS:
+        try:
+            cfg = select_context(cfg, args)
+        except ContextError as error:
+            print(json.dumps(error.data, ensure_ascii=False))
+            return 1
     if command == "apply":
         return 0 if apply(cfg, catalog, dry=args.dry_run) else 1
     if command == "worktree":

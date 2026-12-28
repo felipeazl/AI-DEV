@@ -47,6 +47,10 @@ SKILLS_DIR = ROOT / "skills"
 
 CONTEXTS_DIR = ROOT / "contexts"
 
+NO_CONTEXT = "no-context"                      # how "no context" is shown and the name of its folder in .aidw/contexts
+
+NO_CONTEXT_NAMES = ("", "nc", "none", NO_CONTEXT)  # what `--context` and `/aidw -NC` accept for it; reserved names
+
 WORKFLOWS_DIR = ROOT / "workflows"
 
 GEN_DIR = ROOT / ".aidw"                       # generated run-time state (apply/install), provider-independent
@@ -54,6 +58,8 @@ GEN_DIR = ROOT / ".aidw"                       # generated run-time state (apply
 GEN_AGENTS_DIR = GEN_DIR / "agents"            # each agent's definition (markdown): the headless executor's input
 
 CLAUDE_AGENTS_JSON = GEN_DIR / "claude-agents.json"  # `claude -p --agents` (headless executor, Claude)
+
+CONTEXT_RULES_DIR = GEN_DIR / "contexts"       # each context's rules, chosen per demand (the plugin itself is neutral)
 
 RUNTIME_FILE = GEN_DIR / "runtime.json"        # read by the guard and the mods
 

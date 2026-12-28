@@ -1,0 +1,340 @@
+{
+  "generated_by": "aidw.py apply",
+  "root": "<ROOT>",
+  "provider": "claude",
+  "delegation": "native",
+  "context": null,
+  "state_dir": "<ROOT>/state",
+  "agents": {
+    "orchestrator": {
+      "name": "orchestrator",
+      "display": "Orchestrator",
+      "enabled": true,
+      "model": "opus",
+      "model_id": "opus",
+      "effort": "medium",
+      "skills": [
+        "to-spec",
+        "verify-premise",
+        "prepare-worktree"
+      ],
+      "preload": []
+    },
+    "planner": {
+      "name": "planner",
+      "display": "Planner",
+      "enabled": true,
+      "model": "sonnet",
+      "model_id": "sonnet",
+      "effort": "high",
+      "skills": [
+        "to-spec",
+        "verify-premise"
+      ],
+      "preload": [
+        "to-spec"
+      ],
+      "tools": {
+        "mcp": [
+          "context7"
+        ],
+        "deny_tools": []
+      }
+    },
+    "explorer": {
+      "name": "explorer",
+      "display": "Explorer",
+      "enabled": true,
+      "model": "haiku",
+      "model_id": "haiku",
+      "effort": "low",
+      "skills": [
+        "database-safe"
+      ],
+      "preload": [],
+      "tools": {
+        "mcp": [
+          "context7"
+        ],
+        "deny_tools": []
+      }
+    },
+    "researcher": {
+      "name": "researcher",
+      "display": "Researcher",
+      "enabled": true,
+      "model": "sonnet",
+      "model_id": "sonnet",
+      "effort": "medium",
+      "skills": [],
+      "preload": [],
+      "tools": {
+        "mcp": [
+          "context7"
+        ],
+        "deny_tools": []
+      }
+    },
+    "coder": {
+      "name": "coder",
+      "display": "Coder",
+      "enabled": true,
+      "model": "sonnet",
+      "model_id": "sonnet",
+      "effort": "high",
+      "skills": [
+        "prepare-worktree"
+      ],
+      "preload": [],
+      "tools": {
+        "mcp": [
+          "chrome-devtools",
+          "context7",
+          "figma",
+          "playwright"
+        ],
+        "deny_tools": []
+      }
+    },
+    "reviewer": {
+      "name": "reviewer",
+      "display": "Reviewer",
+      "enabled": true,
+      "model": "sonnet",
+      "model_id": "sonnet",
+      "effort": "high",
+      "skills": [
+        "code-review",
+        "verify-premise"
+      ],
+      "preload": [
+        "code-review"
+      ],
+      "tools": {
+        "mcp": [
+          "context7",
+          "figma",
+          "playwright"
+        ],
+        "deny_tools": []
+      }
+    },
+    "qa": {
+      "name": "qa",
+      "display": "QA",
+      "enabled": true,
+      "model": "sonnet",
+      "model_id": "sonnet",
+      "effort": "medium",
+      "skills": [
+        "database-safe"
+      ],
+      "preload": [],
+      "tools": {
+        "mcp": [
+          "chrome-devtools",
+          "claude-in-chrome",
+          "context7",
+          "playwright"
+        ],
+        "deny_tools": []
+      }
+    },
+    "documenter": {
+      "name": "documenter",
+      "display": "Documenter",
+      "enabled": true,
+      "model": "haiku",
+      "model_id": "haiku",
+      "effort": "medium",
+      "skills": [],
+      "preload": [],
+      "tools": {
+        "mcp": [
+          "context7",
+          "figma"
+        ],
+        "deny_tools": []
+      }
+    }
+  },
+  "mcp": [
+    "playwright",
+    "chrome-devtools",
+    "figma",
+    "context7"
+  ],
+  "variants": {
+    "planner": [
+      "planner"
+    ],
+    "explorer": [
+      "explorer"
+    ],
+    "researcher": [
+      "researcher"
+    ],
+    "coder": [
+      "coder"
+    ],
+    "reviewer": [
+      "reviewer"
+    ],
+    "qa": [
+      "qa"
+    ],
+    "documenter": [
+      "documenter"
+    ]
+  },
+  "route_mode": true,
+  "execution": {
+    "profile": "native",
+    "providers": [
+      "claude"
+    ]
+  },
+  "routing_matrix": {
+    "planner": {
+      "light": {
+        "tier": "mid",
+        "effort": "high"
+      },
+      "standard": {
+        "tier": "mid",
+        "effort": "high"
+      },
+      "complex": {
+        "tier": "top",
+        "effort": "high"
+      },
+      "floor": {
+        "tier": "mid",
+        "effort": "high"
+      }
+    },
+    "coder": {
+      "light": {
+        "tier": "mid",
+        "effort": "medium"
+      },
+      "standard": {
+        "tier": "mid",
+        "effort": "high"
+      },
+      "complex": {
+        "tier": "top",
+        "effort": "medium"
+      }
+    },
+    "reviewer": {
+      "light": {
+        "tier": "mid",
+        "effort": "high"
+      },
+      "standard": {
+        "tier": "mid",
+        "effort": "high"
+      },
+      "complex": {
+        "tier": "top",
+        "effort": "high"
+      },
+      "floor": {
+        "tier": "mid",
+        "effort": "high"
+      }
+    },
+    "reviewer_fix": {
+      "light": {
+        "tier": "mid",
+        "effort": "low"
+      },
+      "standard": {
+        "tier": "mid",
+        "effort": "medium"
+      },
+      "complex": {
+        "tier": "mid",
+        "effort": "medium"
+      }
+    },
+    "explorer": {
+      "light": {
+        "tier": "fast",
+        "effort": "medium"
+      },
+      "standard": {
+        "tier": "fast",
+        "effort": "medium"
+      },
+      "complex": {
+        "tier": "mid",
+        "effort": "high"
+      }
+    },
+    "researcher": {
+      "light": {
+        "tier": "fast",
+        "effort": "medium"
+      },
+      "standard": {
+        "tier": "mid",
+        "effort": "medium"
+      },
+      "complex": {
+        "tier": "top",
+        "effort": "high"
+      }
+    },
+    "qa": {
+      "light": {
+        "tier": "mid",
+        "effort": "medium"
+      },
+      "standard": {
+        "tier": "mid",
+        "effort": "medium"
+      },
+      "complex": {
+        "tier": "mid",
+        "effort": "high"
+      }
+    },
+    "documenter": {
+      "light": {
+        "tier": "fast",
+        "effort": "medium"
+      },
+      "standard": {
+        "tier": "fast",
+        "effort": "medium"
+      },
+      "complex": {
+        "tier": "fast",
+        "effort": "medium"
+      }
+    }
+  },
+  "panel": true,
+  "external_steps": [],
+  "modes": {},
+  "systems_by_role": {
+    "planner": "none",
+    "explorer": "none",
+    "researcher": "none",
+    "coder": "none",
+    "reviewer": "none",
+    "qa": "none",
+    "documenter": "none"
+  },
+  "disallowed": {
+    "planner": [],
+    "explorer": [],
+    "researcher": [],
+    "coder": [],
+    "reviewer": [],
+    "qa": [],
+    "documenter": []
+  }
+}

@@ -54,14 +54,14 @@ resto (métricas, travas, filtro de segredos, notas no prompt, estado depois da 
 ## Faixa da demanda
 
 ```text
-US 1234  Revisão  Espera você                    Contexto ▰▰▱▱▱ 41%, 82k   7d 58%   5h ▰▰▰▰▰ 91%, renova 16:40
+US 1234  Revisão  Acme  Espera você              Contexto ▰▰▱▱▱ 41%, 82k   7d 58%   5h ▰▰▰▰▰ 91%, renova 16:40
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ● Coder  Sonnet medium              fix r1                                                     184k, 2m10s
 ● Busca  DeepSeek v4.1 Flash high   E2   editou calc.py                                          42k, 1m12s
                                                               Diff  Geral  Métricas  Testes e Review 4
 ```
 
-1. **A demanda e o consumo:** o id, a etapa, **Espera você** quando a etapa é sua (aprovação, triagem, sua revisão de
+1. **A demanda e o consumo:** o id, a etapa, o contexto da demanda, **Espera você** quando a etapa é sua (aprovação, triagem, sua revisão de
    código, teste manual, PR, revisão final) e, do outro lado, o contexto deste chat em % da janela em que o Claude compacta a conversa e as
    janelas de uso do plano (7d e 5h). O contexto tem uma barra fina; a janela só ganha uma perto do limite.
 2. **Os agentes rodando**, uma linha por agente: nome, modelo e effort, label, última ação (nas execuções do DeepSeek),

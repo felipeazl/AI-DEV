@@ -150,6 +150,8 @@ def aidw_skill(plugin: str, b: dict, skill_dir: Path, provider: str = "claude") 
     bind = ("" if not claude else
             f"`{aidw} session bind --mode <mode> --request \"<the request, up to 200 characters, without quotes>\"`, "
             "which turns on orchestrator mode in this session; then ")
+    if claude:
+        return claude_router(plugin, rows, rules, ask, skills, skill_call, description, skill_dir)
     text = "\n".join([
         "---", "name: aidw", f"description: {json.dumps(description, ensure_ascii=False)}",
         *(['argument-hint: "[mode] <request>"', "disable-model-invocation: true"] if claude else []), "---", "",
@@ -190,9 +192,67 @@ def aidw_skill(plugin: str, b: dict, skill_dir: Path, provider: str = "claude") 
     return host_commands(text, provider)
 
 
+def claude_router(plugin: str, rows: list, rules: list[str], ask: str, skills: list[str], skill_call: str,
+                  description: str, skill_dir: Path) -> str:
+    """`/aidw` in Claude Code: neutral. It finds the context and the mode; the instructions come from the context's
+    package, which `session bind` names."""
+    c, aidw = entry_commands(plugin, "claude"), aidw_command(True)
+    context_skill = (skill_dir.parent / "context" / "references" / "create.md").as_posix()
+    return "\n".join([
+        "---", "name: aidw", f"description: {json.dumps(description, ensure_ascii=False)}",
+        'argument-hint: "[mode] [-<context> | -NC] <request>"', "disable-model-invocation: true", "---", "",
+        f"<!-- {GENERATED_MARK} install; do not edit: change the sources and run `python aidw.py install`. -->", "",
+        "# AiDW", "", "User request (may be empty): $ARGUMENTS", "",
+        "## 1. Context", "",
+        f"A word starting with `-` and stuck to a name, right before or right after the mode, chooses the context of "
+        f"this chat only: `{c['aidw']} go -Acme <request>`, `{c['aidw']} -NC <request>` (`-NC`: no context). Any case. "
+        "Take it out of the request and add `--context <name>` (without the dash) to the first command below. Without "
+        "it, add nothing: AiDW uses the demand's context, this chat's or the default. A `-` followed by a space, or "
+        "later in the text, is part of the request. This choice never changes the default (`context use` does).", "",
+        "When a command answers `\"ok\": false`:",
+        f"- `unknown_context`: ask the user with {ask}: use `suggestion` (when there is one, first), create the "
+        f"context `<name>`, or go on without a context (`-NC`). Create: read `{context_skill}` and follow it, "
+        "including *Called from a demand*; then come back here with the same request. Never create it without the "
+        "answer.",
+        "- `demand_context`: the demand belongs to another context. Say so and ask: go on in the demand's context, or "
+        "open a new demand in the one asked for. Never move a demand.",
+        "- `contexts` alone: the demand exists in more than one. Ask which.", "",
+        "## 2. Choose the mode", "",
+        "| Mode | Call | What it does |", "|---|---|---|",
+        *["| `{}` | `{}` | {} |".format(m, usage.replace("|", "\\|"), summary.replace("|", "\\|"))
+          for m, usage, summary in rows], "",
+        "- **The first word is a mode** of the table (any case): go straight to it; the request is the rest.",
+        "- **No request:** `go` (it resumes the demand of this folder or session, or asks which).",
+        f"- **Otherwise,** run `{aidw} session rules --request \"<the request, up to 200 characters, without "
+        "quotes>\"` (with `--context`, if chosen): it lists the context's own modes. The first word is one of them: go "
+        "straight to it. If not, suggest the mode by the first of these that matches the request:",
+        "   1. the name of one of the context's modes → that mode",
+        *rules,
+        f"   {len(rules) + 2}. anything else (a task to implement) → `go`",
+        f"  Then ask the user with {ask}: the suggestion first (recommended), then the two next most likely modes, "
+        "each with a short line; the user may name another mode. The request stays the whole text. Do not start "
+        "anything before the answer.", "",
+        "## 3. Start the mode", "",
+        "- **Orchestrator modes** (" + ", ".join(f"`{m}`" for m in MODE_SOURCES if m not in ("exit", "diff")) + "): "
+        f"`{aidw} session bind --mode <mode> --request \"<the request, up to 200 characters, without quotes>\"` "
+        "(with `--context`, if chosen). It turns on orchestrator mode and prints the files to **read now, whole, in "
+        "the same turn**: the shared instructions of the context and the mode's. They are your instructions from "
+        "here on; follow the mode's with the request. `pr-review` is `go` with the request `pr <request>` "
+        "(`--mode go`). A line `ask the user` comes before any work. No file printed: tell the user to run "
+        f"`{aidw} install`, and stop.",
+        f"- **`exit` and `diff`:** read `{(skill_dir / 'modes').as_posix()}/<mode>.md` and follow it; they do not "
+        "enter orchestrator mode.",
+        f"- **AiDW's skill modes** ({', '.join(f'`{s}`' for s in skills)}): {skill_call}. No orchestrator mode.",
+        "- **The context's modes:** read the file `session rules` gave for it and follow it, with the request. No "
+        "orchestrator mode.",
+        f"- `{c['list']}` and `{c['done']}` are commands of their own, not modes.", "",
+    ])
+
+
 def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = "claude",
-              language: str = DEFAULT_LANGUAGE) -> str:
-    """`modes/<mode>.md` of the `aidw` skill: what the mode adds to the shared instructions."""
+              language: str = DEFAULT_LANGUAGE, shared: Path | None = None) -> str:
+    """`modes/<mode>.md` of the `aidw` skill: what the mode adds to the shared instructions (`shared`: where these are
+    when the plugin is neutral, in the context's package)."""
     claude, codex = provider == "claude", provider == "codex"
     c = entry_commands(plugin, provider)
     aidw = aidw_command(True)
@@ -214,7 +274,7 @@ def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = 
     m = b["modes"][mode]
     lean = bool(m.get("roles"))
     survey = mode == "survey"
-    skill_md = (skill_dir / "SKILL.md").as_posix()
+    skill_md = (shared or skill_dir / "SKILL.md").as_posix()
     request = "The request is the text the router gave this mode (may be empty)."
     lines = [
         head, "", f"# {m['title']}", "",
@@ -259,7 +319,10 @@ def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = 
         f"1. Run `{aidw} project detect --json` (current folder) and `{aidw} demand list --active --json`"
         + ("." if not claude else
            ". Once the demand is chosen, `session bind --demand <id>` (`demand set` already binds the demand it "
-           "writes)."),
+           "writes). The session's context applies to every command; when the demand to resume is another "
+           "context's, the bind changes this chat to it: read the rules it prints instead of these. A **new** "
+           "demand whose id another context already has takes another id (`-2`). A context the command refuses "
+           "goes to the user."),
         ("2. **Which demand:** the id this call gives (above). An active demand of this mode that matches the "
          "request (`demand list --active`) is resumed instead of opening another." if lean and not survey else
          "2. **Which demand:** the one in the request, if it names one (e.g. `1234` → `us-1234`, `bug-5678`); "
@@ -308,7 +371,7 @@ def list_skill(plugin: str, provider: str = "claude", language: str = DEFAULT_LA
     aidw = aidw_command(True)
     go = f"{c['aidw']} go"
     done = c["done"]
-    description = (f"{PLUGIN_GUARD} Lists the unfinished demands of the active context (not closed by done or "
+    description = (f"{PLUGIN_GUARD} Lists the unfinished demands (not closed by done or "
                    "dropped), grouped by whose turn it is, and closes the abandoned ones as dropped with the user's OK.")
     return "\n".join([
         "---", f"name: {'list' if claude else CODEX_NS + 'list'}",
@@ -319,6 +382,8 @@ def list_skill(plugin: str, provider: str = "claude", language: str = DEFAULT_LA
         "Request (may be empty): " + ("$ARGUMENTS" if claude else f"the text after `{c['list']}`."), "",
         "This command does not enter orchestrator mode and delegates to no agent: it reads the demands and, only "
         "with the user's OK, closes some of them.", "",
+        *(["In the commands below, add `--all-contexts` to `demand list`: it covers every context and the demands "
+           "without one, and says whose each is.", ""] if claude else []),
         f"1. **List.** Empty request: `{aidw} demand list --active` (already grouped: your turn, waiting outside "
         f"AiDW, paused, idle). `all`: `{aidw} demand list` (every demand, flat). A number of days "
         f"(`30`): `{aidw} demand list --active --stale-days 30`. Show the output as a short table per group, the "

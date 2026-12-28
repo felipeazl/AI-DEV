@@ -125,6 +125,7 @@ const en = {
   'band.goWeek': 'Last 7 days',
   'band.noDemand': 'no demand yet',
   'band.waitsForYou': 'Waits for you',
+  'band.noContext': 'No context',
   'band.diff': 'Diff',
   // views and tabs
   'view.general': 'General',
@@ -504,6 +505,7 @@ const ptBR: Record<Key, string> = {
   'band.goWeek': 'Últimos 7 dias',
   'band.noDemand': 'sem demanda ainda',
   'band.waitsForYou': 'Espera você',
+  'band.noContext': 'Sem contexto',
   'band.diff': 'Diff',
   'view.general': 'Geral',
   'view.metrics': 'Métricas',
