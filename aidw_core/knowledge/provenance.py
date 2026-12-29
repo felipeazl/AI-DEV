@@ -61,8 +61,31 @@ def find_repo(ctx: dict, name: str) -> Path | None:
     return next(iter(found.values()), None)
 
 
-def base_ref(repo: Path | str) -> str:
-    """The repository's main remote branch (origin/HEAD), else its current branch, else HEAD. No fetch."""
+def declared_base(ctx: dict, repo: Path | str) -> str:
+    """The base branch the context declares for `repo` ([systems.<key>] `base`: one branch for every repository of
+    the system, or a table by repository folder name); empty when it declares none."""
+    wanted = norm_path(Path(repo))
+    for system in (ctx.get("systems") or {}).values():
+        if not isinstance(system, dict) or wanted not in [norm_path(Path(raw)) for raw in system.get("repos", [])]:
+            continue
+        base = system.get("base")
+        if isinstance(base, dict):
+            folder = Path(repo).name.casefold()
+            base = next((value for name, value in base.items() if name.casefold() == folder), None)
+        if isinstance(base, str) and base.strip():
+            return base.strip().removeprefix("origin/")
+    return ""
+
+
+def base_ref(repo: Path | str, declared: str = "") -> str:
+    """The branch the notes are compared with: the one the context declares (its remote copy, else the local one;
+    ValueError when neither exists), else the main remote branch (origin/HEAD), else the current one. No fetch."""
+    if declared:
+        for prefix, ref in (("refs/remotes/origin/", f"origin/{declared}"), ("refs/heads/", declared)):
+            if _git_out(repo, "rev-parse", "--verify", "-q", f"{prefix}{declared}^{{commit}}"):
+                return ref
+        raise ValueError(f"base branch {declared!r}, declared in context.toml, does not exist in "
+                         f"{Path(repo).as_posix()} (wrong name, or not fetched)")
     head = _git_out(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     return head or _git_out(repo, "rev-parse", "--abbrev-ref", "HEAD") or "HEAD"
 
@@ -109,8 +132,8 @@ def _updated(meta: dict) -> date | None:
 
 
 def _resolve(ctx: dict, refs: list[dict], strict: bool = False) -> dict[str, dict[str, str] | None]:
-    """Blobs on the main branch for every reference, by repository (one process each); None: no repository here, or
-    an ambiguous name (an error when `strict`)."""
+    """Blobs on the base branch for every reference, by repository (one process each); None: no repository here, an
+    ambiguous name or a declared base branch that does not exist (the last two are errors when `strict`)."""
     paths: dict[str, list[str]] = {}
     for ref in refs:
         paths.setdefault(ref["repo"].casefold(), []).append(ref["path"])
@@ -118,11 +141,12 @@ def _resolve(ctx: dict, refs: list[dict], strict: bool = False) -> dict[str, dic
     for key, wanted in paths.items():
         try:
             repo = find_repo(ctx, key)
+            usable = repo is not None and repo.is_dir()
+            found[key] = _batch_blobs(repo, base_ref(repo, declared_base(ctx, repo)), wanted) if usable else None
         except ValueError:
             if strict:
                 raise
-            repo = None
-        found[key] = _batch_blobs(repo, base_ref(repo), wanted) if repo is not None and repo.is_dir() else None
+            found[key] = None
     return found
 
 
@@ -140,7 +164,7 @@ def _status(ref: dict | None, blobs: dict[str, str] | None, recent: bool) -> tup
 
 
 def check_notes(ctx: dict, notes: list[dict], today: date | datetime | str) -> list[list[dict]]:
-    """For each note, its `codigo` references with their status against the main branch of the repository."""
+    """For each note, its `codigo` references with their status against the base branch of the repository."""
     when = _as_date(today)
     parsed = [[(raw, parse_ref(raw)) for raw in kb_list(note.get("meta", {}), "codigo")] for note in notes]
     blobs = _resolve(ctx, [ref for refs in parsed for _, ref in refs if ref])
@@ -213,7 +237,7 @@ def _write_codigo(raw: bytes, refs: list[str]) -> bytes:
 
 def stamp(note_path: str | Path, refs: list[str], ctx: dict) -> list[str]:
     """Writes or updates only the `codigo` frontmatter line of a note, preserving every other byte. A reference
-    that does not exist on the main branch is refused and nothing is written."""
+    that does not exist on the base branch is refused and nothing is written."""
     note = _note_file(ctx, note_path)
     parsed = []
     for item in refs:
@@ -231,8 +255,11 @@ def stamp(note_path: str | Path, refs: list[str], ctx: dict) -> list[str]:
             raise ValueError(f"repository {ref['repo']!r} is not in the context or not on this machine")
         full = known.get(ref["path"])
         if not full:
-            raise ValueError(f"{ref['repo']}:{ref['path']} does not exist on the repository's main branch "
-                             "(not merged yet, or not fetched)")
+            repo = find_repo(ctx, ref["repo"])
+            branch = base_ref(repo, declared_base(ctx, repo))
+            raise ValueError(f"{ref['repo']}:{ref['path']} does not exist on {branch}, the repository's base branch "
+                             "(not merged yet, not fetched, or another branch is the base: declare it as `base` in "
+                             "the system's context.toml)")
         stamped.append(f"{ref['repo']}:{ref['path']}#{full[:12]}")
     note.write_bytes(_write_codigo(note.read_bytes(), stamped))
     return stamped

@@ -155,6 +155,7 @@ Restringe quais provedores de CLI podem ser ligados no Claude Code ([commands.md
 name = "API de Pagamentos"
 repos = ["C:/Repos/Pagamentos"]
 stack = ".NET 8, Clean Architecture"
+base = "desenvolvimento"                     # opcional: a branch com que as notas da base são conferidas
 depends_on = ["clientes-api"]                # o plano inspeciona esses contratos antes de planejar
 build = "dotnet build '<repo>' -v q -clp:ErrorsOnly"
 test = "dotnet test '<repo>' -v q --nologo"
@@ -177,6 +178,10 @@ notes = [
   `validation.verify` (`passed | failed | skipped`; campo opcional, `skipped` exige motivo em `notes` e `failed` recusa
   o `implementation_complete`). O revisor recebe esse resultado na tarefa, trata mudança na referência como ponto de
   atenção e `skipped` sem motivo aceitável como achado ([agents.md](agents.md#o-que-cada-um-faz)).
+- `base` é a branch que o `kb stamp` e o `kb stale` leem (`origin/<base>`; sem ela, a branch local). Sem o campo, vale
+  a branch padrão do remoto (`origin/HEAD`), que pode ser antiga. Com vários repositórios, use uma branch para todos ou
+  uma tabela por pasta: `base = { Pagamentos = "desenvolvimento", Compartilhado = "main" }` (pasta fora da tabela usa o
+  padrão).
 - O `depends_on` precisa citar outras chaves de `[systems]`; senão o `install` avisa.
 - `worktree_link`: veja [pastas vizinhas](demands-and-worktrees.md#pastas-vizinhas-worktree_link).
 - `notes` ficam para o que **todo** agente precisa sempre que mexe no sistema. Como o sistema funciona, contratos e
@@ -391,7 +396,7 @@ O `README.md` da pasta traz as convenções do time; o `index.md` é gerado (`py
   verificado durante a demanda ([workflow.md](workflow.md#a-base-de-conhecimento-no-fluxo)).
 - O `/aidw:done` cria a nota da demanda e atualiza as notas que ela tocou, sem duplicar.
 - O `/aidw knowledge <tema>` responde o que a base sabe, fora de uma demanda.
-- O `kb stamp <nota> <repo:caminho>…` grava `codigo` com o hash do conteúdo na branch principal; o hash nunca é escrito à
+- O `kb stamp <nota> <repo:caminho>…` grava `codigo` com o hash do conteúdo na branch base (`base` do sistema); o hash nunca é escrito à
   mão, e arquivo ainda sem merge na base faz o carimbo falhar (a nota fica sem `codigo`). Quando dois
   repositórios têm a mesma pasta, use `PastaDeCima/Repo:caminho`. O `kb stale` lista as notas
   cujo código mudou, sumiu ou mudou há pouco e pode estar sem merge (`unmerged`), com `unknown` num grupo à parte; o

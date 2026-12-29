@@ -352,9 +352,9 @@ def kb_collect(ctx: dict | None, demand: str, out) -> int:
 
 def _stale_reason(row: dict) -> str:
     if row["status"] == "changed":
-        return f"code changed on the repository's main branch (current blob {row['current']})"
+        return f"code changed on the repository's base branch (current blob {row['current']})"
     if row["status"] == "missing":
-        return "file does not exist on the repository's main branch"
+        return "file does not exist on the repository's base branch"
     if row["status"] == "unmerged":
         return (f"code differs, but the note was updated less than {provenance.STALE_AFTER_DAYS} days ago: the change "
                 "it describes may not be merged yet")
@@ -367,11 +367,12 @@ def _unknown_reason(raw: str) -> str:
         return "malformed reference (use <repository>:<path>#<blob>)"
     if not ref["blob"]:
         return "reference not stamped yet (run `kb stamp`)"
-    return "repository not found on this machine or in the context, or two share the name (use Parent/Name)"
+    return ("repository not found on this machine or in the context, two share the name (use Parent/Name), or the `base` "
+            "declared in context.toml does not exist")
 
 
 def kb_stale(ctx: dict, notes: dict[str, dict]) -> dict:
-    """Notes with `codigo` whose references are out of date on the repository's main branch; unknown references are
+    """Notes with `codigo` whose references are out of date on the repository's base branch; unknown references are
     kept apart because a missing repository or an unstamped reference is not a problem with the note."""
     today = date.today()
     with_code = [note for note in notes.values() if kb_list(note["meta"], "codigo")]
