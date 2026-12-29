@@ -81,6 +81,44 @@ class ProvenanceTest(unittest.TestCase):
                          self.git("rev-parse", "main:src/A.cs"))
         self.assertEqual(provenance.blob_of(self.repo, "main", "src/missing.cs"), "")
 
+    def test_declared_base_branch_wins_over_the_remote_default(self) -> None:
+        self.write("src/Old.cs", "old\n")
+        old = self.commit("old default")
+        self.git("update-ref", "refs/remotes/origin/RDM-1", old)
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/RDM-1")
+        self.write("src/New.cs", "new\n")
+        self.git("update-ref", "refs/remotes/origin/develop", self.commit("new"))
+        note = self.kb / "sistemas" / "nota.md"
+        note.write_bytes(b"---\ntipo: sistema\nresumo: x\n---\n")
+        system = self.ctx["systems"]["payments"]
+
+        with self.assertRaisesRegex(ValueError, "origin/RDM-1"):
+            provenance.stamp("sistemas/nota.md", ["Payments:src/New.cs"], self.ctx)
+
+        blob = provenance.blob_of(self.repo, "main", "src/New.cs")[:12]
+        for base in ("develop", "origin/develop", {"payments": "develop"}):
+            with self.subTest(base=base):
+                system["base"] = base
+                self.assertEqual(provenance.base_ref(self.repo, provenance.declared_base(self.ctx, self.repo)),
+                                 "origin/develop")
+                self.assertEqual(provenance.stamp("sistemas/nota.md", ["Payments:src/New.cs"], self.ctx),
+                                 [f"Payments:src/New.cs#{blob}"])
+        row = {"meta": {"codigo": [f"Payments:src/New.cs#{blob}"]}}
+        self.assertEqual(provenance.check_note(self.ctx, row, date(2026, 12, 26))[0]["status"], "current")
+
+        system["base"] = {"Other": "develop"}
+        self.assertEqual(provenance.declared_base(self.ctx, self.repo), "", "a folder left out uses the default")
+        system["base"] = "main"
+        self.assertEqual(provenance.base_ref(self.repo, "main"), "main", "only local: the local branch")
+
+        system["base"] = "gone"
+        before = note.read_bytes()
+        with self.assertRaisesRegex(ValueError, "gone"):
+            provenance.stamp("sistemas/nota.md", ["Payments:src/New.cs"], self.ctx)
+        self.assertEqual(note.read_bytes(), before)
+        self.assertEqual(provenance.check_note(self.ctx, row, date(2026, 12, 26))[0]["status"], "unknown",
+                         "a wrong base is not reported as a missing file")
+
     def test_check_note_statuses_across_content_changes(self) -> None:
         file = "src/Conta Corrente/Serviço.cs"
         self.write(file, "v1\n")

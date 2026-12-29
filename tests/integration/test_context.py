@@ -149,6 +149,19 @@ class ContextTest(WorktreeSupport, unittest.TestCase):
                     rep = aidw.Report(quiet=True)
                     aidw.load_context(aidw.load_config(), rep)
                     self.assertTrue(any("system 'bad'" in e and f"`{field}`" in e for e in rep.errors), rep.errors)
+            repos = 'repos = ["C:/Repos/Pay"]\n'
+            for bad in ("42", '""', "[\"main\"]", "{}", "{ Pay = 1 }", '{ Other = "main" }'):
+                with self.subTest(base=bad):
+                    toml.write_text(original + f"\n[systems.bad]\n{repos}base = {bad}\n", encoding="utf-8")
+                    rep = aidw.Report(quiet=True)
+                    aidw.load_context(aidw.load_config(), rep)
+                    self.assertTrue(any("system 'bad'" in e and "`base`" in e for e in rep.errors), rep.errors)
+            for good in ('"develop"', '{ pay = "develop" }'):
+                with self.subTest(base=good):
+                    toml.write_text(original + f"\n[systems.bad]\n{repos}base = {good}\n", encoding="utf-8")
+                    rep = aidw.Report(quiet=True)
+                    aidw.load_context(aidw.load_config(), rep)
+                    self.assertEqual([], rep.errors)
             toml.write_text(original + '\n[systems.bad]\nrun = "make run"\nverify = "make verify"\n',
                             encoding="utf-8")
             rep = aidw.Report(quiet=True)

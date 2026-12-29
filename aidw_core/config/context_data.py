@@ -66,6 +66,7 @@ def load_context(cfg: dict, rep: Report) -> dict | None:
         for field in ("run", "verify"):
             if field in sysdef and (not isinstance(sysdef[field], str) or not sysdef[field].strip()):
                 rep.error(f"context {name}: system {key!r} `{field}` must be a non-empty string")
+        check_base_branch(name, key, sysdef, rep)
         for dep in sysdef.get("depends_on", []):
             if dep not in systems:
                 rep.warn(f"context {name}: system {key!r} depends on {dep!r}, which is not in [systems]")
@@ -76,6 +77,23 @@ def load_context(cfg: dict, rep: Report) -> dict | None:
     check_privacy_config(ctx, rep)
     check_provider_config(ctx, rep)
     return ctx
+
+
+def check_base_branch(name: str, key: str, sysdef: dict, rep: Report) -> None:
+    """[systems.<key>] `base`: a branch name, or a table {repository folder: branch} naming folders of `repos`."""
+    if "base" not in sysdef:
+        return
+    base = sysdef["base"]
+    branches = list(base.values()) if isinstance(base, dict) else [base]
+    if not branches or any(not isinstance(branch, str) or not branch.strip() for branch in branches):
+        rep.error(f"context {name}: system {key!r} `base` must be a branch name or a table "
+                  "{ <repository folder> = \"<branch>\" }")
+        return
+    if isinstance(base, dict):
+        folders = {Path(repo).name.casefold() for repo in sysdef.get("repos", [])}
+        for folder in base:
+            if folder.casefold() not in folders:
+                rep.error(f"context {name}: system {key!r} `base` names {folder!r}, which is not one of its repos")
 
 
 CONTEXT_PROVIDERS = ("claude", "opencode", "codex", "antigravity")

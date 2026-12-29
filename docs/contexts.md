@@ -154,6 +154,7 @@ Limits which CLI providers may be turned on in Claude Code ([commands.md](comman
 name = "Payments API"
 repos = ["C:/Repos/Payments"]
 stack = ".NET 8, Clean Architecture"
+base = "develop"                             # optional: the branch the knowledge notes are checked against
 depends_on = ["customers-api"]               # the plan inspects these contracts before planning
 build = "dotnet build '<repo>' -v q -clp:ErrorsOnly"
 test = "dotnet test '<repo>' -v q --nologo"
@@ -174,6 +175,9 @@ notes = [
   values.
 - When a system declares `Verify`, the coder runs it before `implementation_complete` and the reviewer checks its
   result; what each one does with it is in [agents.md](agents.md#what-each-one-does).
+- `base` is the branch `kb stamp` and `kb stale` read (`origin/<base>`, else the local branch). Without it they use the
+  remote's default branch (`origin/HEAD`), which may be an old one. With several repositories, use one branch for all
+  or a table by folder: `base = { Payments = "develop", Shared = "main" }` (a folder left out uses the default).
 - `depends_on` must name other keys of `[systems]`; `install` warns otherwise.
 - `worktree_link`: see [neighbor folders](demands-and-worktrees.md#neighbor-folders-worktree_link).
 - `notes` are for what **every** agent needs whenever it touches the system. How the system works, contracts and code
