@@ -33,7 +33,7 @@ def global_managed_settings(cfg: dict, ctx: dict | None, servers: dict, others: 
              "PowerShell": list(dict.fromkeys([f'"{posix}"', posix, f'"{windows}"', windows]))}
     aidw_rules = [f"{tool}(python {form} {sub})" for tool, tool_forms in forms.items() for form in tool_forms
                   for sub in ("record *", "status", "status *", "doctor", "project *", "demand *", "session *",
-                              "worktree *", "context *", "kb *",
+                              "worktree *", "context *", "kb *", "verify *",
                               "route *", "guard *", "host", "host *", "models", "models *",
                               "providers", "providers *")]
     return {

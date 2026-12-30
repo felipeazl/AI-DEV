@@ -36,6 +36,17 @@ def shell_command(command: str) -> list[str] | None:
     return [exe, "-c", command] if exe else None
 
 
+def decode(raw: bytes) -> str:
+    """The output as text, line by line: on Windows one command may mix UTF-8 with the console's code page."""
+    def line(data: bytes) -> str:
+        try:
+            return data.decode("utf-8")
+        except UnicodeDecodeError:
+            return data.decode("oem" if IS_WINDOWS else "utf-8", errors="replace")
+
+    return "".join(map(line, raw.splitlines(keepends=True))).replace("\r\n", "\n")
+
+
 def run_command(command: str, cwd: str, log: Path, timeout: int) -> tuple[int | None, float, str]:
     """(exit code, seconds, reason of a failure that has no exit code). The output goes to `log`, without secrets."""
     start = time.monotonic()
@@ -59,7 +70,7 @@ def run_command(command: str, cwd: str, log: Path, timeout: int) -> tuple[int | 
             except OSError as error:
                 reason = f"could not start: {error}"
         raw.seek(0)
-        text = raw.read().decode("utf-8", errors="replace").replace("\r\n", "\n")
+        text = decode(raw.read())
     if reason:
         text += f"\n{reason}\n"
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -93,12 +104,17 @@ def verify_worktree(ctx: dict | None, entry: dict, folder: Path, timeout: int, t
         return result
     systems = {key: s for key, s in (ctx or {}).get("systems", {}).items()
                if norm_path(entry["repo"]) in {norm_path(r) for r in s.get("repos", [])}}
-    planned = [(key, kind, s[kind]) for key, s in systems.items() for kind in guard_module().VERIFY_KINDS
-               if str(s.get(kind) or "").strip()]
+    guard = guard_module()
+    commands = [(key, kind, s[kind]) for key, s in systems.items() for kind in guard.VERIFY_KINDS
+                if str(s.get(kind) or "").strip()]
+    planned = [c for c in commands if guard.runnable(c[2])]
+    if by_hand := [f"{key} {kind}" for key, kind, command in commands if not guard.runnable(command)]:
+        result["by_hand"] = by_hand
     before = tree_id(path)
     if not planned:
         result.update(tree=before, result="unverified",
                       reason="no system of the context has this repository" if not systems else
+                             "its commands have parts to fill in" if commands else
                              f"system {', '.join(systems)} has no build, test or verify command")
         return result
     failed: dict[str, str] = {}  # system -> reason: its remaining commands are skipped
@@ -142,6 +158,9 @@ def print_result(data: dict, file: Path) -> None:
                 print(f"log: {c['log']}")
         if w["reason"]:
             print(f"{w['result']}  {name}: {w['reason']}")
+        if w.get("by_hand"):
+            print(f"note  {name}: not run, the command has a part to fill in: {', '.join(w['by_hand'])}. Run it by hand "
+                  "and tell the user the result")
         if w.get("generated"):
             print(f"note  {name}: the commands left files git does not ignore; keep them out of the commit: "
                   f"{', '.join(w['generated'][:5])}")

@@ -115,6 +115,23 @@ class VerifyTest(Sandbox):
             self.assertEqual((code, data["worktrees"][0]["generated"]), (0, ["report.txt"]), data)
         self.assertEqual(self.commit_answer(path), "")
 
+    def test_a_command_to_fill_in_is_reported_and_never_run(self) -> None:
+        self.add_commands(build="exit 3 '<repo>/<project>.csproj'")
+        path = self.worktree()
+        code, data = self.aidw_json(self.root, "verify", "us-1", "--json")
+        [w] = data["worktrees"]
+        self.assertEqual((code, w["result"], w["commands"], len(w["by_hand"])), (0, "unverified", [], 1), data)
+        self.assertEqual(self.commit_answer(path), "", "nothing it could prove: the commit goes on")
+
+        with open(self.root / "contexts" / "exemplo" / "context.toml", "a", encoding="utf-8") as f:
+            f.write('test = "echo ok 2>&1"\n')
+        self.assertIn("verify us-1", self.commit_answer(path), "the other command still has to pass")
+        code, data = self.aidw_json(self.root, "verify", "us-1", "--json")
+        [w] = data["worktrees"]
+        self.assertEqual((code, w["result"], [c["kind"] for c in w["commands"]], len(w["by_hand"])),
+                         (0, "passed", ["test"], 1), data)
+        self.assertEqual(self.commit_answer(path), "")
+
     def test_gate_finds_the_folder_of_the_commit(self) -> None:
         self.add_commands(test="echo ok")
         path = self.worktree()
