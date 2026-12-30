@@ -1,6 +1,5 @@
 from __future__ import annotations
 from support.apply_support import WorktreeSupport
-import hashlib
 import json
 import os
 import re
@@ -65,15 +64,6 @@ class LanguageTest(WorktreeSupport, unittest.TestCase):
             self.assertIn("talk to the user in English (`en`)", b["orchestrator_md"])
             self.assertIn("task files) in Spanish (`es`)", b["orchestrator_md"])
             self.assertIn("write your reports in Spanish (`es`)", b["agents"]["coder"]["prompt"])
-            (Path(tmp) / "codex").mkdir()
-            codex = make_sandbox(Path(tmp).resolve() / "codex", "codex", "native", "exemplo")
-            toml = codex / "contexts" / "exemplo" / "context.toml"
-            toml.write_text(toml.read_text(encoding="utf-8").replace(
-                'description = "', 'language = "es"\ndescription = "', 1), encoding="utf-8")
-            self.assertEqual(run_aidw(codex, "install", "--provider", "codex").returncode, 0)
-            role = next((codex.parent / "codex-home" / "agents").glob("aidw-*.toml")).read_text(encoding="utf-8")
-            self.assertIn("write your reports in Spanish", role, "Codex agent definitions too")
-
             # context create: the AiDW language by default, or --language; an invalid tag is refused
             cfg_file = root / "aidw.config.toml"
             cfg_file.write_text(cfg_file.read_text(encoding="utf-8").replace('language = "en"', 'language = "pt-BR"'),
@@ -195,10 +185,9 @@ class InstallTest(unittest.TestCase):
             gitbash = f"/{drive.group(1).lower()}/{drive.group(2)}" if drive else posix
             forms = {"Bash": list(dict.fromkeys([f'"{posix}"', posix, f'"{windows}"', gitbash])),
                      "PowerShell": list(dict.fromkeys([f'"{posix}"', posix, f'"{windows}"', windows]))}
-            allowed = ("route *", "guard *", "host", "host *", "models", "models *", "delegate *",
-                       "providers", "providers *", "workers", "workers *", "opencode", "updates", "updates check", "updates check *", "updates models", "updates models *")
+            allowed = ("route *", "guard *", "host", "host *", "models", "models *", "providers", "providers *")
             blocked = ("install", "install *", "apply", "apply *", "setup", "setup *", "configure", "configure *",
-                       "uninstall", "uninstall *", "migrate", "migrate *", "opencode *")
+                       "uninstall", "uninstall *", "migrate", "migrate *")
             for tool, tool_forms in forms.items():
                 for form in tool_forms:
                     for sub in allowed:
@@ -216,51 +205,26 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(perms["ask"], expected_ask)
             self.assertEqual(perms["deny"], expected_deny)
 
-    def test_coexisting_provider_manifests_survive_claude_removal(self) -> None:
+    def test_install_of_an_older_version_is_left_untouched(self) -> None:
+        """Codex and Antigravity left the main line: install says so once and neither touches nor forgets them."""
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
-            base = Path(tmp).resolve()
-            root = make_sandbox(base, "claude", "native", "exemplo")
-            gem_home = base / "gemini-home"
-            gem_home.mkdir()
-            (gem_home / "models_cache.json").write_text(json.dumps({
-                "models": ["gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-helium"]
-            }), encoding="utf-8")
+            root, _ = self.sandbox_with_settings(tmp)
+            old = root.parent / "codex-home" / "agents" / "aidw-coder.toml"
+            old.parent.mkdir(parents=True, exist_ok=True)
+            old.write_text("old\n", encoding="utf-8")
+            entry = {"files": {str(old): "0" * 64}}
             manifest = root / ".aidw" / "install-manifest.json"
-
-            def run(*args: str) -> None:
-                proc = run_aidw(root, *args)
-                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-
-            def read_manifest() -> dict:
-                return json.loads(manifest.read_text(encoding="utf-8"))
-
-            run("install", "--provider", "gemini")
-            gemini = read_manifest()["gemini"]
-            run("install", "--provider", "codex")
-            before = read_manifest()
-            self.assertEqual(before["gemini"], gemini)
-            codex = before["codex"]
-            run("install", "--provider", "claude", "--skip-cli")
-            self.assertEqual(read_manifest()["gemini"], gemini)
-            self.assertEqual(read_manifest()["codex"], codex)
-            run("uninstall", "--provider", "claude", "--skip-cli")
-            remaining = read_manifest()
-            self.assertEqual(remaining["gemini"], gemini)
-            self.assertEqual(remaining["codex"], codex)
-            self.assertFalse((root / ".aidw" / "marketplace").exists())
-            self.assertTrue((base / "antigravity-plugins" / "aidw").is_dir())
-            self.assertTrue((base / "codex-home" / "agents" / "aidw-coder.toml").is_file())
-            run("uninstall", "--provider", "codex")
-            self.assertEqual(read_manifest()["gemini"], gemini)
-            self.assertNotIn("codex", read_manifest())
-            self.assertFalse((base / "codex-home" / "agents" / "aidw-coder.toml").exists())
-            self.assertTrue((base / "antigravity-plugins" / "aidw").is_dir())
-            run("uninstall", "--provider", "gemini")
-            self.assertFalse((base / "antigravity-plugins" / "aidw").exists())
-            if manifest.exists():
-                self.assertNotIn("gemini", read_manifest())
-                self.assertNotIn("codex", read_manifest())
-            self.assertTrue((gem_home / "models_cache.json").is_file())
+            manifest.parent.mkdir(exist_ok=True)
+            manifest.write_text(json.dumps({"codex": entry, "gemini": {"files": {}}}), encoding="utf-8")
+            proc = run_aidw(root, "install", "--skip-cli")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            for host in ("codex", "gemini"):
+                self.assertIn(f"run `python aidw.py uninstall --provider {host}` with the previous AiDW version",
+                              proc.stdout)
+            gone = run_aidw(root, "uninstall", "--skip-cli")
+            self.assertEqual(gone.returncode, 0, gone.stdout + gone.stderr)
+            self.assertEqual(old.read_text(encoding="utf-8"), "old\n")
+            self.assertEqual(json.loads(manifest.read_text(encoding="utf-8"))["codex"], entry)
 
     def sandbox_with_settings(self, tmp: str, mode: str = "native") -> tuple[Path, Path]:
         root = make_sandbox(Path(tmp).resolve(), "claude", mode, "exemplo")
@@ -285,12 +249,12 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(gone.returncode, 0, gone.stdout + gone.stderr)
             self.assertEqual(json.loads(settings.read_text(encoding="utf-8")), self.USER_SETTINGS)
 
-    def test_headless_refused(self) -> None:
+    def test_headless_is_ignored_with_a_warning(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
             root, _ = self.sandbox_with_settings(tmp, mode="headless")
             proc = run_aidw(root, "install", "--skip-cli")
-            self.assertEqual(proc.returncode, 1)
-            self.assertIn("native subagents", proc.stdout)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn('[delegation] mode = "headless" is no longer supported', proc.stderr)
 
     def test_uninstall_without_manifest_warns(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
@@ -300,105 +264,6 @@ class InstallTest(unittest.TestCase):
             proc = run_aidw(root, "uninstall", "--skip-cli")
             self.assertEqual(proc.returncode, 1)
             self.assertIn("manifest missing", proc.stdout)
-
-
-class CodexInstallTest(unittest.TestCase):
-    """install/uninstall --provider codex: only agents and aidw-* skills (the leftovers of old installs are
-    `migrate`'s: MigrateTest); the user's hooks.json is not touched."""
-
-    def test_install_uninstall_codex(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
-            tmp = Path(tmp).resolve()
-            root = make_sandbox(tmp, "claude", "native", "exemplo")
-            home, skills = tmp / "codex-home", tmp / "agents-skills"
-            home.mkdir()
-            user_hook = {"hooks": [{"type": "command", "command": "echo my-hook"}]}
-            (home / "hooks.json").write_text(json.dumps({"hooks": {"Stop": [user_hook]}}), encoding="utf-8")
-
-            proc = run_aidw(root, "install", "--provider", "codex")
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            self.assertTrue((home / "agents" / "aidw-coder.toml").is_file())
-            entry = skills / "aidw"
-            orq = (entry / "SKILL.md").read_text(encoding="utf-8")
-            go = (entry / "modes" / "go.md").read_text(encoding="utf-8")
-            self.assertIn("name: aidw\n", orq)
-            self.assertIn("$aidw exit", go)
-            self.assertIsNone(re.search(r"`/aidw[ :`]", orq + go), "Codex calls are `$aidw`")
-            self.assertNotIn("`EnterWorktree` with the demand id", go, "Codex has no EnterWorktree")
-            self.assertNotIn("AskUserQuestion", orq, "Codex asks in the chat")
-            self.assertIn("/aidw-<name>/SKILL.md` and follow it", orq, "a skill mode: read its SKILL.md")
-            self.assertNotIn("session bind", orq + go, "Codex sessions are not bound")
-            self.assertNotIn("--profile aidw", go, "on Codex AiDW installs no profile")
-            self.assertFalse((entry / "modes" / "diff.md").exists(), "Codex has no EnterWorktree: no diff mode")
-            self.assertNotIn("`diff`", orq.split("## Runtime")[0])
-            self.assertIn("allow_implicit_invocation: false", (entry / "agents" / "openai.yaml").read_text())
-            self.assertTrue((entry / "reference" / "short-path.md").is_file(), "the references next to the skill")
-            for old in ("go", "survey", "fix", "ask", "exit", "knowledge-x"):
-                self.assertFalse((skills / f"aidw-{old}").exists(), f"aidw-{old} is now a mode of $aidw")
-            survey = (entry / "modes" / "survey.md").read_text(encoding="utf-8")
-            self.assertIn("`$aidw go <id>`", survey)
-            self.assertNotIn("# WORKFLOW", survey)
-            self.assertNotIn("disable-model-invocation", orq)
-            listing = (skills / "aidw-list" / "SKILL.md").read_text(encoding="utf-8")
-            self.assertIn("name: aidw-list", listing)
-            self.assertIn("$aidw go <id>", listing)
-            self.assertNotIn("disable-model-invocation", listing)
-            to_spec = (skills / "aidw-to-spec" / "SKILL.md").read_text(encoding="utf-8")
-            self.assertIn("name: aidw-to-spec", to_spec)
-            self.assertNotIn("user-invocable", to_spec, "a Claude key; Codex does not hide skills")
-            done = (skills / "aidw-done" / "SKILL.md").read_text(encoding="utf-8")
-            self.assertIn("name: aidw-done", done)
-            self.assertNotIn("disable-model-invocation", done, "a Claude key; on Codex openai.yaml applies")
-            self.assertIn("allow_implicit_invocation: false", (skills / "aidw-done" / "agents" / "openai.yaml").read_text())
-            self.assertFalse((skills / "aidw-to-spec" / "agents" / "openai.yaml").exists())
-
-            # only agents and skills: no rules, no profile, and the user's hooks.json stays as it was
-            self.assertFalse((home / "rules" / "aidw.rules").exists(), "the Codex install writes no rules")
-            self.assertFalse((home / "aidw.config.toml").exists(), "the Codex install writes no profile")
-            self.assertEqual(json.loads((home / "hooks.json").read_text(encoding="utf-8")),
-                             {"hooks": {"Stop": [user_hook]}}, "the user's hook stays")
-            manifest_path = root / ".aidw" / "install-manifest.json"
-            written = json.loads(manifest_path.read_text(encoding="utf-8"))["codex"]["files"]
-            self.assertTrue(all(Path(k).is_relative_to(home / "agents") or Path(k).is_relative_to(skills) for k in written),
-                            "the Codex manifest only has agents and skills")
-            self.assertIn("multi_agent_v2", proc.stdout, "warns that spawn_agent needs multi_agent_v2")
-
-            again = run_aidw(root, "install", "--provider", "codex")
-            self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
-            self.assertIn("0 file(s) changed", again.stdout, "idempotent")
-
-            # renamed skill (aidw-lev → aidw-survey): the manifest's old file goes, and the folder with it
-            old_skill = skills / "aidw-lev"
-            (old_skill / "agents").mkdir(parents=True)
-            old_files = {old_skill / "SKILL.md": b"---\nname: aidw-lev\n---\n",
-                         old_skill / "agents" / "openai.yaml": b"policy:\n  allow_implicit_invocation: false\n"}
-            data = json.loads(manifest_path.read_text(encoding="utf-8"))
-            for f, content in old_files.items():
-                f.write_bytes(content)
-                data["codex"]["files"][str(f)] = hashlib.sha256(content).hexdigest()
-            manifest_path.write_text(json.dumps(data), encoding="utf-8")
-            renamed = run_aidw(root, "install", "--provider", "codex")
-            self.assertEqual(renamed.returncode, 0, renamed.stdout + renamed.stderr)
-            self.assertFalse(old_skill.exists(), "the old skill's folder does not stay empty")
-
-            (home / "config.toml").write_text("[features]\nmulti_agent_v2 = true\n", encoding="utf-8")
-            quiet = run_aidw(root, "install", "--provider", "codex")
-            self.assertNotIn("turn on `multi_agent_v2`", quiet.stdout, "with the feature on, no warning")
-
-            both = run_aidw(root, "install", "--skip-cli")  # no --provider: an installed Codex is updated too
-            self.assertEqual(both.returncode, 0, both.stdout + both.stderr)
-            self.assertIn("Global install in Codex", both.stdout)
-            self.assertIn("codex", json.loads(manifest_path.read_text(encoding="utf-8")),
-                          "the Claude install does not erase the Codex record")
-
-            gone = run_aidw(root, "uninstall", "--provider", "codex")
-            self.assertEqual(gone.returncode, 0, gone.stdout + gone.stderr)
-            self.assertEqual(json.loads((home / "hooks.json").read_text(encoding="utf-8")), {"hooks": {"Stop": [user_hook]}})
-            self.assertFalse((home / "agents" / "aidw-coder.toml").exists())
-            self.assertFalse((skills / "aidw").exists())
-            code = run_aidw(root, "open", "--provider", "codex", "--path", str(tmp), "--print")
-            self.assertIn("--enable multi_agent_v2", code.stdout)
-            self.assertNotIn("--profile", code.stdout)
 
 
 class SetupDoctorTest(unittest.TestCase):
@@ -480,10 +345,10 @@ class ConfigTest(WorktreeSupport, unittest.TestCase):
 
             # [execution]: stored, validated and shown
             cfg_file.write_text(text.replace('profile = "native"', 'profile = "work"')
-                                .replace("providers = []", 'providers = ["claude", "codex"]'), encoding="utf-8")
+                                .replace("providers = []", 'providers = ["claude"]'), encoding="utf-8")
             code, st = wt.aidw_json(root, "status", "--json")
-            self.assertEqual(st["execution"], {"profile": "work", "providers": ["claude", "codex"]})
-            self.assertIn("Execution profile: work · providers: claude, codex", run_aidw(root, "status").stdout)
+            self.assertEqual(st["execution"], {"profile": "work", "providers": ["claude"]})
+            self.assertIn("Execution profile: work · providers: claude", run_aidw(root, "status").stdout)
             self.assertIn("Execution profile: work", run_aidw(root, "status", "--agents").stdout)
             for bad, message in (('profile = "fast"', "[execution] profile = 'fast' is unknown"),
                                  ('providers = ["claude", "nope"]', "unknown provider 'nope'")):

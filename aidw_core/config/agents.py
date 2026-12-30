@@ -5,8 +5,8 @@ from __future__ import annotations
 from aidw_core.config.base import agent_names
 from aidw_core.config.catalog import equivalent_model, tier_model
 from aidw_core.config.defaults import (
-    DEFAULT_AGENTS, DELEGATION_MODES, MIGRATE_REMOVED_ROLES, MIGRATE_SKILLS, ORCHESTRATOR, PROVIDERS,
-    RESERVED_NAMES, SLUG_RE,
+    DEFAULT_AGENTS, DELEGATION_MODES, EXECUTION_PROVIDERS, MIGRATE_REMOVED_ROLES, MIGRATE_SKILLS, ORCHESTRATOR,
+    PROVIDERS, RESERVED_NAMES, SLUG_RE,
 )
 from aidw_core.config.paths import AGENTS_DIR
 from aidw_core.infra.report import Report
@@ -20,7 +20,7 @@ def resolve(cfg: dict, catalog: dict, ctx: dict | None, skills: dict, rep: Repor
         rep.error(f"provider.name must be {' or '.join(PROVIDERS)} (current: {provider!r})")
         return {}
     for key, m in catalog.items():
-        if m.get("provider") not in PROVIDERS:
+        if m.get("provider") not in EXECUTION_PROVIDERS:
             rep.error(f"config/models.toml: {key} with invalid provider {m.get('provider')!r}")
         for e in m.get("efforts", []):
             if e not in EFFORTS:

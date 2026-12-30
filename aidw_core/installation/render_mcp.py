@@ -5,7 +5,6 @@ from __future__ import annotations
 
 
 from aidw_core.config.defaults import DEFAULT_AGENTS
-from aidw_core.config.paths import IS_WINDOWS
 from aidw_core.config.catalog import load_mcp_catalog
 from aidw_core.infra.report import Report
 
@@ -64,30 +63,3 @@ def mcp_orchestrator_section(servers: dict, resolved: dict) -> str:
         "criteria 2 and 3\"); if none applies, write \"No MCP tools needed\". Never add one speculatively.",
         "", *rows,
     ])
-
-
-def opencode_mcp(servers: dict, role: str, demand: str) -> dict:
-    """The role's local servers in OpenCode format, for one CLI worker. The ones with a login (OAuth) stay with the
-    chat: a worker has nobody to sign in."""
-    out = {}
-    for key, s in mcp_for_role(servers, role).items():
-        if s["type"] != "stdio":
-            continue
-        command = [s["command"], *s.get("args", []), *(a.replace("{demand}", demand) for a in s.get("worker_args", []))]
-        if IS_WINDOWS and s["command"] in ("npx", "npm"):
-            command = ["cmd", "/c", *command]
-        out[key] = {"type": "local", "command": command, **({"environment": dict(s["env"])} if s.get("env") else {})}
-    return out
-
-
-def codex_mcp_table(s: dict) -> dict:
-    """A catalog server in Codex format. On Windows npx is a .cmd: it runs via cmd /c."""
-    if s["type"] == "http":
-        return {"url": s["url"]}
-    command, args = s["command"], list(s.get("args", []))
-    if IS_WINDOWS and command in ("npx", "npm"):
-        command, args = "cmd", ["/c", s["command"], *args]
-    table: dict = {"command": command, "args": args}
-    if s.get("env"):
-        table["env"] = dict(s["env"])
-    return table

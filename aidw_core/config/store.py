@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 from aidw_core.config.base import DEFAULT_LANGUAGE, default_config, load_toml
 from aidw_core.config.defaults import DEFAULT_AGENTS, DEFAULT_EXECUTION_PROFILE
@@ -52,11 +53,59 @@ def load_raw_config() -> dict:
     return load_toml(CONFIG_FILE) if CONFIG_FILE.exists() else {}
 
 
+_WARNED: set[str] = set()
+
+
+def _ignored(key: str, what: str) -> None:
+    """One warning per key and process, on stderr (stdout may be JSON)."""
+    if key not in _WARNED:
+        _WARNED.add(key)
+        print(f"[warn] aidw.config.toml: {what} is no longer supported and is ignored", file=sys.stderr)
+
+
+def drop_removed_keys(cfg: dict) -> dict:
+    """`cfg` without what an older aidw.config.toml set for the removed hosts and CLI workers. [models.codex] and
+    [models.gemini] stay: T3 Code routes with them."""
+    provider = cfg["provider"].get("name")
+    if provider in ("codex", "gemini", "antigravity"):
+        _ignored("[provider] name", f"[provider] name = {provider!r}")
+        cfg["provider"]["name"] = "claude"
+    if cfg["delegation"].get("mode") == "headless":
+        _ignored("[delegation] mode", '[delegation] mode = "headless"')
+        cfg["delegation"]["mode"] = "native"
+    for section in ("delegation", "execution"):
+        if "workers" in cfg[section]:
+            _ignored(f"[{section}] workers", f"[{section}] workers")
+            del cfg[section]["workers"]
+    providers = cfg["execution"].get("providers")
+    if isinstance(providers, list):
+        kept = [p for p in providers if p not in ("codex", "gemini", "antigravity")]
+        if kept != providers:
+            _ignored("[execution] providers", "[execution] providers other than claude")
+            cfg["execution"]["providers"] = kept
+    for role, prefs in list((cfg.get("routing") or {}).items()):
+        if isinstance(prefs, list):
+            kept = [p for p in prefs if p not in ("codex", "gemini", "antigravity", "opencode")]
+            if kept != prefs:
+                _ignored(f"[routing] {role}", f"[routing] {role} with a provider other than claude")
+                if kept:
+                    cfg["routing"][role] = kept
+                else:
+                    del cfg["routing"][role]
+    for role, agent in cfg["agents"].items():
+        if str(agent.get("model") or "").startswith(("gpt-", "gemini-")):
+            _ignored(f"[agents.{role}] model", f"[agents.{role}] model = {agent['model']!r}")
+            del agent["model"]
+    return cfg
+
+
 def load_config() -> dict | None:
     if not CONFIG_FILE.exists():
         return None
     cfg = load_toml(CONFIG_FILE)
     base = default_config()
+    if "workers" in cfg:
+        _ignored("[workers]", "[workers]")
     for section in ("provider", "delegation", "execution", "routing", "models", "workspace", "worktree", "mcp",
                     "context", "ui", "policies", "review",
                     "verify"):
@@ -76,7 +125,7 @@ def load_config() -> dict | None:
     active = state_active_context()
     if active is not None:
         base["context"]["active"] = active
-    return base
+    return drop_removed_keys(base)
 
 
 def config_hints(catalog: dict) -> list[str]:
@@ -103,7 +152,7 @@ def config_hints(catalog: dict) -> list[str]:
     if same:
         hints.append("equal to the default (now in code), can be removed from aidw.config.toml: " + ", ".join(same))
     extra = [f"[{s}] {k}" for s in ADVANCED_SECTIONS for k, v in raw.get(s, {}).items()
-             if f"[{s}] {k}" not in same]
+             if f"[{s}] {k}" not in same and (s, k, v) != ("delegation", "mode", "headless")]
     extra += [f"[agents.{r}] {k}" for r, a in raw.get("agents", {}).items() for k in AGENT_ADVANCED_KEYS
               if k in a and f"[agents.{r}] {k}" not in same]
     if extra:

@@ -17,7 +17,7 @@ import {
   progress,
 } from '../hooks/artifacts'
 import { buildSnapshot, stateLabel } from '../hooks/snapshot'
-import { C, reviewRounds, roundName, svgDoc, timeLeft, viewFor, visibleTabs } from '../hooks/views'
+import { C, reviewRounds, roundName, svgDoc, viewFor, visibleTabs } from '../hooks/views'
 import { setLang } from '../hooks/i18n'
 
 // These tests keep the old Portuguese UI strings and artifacts (compatibility); the English ones are in i18n.test.ts.
@@ -370,16 +370,5 @@ describe('painel v3', () => {
     expect(viewFor('survey', 'decisoes')).toEqual({ view: 'decide', tab: '' })
     expect(viewFor('survey', 'agentes')).toEqual({ view: 'metrics', tab: '' })
     expect(viewFor('development', 'diffs')).toEqual({ view: 'general', tab: '' })
-    expect(viewFor('survey', 'providers')).toEqual({ view: 'providers', tab: '' })
-    expect(viewFor('ask', 'provedores')).toEqual({ view: 'providers', tab: '' })
   })
-})
-
-test('tempo que falta para a cota renovar: minutos, horas e dias', () => {
-  const now = Date.parse('2026-12-23T13:55:00Z')
-  const left = (iso: string) => timeLeft(iso, now)
-  expect([
-    left('2026-12-23T14:00:00Z'), left('2026-12-23T15:28:00Z'), left('2026-12-24T13:55:00Z'), left('2026-12-28T00:00:00Z'),
-    left('2027-01-22T15:54:15Z'), left('2026-12-23T13:00:00Z'), left(''),
-  ]).toEqual(['5min', '1h33', '1d', '4d', '30d', '', ''])
 })

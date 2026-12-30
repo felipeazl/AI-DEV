@@ -197,11 +197,10 @@ class RoutingAndRulerTest(WorktreeSupport, unittest.TestCase):
                                          "--chat-provider", "claude", "--no-save", "--json")
             self.assertNotEqual(code, 0)
             self.assertIn("capabilities", missing["error"].lower())
-            for host, provider in (("claude-code", "claude"), ("codex", "codex"), ("gemini", "gemini")):
-                code, result = wt.aidw_json(root, "route", "--role", "coder", "--host", host,
-                                            "--chat-provider", provider, "--capabilities", str(caps),
-                                            "--no-save", "--json")
-                self.assertEqual((code, result["provider"], result["method"]), (0, provider, "native"), result)
+            code, result = wt.aidw_json(root, "route", "--role", "coder", "--host", "claude-code",
+                                        "--chat-provider", "claude", "--capabilities", str(caps),
+                                        "--no-save", "--json")
+            self.assertEqual((code, result["provider"], result["method"]), (0, "claude", "native"), result)
 
             # "opencode" is rejected as an unknown provider
             cfg_file.write_text(

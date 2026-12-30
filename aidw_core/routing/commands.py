@@ -200,35 +200,26 @@ def route_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         print(json.dumps({"ok": False, "error": error}) if args.json else f"[error] {error}")
         return 1
     host_now, _ = detect_host(cfg, getattr(args, "host", "") or "", getattr(args, "chat_provider", "") or "")
-    from aidw_core.installation.profiles import worker_mode
     from aidw_core.installation.provider_state import (
         active_providers, allowed, has_state, read_functions, read_models,
     )
     execution = dict(cfg.get("execution", {}))
-    if host_now in ("claude-code", "t3-code"):
+    if host_now == "t3-code":
         active = list(active_providers(ctx))
-        if host_now == "claude-code":
-            override = getattr(args, "workers", None)
-            if override == "deepseek" and "opencode" not in active:
-                active.append("opencode")
-            elif override == "native" and "opencode" in active:
-                active.remove("opencode")
         functions_state = read_functions()[0]
         models_state = read_models()[0]
-        if (host_now == "t3-code" and not has_state() and not functions_state and not models_state
-                and "opencode" in allowed(ctx)):
+        if not has_state() and not functions_state and not models_state and "opencode" in allowed(ctx):
             # T3 has always run on OpenCode when no provider state was written yet.
             active = ["opencode"]
         execution["active"] = tuple(n for n in ("opencode", "codex", "antigravity") if n in active)
         execution["functions"] = functions_state
         execution["models"] = models_state
-        workers = "deepseek" if host_now == "claude-code" and "opencode" in execution["active"] else "native"
     else:
         execution.pop("active", None)
         execution.pop("functions", None)
         execution.pop("models", None)
-        workers = getattr(args, "workers", None) or worker_mode(host_now)
-    execution["workers"] = workers
+        if host_now == "claude-code":
+            execution["models"] = read_models()[0]  # the Claude family chosen with `providers model`
     cfg = {**cfg, "execution": execution}
     qa_inline = (getattr(args, "role", None) == "qa" and
                  getattr(args, "qa_task", "plan") in ("plan", "manual") and
@@ -264,8 +255,7 @@ def route_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
                                   capabilities=caps, resolved=resolved, save=False, qa_task=qa_task)
             r_cpx = compute_route(cfg, catalog, routing, role, host_override=host, chat_override=chat,
                                   capabilities=caps, resolved=resolved, extra_signals=["contract"], save=False, qa_task=qa_task)
-            remote = r_std.get("method") in ("cli", "t3") or (
-                not r_std.get("ok") and (host == "t3-code" or workers == "deepseek"))
+            remote = r_std.get("method") == "t3" or (not r_std.get("ok") and host == "t3-code")
             if remote and r_std.get("ok"):
                 pref = f"{r_std['provider']}/{r_std.get('model_label') or r_std.get('model_id')} {r_std.get('effort') or '—'}"
                 preferences = [pref]
@@ -304,8 +294,6 @@ def route_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         chat_override=args.chat_provider or "", capabilities=caps,
         extra_signals=args.signal or [], resolved=resolved, save=not args.no_save,
         qa_task=getattr(args, "qa_task", "plan"),
-        second_opinion=getattr(args, "second_opinion", False),
-        without=tuple(getattr(args, "without", None) or ()),
     )
     if (not decision.get("ok") and host_now == "t3-code" and caps is None
             and "capabilities" in decision.get("error", "")):

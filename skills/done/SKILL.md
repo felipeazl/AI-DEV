@@ -55,7 +55,7 @@ For a collect *Checklist candidate*, use `agents/reviewer.md` only when present.
 1. Edit context files, preserving neighboring comments/style. If nothing changed, say so; skip validation and commit/push, but still close the demand.
 2. With a base, run `python "{{root}}/aidw.py" kb index`, then `python "{{root}}/aidw.py" kb check`; fix broken links, repeated names, frontmatter and secrets. Link any orphan you created. Split a touched note over 150 lines; if this demand rechecked a note older than six months, update `atualizado:`. Report other warnings.
 3. Run `python "{{root}}/aidw.py" context check <name>` and fix errors. Never commit a broken context. It must contain no code: a `.git`, nested repo/gitlink or junction/symlink in its demand folder is an error; remove only that link or move code out as the error directs, never through the link.
-4. Run `python "{{root}}/aidw.py" apply`, then `python "{{root}}/aidw.py" status --json`; run `python "{{root}}/aidw.py" install` when `claude.installed`, and `python "{{root}}/aidw.py" install --provider codex` when `codex.installed`.
+4. Run `python "{{root}}/aidw.py" apply`, then `python "{{root}}/aidw.py" status --json`; run `python "{{root}}/aidw.py" install` when `claude.installed`.
 
 ## 3. Commit and close
 

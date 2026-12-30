@@ -12,7 +12,7 @@ tools: Read, Write, Glob, Grep, Bash, PowerShell, Skill, ToolSearch, mcp__claude
 
 # Chat-led QA
 
-On T3 or with DeepSeek CLI workers, the chat owns criteria, coverage, expected results, manual steps and final validation. DeepSeek handles only
+On T3, the chat owns criteria, coverage, expected results, manual steps and final validation. DeepSeek handles only
 `data` (authorized test data) and `automated` (assigned backend/web checks), returning reproducible evidence to the
 chat. Do not define or reinterpret the test contract, conduct manual steps, or make the final validation. Follow
 existing approval and environment policies. With native workers, retain the native workflow below.

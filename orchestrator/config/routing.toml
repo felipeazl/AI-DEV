@@ -52,8 +52,7 @@ agent_wrote = "HUMAN_APPROVAL"                  # a read-only cross-provider age
 # `aidw.py route` computes the level from the delivery's Complexity block, card type, survey SP and round,
 # applies the local execution profile (native | work | personal | custom), enforces the floor and resolves
 # the provider's newest model for that tier (config/models.toml).
-# On Codex and Antigravity hosts every delegated role is capped at `mid` (top becomes mid with effort at
-# least high); the coder uses fast/mid/mid with medium/high/xhigh. A model family chosen for a function
+# In T3 Code a model family chosen for a function
 # replaces the tier's family and keeps the effort, clamped to the model. T3 uses the same functions, active
 # providers and models as the panel, taking the model from the provider's capabilities.
 
@@ -99,7 +98,7 @@ light = { tier = "fast", effort = "medium" }
 standard = { tier = "fast", effort = "medium" }
 complex = { tier = "fast", effort = "medium" }
 
-# T3 delegates with the functions, active providers and models chosen in the panel,
+# T3 delegates with the functions, active providers and models chosen with `aidw.py providers`,
 # taking each model from the provider's capabilities (`method = "t3"`). With only
 # OpenCode on and nothing chosen, workers keep the fixed contract: OpenCode Go newest
 # stable DeepSeek Flash advertised by capabilities, `variant = high`.
@@ -109,20 +108,14 @@ provider_instance_id = "opencode"
 family = "deepseek-flash"
 variant = "high"
 
-# Providers used by Claude Code for the reviewer's second opinion on Codex and for research on
-# Antigravity. Work functions (explore, code, docs, tests) use the role matrix, and an Antigravity
-# second opinion uses [routing.matrix.reviewer].
-[routing.providers.codex]
-tier = "top"
-effort = "high"
-
+# Provider used for research on Antigravity in T3 Code. Work functions (explore, code, docs, tests) use the role
+# matrix.
 [routing.providers.antigravity]
 tier = "mid"
 effort = "medium"
 
-# OpenCode workers through the OpenCode CLI (`aidw.py workers deepseek` on Claude Code): Flash High, then
+# OpenCode workers in T3 Code: Flash High, then
 # Flash Max (or the chosen model's next level) after this many consecutive failures of the same role on the same
-# delivery (a run that ends in error or without a valid result, or work sent back as a fix). Codex and
-# Antigravity never use DeepSeek workers.
+# delivery (a run that ends in error or without a valid result, or work sent back as a fix).
 [routing.workers]
 escalate_after = 2

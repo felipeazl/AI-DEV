@@ -1,11 +1,10 @@
-"""Which CLI providers are turned on in Claude Code, and whether they can run."""
+"""Which providers are turned on for T3 Code, and who performs each function."""
 
 from __future__ import annotations
 
 import json
 import re
-import shutil
-import subprocess
+import sys
 
 from aidw_core.config.functions import FUNCTION_NAMES, FUNCTIONS, effective_functions
 from aidw_core.config.paths import GEN_DIR
@@ -13,14 +12,31 @@ from aidw_core.infra.filesystem import is_link, write_json_atomic
 
 
 WORKER_PROVIDERS = {
-    "opencode": {"label": "OpenCode", "cli": "opencode"},
-    "codex": {"label": "Codex", "cli": "codex"},
-    "antigravity": {"label": "Antigravity", "cli": "agy"},
+    "opencode": {"label": "OpenCode"},
+    "codex": {"label": "Codex"},
+    "antigravity": {"label": "Antigravity"},
 }
 STATE_FILE = "providers-claude.json"
 LEGACY_FILE = "workers-claude.txt"
 FAMILY_RE = re.compile(r"^[a-z][a-z0-9-]*$")
-CHECK_TIMEOUT_S = 25
+REMOVED_FUNCTIONS = ("second_opinion",)  # still found in older state files: ignored with one warning
+_WARNED: set[str] = set()
+
+
+def _ignore_removed(data: dict) -> dict:
+    """`data` without what older versions saved for functions that no longer exist."""
+    for key in ("functions", "models"):
+        saved = data.get(key)
+        if not isinstance(saved, dict):
+            continue
+        for name in REMOVED_FUNCTIONS:
+            if name in saved:
+                if name not in _WARNED:
+                    _WARNED.add(name)
+                    print(f"[warn] function {name!r} in the provider state is no longer supported: ignored",
+                          file=sys.stderr)
+                data = {**data, key: {k: v for k, v in data[key].items() if k != name}}
+    return data
 
 
 def state_path():
@@ -51,6 +67,7 @@ def _read_state() -> tuple[tuple[str, ...], dict[str, str], dict[str, dict[str, 
             data = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(data, dict) or "active" not in data or not isinstance(data["active"], list):
                 return (), {}, {}, _error(path, 'invalid provider state (expected {"active": [...]})')
+            data = _ignore_removed(data)
             names = data["active"]
             for name in names:
                 if not isinstance(name, str) or name not in WORKER_PROVIDERS:
@@ -295,34 +312,3 @@ def active_providers(ctx: dict | None = None) -> tuple[str, ...]:
         return ()
     allowed_names = allowed(ctx)
     return tuple(name for name in WORKER_PROVIDERS if name in active and name in allowed_names)
-
-
-def check_ready(name: str) -> str:
-    """Returns "" when the provider CLI is installed and logged in, otherwise why it is not."""
-    if name not in WORKER_PROVIDERS:
-        return f"unknown provider: {name}"
-    cli = WORKER_PROVIDERS[name]["cli"]
-    exe = shutil.which(cli)
-    if not exe:
-        return f"not installed: {cli} not found in PATH"
-    if name == "opencode":
-        from aidw_core.execution.opencode import cli_flash
-
-        info = cli_flash()
-        if info.get("available"):
-            return ""
-        return info.get("reason") or "OpenCode CLI is not ready"
-    command = [exe, "login", "status"] if name == "codex" else [exe, "models"]
-    try:
-        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                timeout=CHECK_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        return f"not logged in: `{cli} {' '.join(command[1:])}` timed out"
-    except OSError:
-        return f"could not run `{cli} {' '.join(command[1:])}`"
-    if name == "codex":
-        return "" if result.returncode == 0 else "not logged in: run `codex login`"
-    if result.returncode == 0 and any(line.strip().startswith("gemini-")
-                                      for line in (result.stdout or "").splitlines()):
-        return ""
-    return "not logged in: `agy models` listed no Gemini model"

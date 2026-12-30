@@ -15,13 +15,13 @@ from aidw_core.config.base import load_toml
 from aidw_core.config.context_data import expand_vars, list_contexts, path_vars
 from aidw_core.config.serialization import toml_value
 from aidw_core.infra.filesystem import write_json_atomic
-from aidw_core.installation.install_codex import is_aidw_hook_group, remove_codex_hooks
 from aidw_core.execution.metrics import NO_STEP, ORCH_METRICS
 from aidw_core.config.paths import (
     CODEX_HOOKS_FILE,
     CODEX_PROFILE,
     CONFIG_FILE,
     CONTEXTS_DIR,
+    GUARD_SCRIPT,
     ROOT,
 )
 from aidw_core.config.defaults import (
@@ -38,6 +38,22 @@ from aidw_core.config.defaults import (
     is_generated,
 )
 from aidw_core.infra.report import heading, rel
+
+
+def is_aidw_hook_group(g: dict) -> bool:
+    return any(GUARD_SCRIPT.name in str(h.get("command", "")) for h in g.get("hooks", []))
+
+
+def remove_codex_hooks(data: dict) -> dict:
+    """Removes from hooks.json the groups that old AiDW installs added (the user's own stay; `migrate`)."""
+    hooks = data.setdefault("hooks", {})
+    for event in list(hooks):
+        hooks[event] = [g for g in hooks[event] if not is_aidw_hook_group(g)]
+        if not hooks[event]:
+            hooks.pop(event)
+    if not hooks:
+        data.pop("hooks")
+    return data
 
 
 class Migration:

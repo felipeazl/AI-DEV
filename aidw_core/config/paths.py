@@ -55,9 +55,9 @@ WORKFLOWS_DIR = ROOT / "workflows"
 
 GEN_DIR = ROOT / ".aidw"                       # generated run-time state (apply/install), provider-independent
 
-GEN_AGENTS_DIR = GEN_DIR / "agents"            # each agent's definition (markdown): the headless executor's input
+GEN_AGENTS_DIR = GEN_DIR / "agents"            # written by older versions: only cleaned up
 
-CLAUDE_AGENTS_JSON = GEN_DIR / "claude-agents.json"  # `claude -p --agents` (headless executor, Claude)
+CLAUDE_AGENTS_JSON = GEN_DIR / "claude-agents.json"  # written by older versions: only cleaned up
 
 CONTEXT_RULES_DIR = GEN_DIR / "contexts"       # each context's rules, chosen per demand (the plugin itself is neutral)
 
@@ -100,25 +100,13 @@ MODS_DIR = ROOT / "mods"  # Claude Code mods: the source, copied to the marketpl
 
 INSTALL_MANIFEST = GEN_DIR / "install-manifest.json"
 
-CODEX_SKILLS_HOME = Path(os.environ.get("AIDW_CODEX_SKILLS_DIR") or Path.home() / ".agents" / "skills")
-
-CODEX_AGENTS_HOME = CODEX_HOME / "agents"
-
-# Only to clean up old installs (rules, hooks and profile); today's install is agents and skills.
-CODEX_GLOBAL_RULES = CODEX_HOME / "rules" / "aidw.rules"
-
+# Only for `migrate`, which cleans up old Codex installs (hooks and profile).
 CODEX_HOOKS_FILE = CODEX_HOME / "hooks.json"
 
 CODEX_PROFILE = CODEX_HOME / "aidw.config.toml"
 
-# Global install in Antigravity (aidw.py install --provider antigravity): a plugin, read by the app and by `agy`.
+# Gemini's local model cache (T3 Code routing outside its own capabilities).
 GEMINI_HOME = Path(os.environ.get("GEMINI_HOME") or Path.home() / ".gemini")
-
-ANTIGRAVITY_PLUGIN_DIR = Path(os.environ.get("AIDW_ANTIGRAVITY_PLUGINS_DIR")
-                              or GEMINI_HOME / "config" / "plugins") / "aidw"
-
-# Only to clean up old installs: Antigravity does not read this folder.
-GEMINI_EXT_DIR = Path(os.environ.get("AIDW_GEMINI_EXTENSIONS_DIR") or GEMINI_HOME / "extensions") / "aidw"
 
 IS_WINDOWS = os.name == "nt"
 

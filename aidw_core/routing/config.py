@@ -21,8 +21,8 @@ DEFAULT_T3_EFFORT = {
     role: dict.fromkeys(("light", "standard", "complex"), "high")
     for role in ("coder", "explorer", "researcher", "documenter", "qa_data", "qa_automated")
 }
+REMOVED_PROVIDER_ROUTING = ("codex",)  # was the second opinion's: a context may still declare it
 DEFAULT_PROVIDER_ROUTING = {
-    "codex": {"tier": "top", "effort": "high"},
     "antigravity": {"tier": "mid", "effort": "medium"},
 }
 
@@ -81,13 +81,13 @@ def t3_effort_matrix(routing: dict) -> dict[str, dict[str, str]]:
 
 
 def provider_routing(routing: dict, provider: str) -> dict:
-    """Tier and effort of a provider used by a Claude Code role (second opinion, research)."""
+    """Tier and effort of a provider used by one role (T3 research on Antigravity)."""
     row = (routing or {}).get("routing", {}).get("providers", {}).get(provider, {})
     return deep_merge(DEFAULT_PROVIDER_ROUTING.get(provider, {}), row if isinstance(row, dict) else {})
 
 
 def escalate_after(routing: dict) -> int:
-    """Consecutive failures of a CLI worker on a delivery before Flash goes from High to Max ([routing.workers])."""
+    """Consecutive failures of a T3 worker on a delivery before Flash goes from High to Max ([routing.workers])."""
     return (routing or {}).get("routing", {}).get("workers", {}).get("escalate_after", DEFAULT_ESCALATE_AFTER)
 
 
@@ -140,6 +140,9 @@ def load_routing(rep: Report, ctx: dict | None = None) -> dict:
         rep.error("routing.toml: [routing.providers] must be a table")
     else:
         for name, row in providers.items():
+            if name in REMOVED_PROVIDER_ROUTING:
+                rep.warn(f"routing.toml: [routing.providers.{name}] is no longer used and is ignored")
+                continue
             if name not in DEFAULT_PROVIDER_ROUTING:
                 rep.error(f"routing.toml: [routing.providers] names an unknown provider {name!r}")
                 continue

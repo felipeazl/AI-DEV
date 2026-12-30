@@ -10,7 +10,7 @@ from aidw_core.routing import config as routing_config
 class SettingsContractsTest(unittest.TestCase):
     def test_load_config_overlays_defaults_and_state(self):
         raw = {"context": {"active": "legacy"}, "agents": {"coder": {"name": "custom"}},
-               "execution": {"providers": [" codex "]}}
+               "execution": {"providers": [" claude "]}}
         with patch.object(store, "CONFIG_FILE", Mock(exists=Mock(return_value=True))), \
              patch.object(store, "load_toml", return_value=raw), \
              patch.object(store, "state_active_context", return_value="current"):
@@ -18,7 +18,7 @@ class SettingsContractsTest(unittest.TestCase):
         self.assertEqual(cfg["context"]["active"], "current")
         self.assertEqual(cfg["agents"]["coder"]["name"], "custom")
         self.assertIn("reviewer", cfg["agents"])
-        self.assertEqual(cfg["execution"]["providers"], ["codex"])
+        self.assertEqual(cfg["execution"]["providers"], ["claude"])
         with patch.object(store, "CONFIG_FILE", Mock(exists=Mock(return_value=True))), \
              patch.object(store, "load_toml", return_value=raw), \
              patch.object(store, "state_active_context", return_value=None):

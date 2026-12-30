@@ -12,7 +12,6 @@
 4. **Switch:** `python "<ROOT>/aidw.py" context use <name>`. It records the active context in `state/config.json`
    (`aidw.config.toml` is not touched), runs `apply` and, if the AiDW is installed, `install`. In Claude Code the
    plugin is the same for every context: what changes is the default and the permissions that run without a prompt.
-   In Codex and Antigravity, the agents and the skills are generated again with the new context.
 5. **Result:** say which context is active and that it applies to **new chats** (a chat already in a demand keeps that
    demand's context). On error,
    show the command's message; do not try to work around it.

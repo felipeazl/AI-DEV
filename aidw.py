@@ -38,7 +38,7 @@ else:
         update_demand_file,
     )
     from aidw_core.installation.doctor import (
-        INSTALL_HINTS, check_folders, check_mcp, check_provider, claude_login, codex_login, doctor,
+        INSTALL_HINTS, check_folders, check_mcp, check_provider, claude_login, doctor,
         ensure_folders, ensure_tools, env_defined, inside_git_repo, install_tool, list_mcp_servers,
         offer_mcp_registration, one_line, pending_apply, platform_key, show, version_tuple,
     )
@@ -49,12 +49,9 @@ else:
     )
     from aidw_core.cli.guard_commands import guard_check, guard_command, guard_snapshot, worktree_fingerprint
     from aidw_core.installation.install import (
-        build_codex_install, build_gemini_install, check_codex_install, check_gemini_install,
-        check_global_install, claude_cli, codex_multi_agent_enabled, codex_skill_copy, antigravity_mcp_servers,
-        global_managed_settings, install, install_codex, install_gemini, installed_plugins,
-        is_aidw_hook_group, known_marketplaces, load_manifest, mcp_add_args, merge_owned, merge_user_settings,
-        remove_codex_hooks, remove_empty_codex_dirs, remove_empty_gemini_dirs, render_antigravity_subagent,
-        uninstall, uninstall_codex, uninstall_gemini, user_mcp_servers,
+        check_global_install, claude_cli, global_managed_settings, install, installed_plugins,
+        known_marketplaces, load_manifest, mcp_add_args, merge_owned, merge_user_settings, uninstall,
+        user_mcp_servers,
     )
     from aidw_core.knowledge.commands import (
         ANSWERED_FILE_RE, ANSWERED_GROUP_RE, CHECKLIST_CANDIDATE_RE, DECISIONS_RE, EFFORT_DEV_START,
@@ -68,11 +65,10 @@ else:
     )
     from aidw_core.knowledge.markdown import cell, kb_frontmatter, kb_key, kb_norm, md_section, md_table, seconds
     from aidw_core.execution.metrics import (
-        API_PRICES, NO_STEP, ORCH_COLS, ORCH_METRICS, STEP_COLS, api_cost, append_metrics, claude_limits,
-        codex_limits, codex_subagent_usage, fmt_window, record, record_orchestrator, recorded_by_mod,
+        API_PRICES, NO_STEP, ORCH_COLS, ORCH_METRICS, STEP_COLS, api_cost, append_metrics, record, record_orchestrator, recorded_by_mod,
     )
     from aidw_core.installation.migration import (
-        Migration, SKILL_LIST_RE, migrate_all, migrate_codex, migrate_command, migrate_config,
+        Migration, SKILL_LIST_RE, is_aidw_hook_group, migrate_all, migrate_codex, migrate_command, remove_codex_hooks, migrate_config,
         migrate_context, migrate_demand, migrate_metrics, migrate_references, replace_quoted,
         replace_skill_names,
     )
@@ -89,21 +85,17 @@ else:
         CLAUDE_SETTINGS,
         CLAUDE_SKILLS,
         CLAUDE_SUBAGENTS,
-        CODEX_AGENTS_HOME,
         CODEX_CONFIG,
-        CODEX_GLOBAL_RULES,
         CODEX_HOME,
         CODEX_HOOKS_FILE,
         CODEX_PROFILE,
         CODEX_RULES,
         CODEX_SKILLS,
-        CODEX_SKILLS_HOME,
         CODEX_SUBAGENTS,
         CONFIG_FILE,
         CONFIG_STATE_FILE,
         CONTEXTS_DIR,
         DEFAULT_WORKTREE_ROOT,
-        GEMINI_EXT_DIR,
         GEMINI_HOME,
         GEN_AGENTS_DIR,
         GEN_DIR,
@@ -138,10 +130,7 @@ else:
         ARTIFACT_PREFIXES,
         BUILD_PRUNE_DIRS,
         CLOSED_STATUS,
-        CODEX_MULTI_AGENT_HINT,
-        CODEX_NO_IMPLICIT,
         CODEX_NS,
-        CODEX_SUBAGENT_GUARD,
         COMPLEXITY_LEVELS,
         COMPLEXITY_ORDER,
         DEFAULT_AGENTS,
@@ -188,7 +177,6 @@ else:
         RESERVED_NAMES,
         ROUTER_RULES,
         ROUTES_FILE_NAME,
-        RUN_PROFILE,
         SESSION_ENV,
         SLUG_RE,
         T3_CAPS_FILE_NAME,
@@ -202,22 +190,17 @@ else:
     )
     from aidw_core.infra.process import run
     from aidw_core.infra.prompts import ask, choose, confirm, normalize_dir, split_answer
-    from aidw_core.execution.providers import (
-        ADAPTERS, build_claude_cmd, build_codex_cmd, build_gemini_cmd, codex_git_env, codex_role_overrides,
-        debug_dump, delegate, final_json, parse_claude_output, parse_codex_output, parse_gemini_output,
-        run_claude, run_codex, run_gemini,
-    )
     from aidw_core.workspace.registry import load_registry, save_registry
     from aidw_core.installation.render import (
         build_context_rules, GEN_REF_DIR, Templater, agent_tool_policy, aidw_command, aidw_skill, apply, build, build_plugin,
         check_external_steps, check_votes, check_workflows, claude_agent_entry, host_commands,
-        codex_mcp_table, cross_provider_delegation_section, delegation_section, diff_mode, effort_table,
+        delegation_section, t3_delegation_section, diff_mode, effort_table,
         entry_commands, expand_git_ask, explore_line, final_message_reminder, guard_skill,
-        headless_delegation_section, is_admin_skill, language_lines, list_skill, mcp_agent_section,
+        is_admin_skill, language_lines, list_skill, mcp_agent_section,
         mcp_for_role, mcp_orchestrator_section, merge_list, mode_file, mode_rows, mode_source,
         orchestrator_reference_section, orchestrator_references, previous_runtime, record_hint,
         reference_section, remove_generated, remove_mcp_json_entries, remove_project_mode, render_agent,
-        render_claude_subagent, render_codex_role, render_mode, render_orchestrator_common, resolve_mcp,
+        render_claude_subagent, render_mode, render_orchestrator_common, resolve_mcp,
         runtime_lines, sha, shipped_skills, skill_modes, skills_section, suggest_mode, sync_claude_settings,
         sync_generated_dir, sync_runtime, sync_skill_links, systems_section, t3_demand_steps, team_section,
         variant_cells, workflow_files, workflows_section, write_if_changed, write_runtime,
@@ -238,7 +221,7 @@ else:
     )
     from aidw_core.routing.policy import compute_route
     from aidw_core.installation.setup import (
-        EXECUTION_PROFILE_HELP, ask_agent_names, ask_context, ask_execution, ask_language, ask_new_context,
+        ask_agent_names, ask_context, ask_language, ask_new_context,
         ask_project_dirs, installed_providers, wizard,
     )
     from aidw_core.cli.status import demand_worktrees, open_command, status_command, status_data

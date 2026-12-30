@@ -1,5 +1,4 @@
 import json
-import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -159,7 +158,6 @@ class ProviderStateTest(unittest.TestCase):
         self.assertEqual(provider_state.read_state(), (("codex",), ""))
         for functions, expected in (({"nope": "codex"}, "unknown function"),
                                     ({"code": "nope"}, "invalid provider"),
-                                    ({"second_opinion": "claude"}, "invalid provider"),
                                     ({"code": []}, "invalid provider"),
                                     ([], "functions")):
             with self.subTest(functions=functions):
@@ -194,17 +192,13 @@ class ProviderStateTest(unittest.TestCase):
         self.assertEqual(self.writes[-1], (path, {"active": ["opencode", "codex"],
                                                   "functions": {"code": "codex"}}))
         self.assertNotIn(legacy, self.fs.files)
-        self.assertEqual(provider_state.assign_function("second_opinion", "none"), "")
-        self.assertEqual(self.writes[-1][1], {"active": ["opencode", "codex"],
-                                              "functions": {"code": "codex", "second_opinion": "none"}})
         self.assertEqual(provider_state.assign_function("code", "claude"), "")
-        self.assertEqual(self.writes[-1][1], {"active": ["opencode", "codex"],
-                                              "functions": {"code": "claude", "second_opinion": "none"}})
+        self.assertEqual(self.writes[-1][1], {"active": ["opencode", "codex"], "functions": {"code": "claude"}})
         writes = list(self.writes)
         invalid = provider_state.assign_function("code", "antigravity")
         self.assertIn("valid: claude, opencode, codex", invalid)
         unknown = provider_state.assign_function("nope", "codex")
-        self.assertIn("valid: explore, code, docs, tests, research, second_opinion", unknown)
+        self.assertIn("valid: explore, code, docs, tests, research", unknown)
         self.assertEqual(self.writes, writes, "an invalid choice writes nothing")
 
     def test_models_state_validates_and_survives_other_changes(self):
@@ -261,44 +255,6 @@ class ProviderStateTest(unittest.TestCase):
         visible = provider_state.active_functions(None)
         self.assertEqual(visible[1], "")
         self.assertEqual(visible[0]["code"], "codex")
-
-    def test_check_ready_missing_cli_and_login(self):
-        for name, cli in (("opencode", "opencode"), ("codex", "codex"), ("antigravity", "agy")):
-            with self.subTest(name=name):
-                with patch.object(provider_state.shutil, "which", return_value=None), \
-                        patch.object(provider_state.subprocess, "run") as run:
-                    self.assertEqual(provider_state.check_ready(name),
-                                     f"not installed: {cli} not found in PATH")
-                    run.assert_not_called()
-        with patch.object(provider_state.shutil, "which", return_value="/bin/codex"), \
-                patch.object(provider_state.subprocess, "run",
-                             return_value=subprocess.CompletedProcess([], 1, stdout="raw secret", stderr="")) as run:
-            reason = provider_state.check_ready("codex")
-        self.assertIn("login", reason)
-        self.assertNotIn("raw secret", reason)
-        self.assertEqual(run.call_args.args[0], ["/bin/codex", "login", "status"])
-        self.assertEqual(run.call_args.kwargs["timeout"], 25)
-        with patch.object(provider_state.shutil, "which", return_value="/bin/codex"), \
-                patch.object(provider_state.subprocess, "run",
-                             return_value=subprocess.CompletedProcess([], 0, stdout="", stderr="")):
-            self.assertEqual(provider_state.check_ready("codex"), "")
-        with patch.object(provider_state.shutil, "which", return_value="/bin/agy"), \
-                patch.object(provider_state.subprocess, "run",
-                             return_value=subprocess.CompletedProcess([], 0, stdout="gemini-4-neon\n", stderr="")):
-            self.assertEqual(provider_state.check_ready("antigravity"), "")
-        with patch.object(provider_state.shutil, "which", return_value="/bin/agy"), \
-                patch.object(provider_state.subprocess, "run",
-                             return_value=subprocess.CompletedProcess([], 0, stdout="claude-opus", stderr="")):
-            reason = provider_state.check_ready("antigravity")
-        self.assertIn("not logged in", reason)
-        self.assertNotIn("claude-opus", reason)
-        with patch.object(provider_state.shutil, "which", return_value="/bin/opencode"), \
-                patch("aidw_core.execution.opencode.cli_flash", return_value={"available": True}):
-            self.assertEqual(provider_state.check_ready("opencode"), "")
-        with patch.object(provider_state.shutil, "which", return_value="/bin/opencode"), \
-                patch("aidw_core.execution.opencode.cli_flash",
-                      return_value={"available": False, "reason": "opencode models failed"}):
-            self.assertEqual(provider_state.check_ready("opencode"), "opencode models failed")
 
 
 if __name__ == "__main__":

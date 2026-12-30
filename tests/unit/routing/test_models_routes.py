@@ -52,32 +52,6 @@ CODEX_INFO = {
     "families": CODEX_FAMILIES,
 }
 
-GEMINI_INFO = {
-    "available": True, "reason": "", "t3_provider": "antigravity", "effort_option": "thought_level",
-    "tiers": {
-        "fast": {**_model("hydrogen", "gemini-4-hydrogen", ("low", "medium", "high", "xhigh")),
-                 "effort_ids": {"medium": "gemini-4-hydrogen-medium"}},
-        "mid": {**_model("neon", "gemini-4-neon", ("low", "medium", "high", "xhigh")),
-                "effort_ids": {"medium": "gemini-4-neon-medium", "high": "gemini-4-neon-high"}},
-        "top": {**_model("carbon", "gemini-4-carbon", ("low", "medium", "high", "xhigh")),
-                "effort_ids": {"high": "gemini-4-carbon-high"}},
-    },
-    "implementation_models": [
-        {"slug": "gemini-helium", "efforts": ["low", "medium", "high", "xhigh"]},
-    ],
-    "families": [
-        {"family": "carbon", "label": "Carbon", "name": "Carbon", "model_id": "gemini-4-carbon",
-         "efforts": ["low", "medium", "high", "xhigh"]},
-        {"family": "neon", "label": "Neon", "name": "Neon", "model_id": "gemini-4-neon",
-         "efforts": ["low", "medium", "high", "xhigh"],
-         "effort_ids": {"medium": "gemini-4-neon-medium", "high": "gemini-4-neon-high"}},
-        {"family": "hydrogen", "label": "Hydrogen", "name": "Hydrogen", "model_id": "gemini-4-hydrogen",
-         "efforts": ["low", "medium", "high", "xhigh"]},
-        {"family": "helium", "label": "Helium", "name": "Helium", "model_id": "gemini-helium",
-         "efforts": ["low", "medium", "high", "xhigh"]},
-    ],
-}
-
 OPENCODE_INFO = {
     "available": True, "reason": "", "t3_provider": "opencode", "effort_option": "variant",
     "tiers": {"fast": {**_model("deepseek-flash", "opencode-go/deepseek-v4.1-flash", ("high", "max")),
@@ -128,68 +102,6 @@ def _caps_info(provider: str, effort_option: str, t3_provider: str) -> dict:
     }
 
 
-class CodexAntigravityPolicyTest(unittest.TestCase):
-    def test_all_combinations_use_own_models_and_never_top(self) -> None:
-        roles = ("planner", "explorer", "researcher", "coder", "reviewer", "qa", "documenter")
-        qa_tasks = ("plan", "manual", "data", "automated")
-        files_by_level = {"light": 1, "standard": 3, "complex": 8}
-        for host, chat, info in (("codex", "codex", CODEX_INFO), ("antigravity", "gemini", GEMINI_INFO),
-                                 ("gemini", "gemini", GEMINI_INFO)):
-            for role in roles:
-                for qa_task in qa_tasks:
-                    for level, files in files_by_level.items():
-                        for raise_kind in ("", "up"):
-                            if raise_kind and level == "complex":
-                                continue
-                            ctx = {"files": files, "systems": 1, "signals": []}
-                            extra = {}
-                            effective_level = level
-                            if raise_kind:
-                                expected_raise = "standard" if level == "light" else "complex"
-                                effective_level = expected_raise
-                                extra = {"raise_to": expected_raise, "reason": "edge cases"}
-                            with self.subTest(host=host, role=role, qa_task=qa_task, level=level, raised=bool(extra)):
-                                route = evaluate_route(
-                                    cfg={}, routing={}, role=role, host=host, chat_provider=chat,
-                                    ctx_signals=ctx, qa_task=qa_task, provider_info=info, **extra)
-                                self.assertTrue(route.get("ok"), route)
-                                inline = role in ("planner", "reviewer") or (
-                                    role == "qa" and qa_task in ("plan", "manual"))
-                                if inline:
-                                    self.assertEqual(route["method"], "inline")
-                                    self.assertEqual(route["provider"], chat)
-                                    continue
-                                self.assertEqual(route["method"], "native")
-                                self.assertEqual(route["provider"], chat)
-                                self.assertNotEqual(route["provider"], "opencode")
-                                self.assertNotEqual(route["tier"], "top")
-                                self.assertNotIn("sol", route["model_id"])
-                                self.assertNotIn("astra", route["model_id"])
-                                self.assertNotIn("carbon", route["model_id"])
-                                if role == "coder":
-                                    expected = {
-                                        "light": ("fast", "medium"),
-                                        "standard": ("mid", "high"),
-                                        "complex": ("mid", "xhigh"),
-                                    }[effective_level]
-                                    self.assertEqual((route["tier"], route["effort"]), expected)
-                                    if host == "antigravity":
-                                        self.assertEqual(route["model_id"], "gemini-helium")
-
-    def test_codex_and_antigravity_refuse_deepseek_workers_and_second_opinion(self) -> None:
-        for host, chat in (("codex", "codex"), ("antigravity", "gemini")):
-            with self.subTest(host=host):
-                route = evaluate_route(cfg={"execution": {"workers": "deepseek"}}, routing={},
-                                       role="coder", host=host, chat_provider=chat,
-                                       ctx_signals={"files": 3, "systems": 1, "signals": []})
-                self.assertFalse(route["ok"])
-                self.assertIn("own models", route["error"])
-                second = evaluate_route(cfg={}, routing={}, role="reviewer", host=host, chat_provider=chat,
-                                        ctx_signals={}, second_opinion=True)
-                self.assertFalse(second["ok"])
-                self.assertIn("only for Claude Code", second["error"])
-
-
 class ChosenModelTest(unittest.TestCase):
     def route(self, *, cfg, role, host="claude-code", chat="claude", info, qa_task="plan",
               worker_failures=0, capabilities=None):
@@ -197,7 +109,7 @@ class ChosenModelTest(unittest.TestCase):
                               ctx_signals={"files": 3, "systems": 1, "signals": []}, qa_task=qa_task,
                               provider_info=info, worker_failures=worker_failures, capabilities=capabilities)
 
-    def test_claude_native_family_and_research_choice_keeps_top(self) -> None:
+    def test_claude_native_family_choice(self) -> None:
         cfg = {"execution": {"active": (), "functions": {"code": "claude"},
                              "models": {"code": {"claude": "haiku"}}}}
         chosen = self.route(cfg=cfg, role="coder", info=CLAUDE_INFO)
@@ -209,41 +121,6 @@ class ChosenModelTest(unittest.TestCase):
         self.assertNotIn("chosen_model", plain)
         self.assertEqual((plain["model"], plain["model_id"], plain["effort"]), ("sonnet", "sonnet", "high"))
 
-        complex_ctx = {"files": 8, "systems": 1, "signals": []}
-        research_cfg = {"execution": {"active": ("opencode",), "functions": {"research": "claude"},
-                                      "models": {"research": {"claude": "opus"}}}}
-        research = evaluate_route(cfg=research_cfg, routing={}, role="researcher", host="claude-code",
-                                  chat_provider="claude", ctx_signals=complex_ctx, provider_info=CLAUDE_INFO)
-        self.assertTrue(research["ok"], research)
-        self.assertEqual((research["model"], research["tier"], research["chosen_model"]),
-                         ("opus", "top", True))
-        capped = evaluate_route(cfg={"execution": {"active": ("opencode",)}}, routing={}, role="researcher",
-                                host="claude-code", chat_provider="claude", ctx_signals=complex_ctx,
-                                provider_info=CLAUDE_INFO)
-        self.assertEqual((capped["model"], capped["tier"]), ("sonnet", "mid"))
-
-    def test_codex_antigravity_and_opencode_choices(self) -> None:
-        codex = self.route(cfg={"execution": {"active": ("codex",), "functions": {"code": "codex"},
-                                               "models": {"code": {"codex": "astra"}}}},
-                           role="coder", info=CODEX_INFO)
-        self.assertTrue(codex["ok"], codex)
-        self.assertEqual((codex["provider"], codex["method"], codex["model_id"], codex["effort"],
-                          codex["chosen_model"]),
-                         ("codex", "cli", "gpt-6.3-astra", "high", True))
-        ag = self.route(cfg={"execution": {"active": ("antigravity",), "functions": {"explore": "antigravity"},
-                                             "models": {"explore": {"antigravity": "neon"}}}},
-                        role="explorer", info=GEMINI_INFO)
-        self.assertTrue(ag["ok"], ag)
-        self.assertEqual((ag["provider"], ag["method"], ag["model_id"], ag["effort"], ag["chosen_model"]),
-                         ("antigravity", "cli", "gemini-4-neon-medium", "medium", True))
-        oc = self.route(cfg={"execution": {"active": ("opencode",),
-                                             "models": {"code": {"opencode": "kimi-pro-fast"}}}},
-                        role="coder", info=_opencode_info(["low", "high", "max"]))
-        self.assertTrue(oc["ok"], oc)
-        self.assertEqual((oc["provider"], oc["method"], oc["model_id"], oc["effort"], oc["variant"],
-                          oc["chosen_model"]),
-                         ("opencode", "cli", "opencode-go/kimi-k3.1-pro-fast", "high", "high", True))
-
     def test_missing_family_stops_with_reason_and_command(self) -> None:
         gone = _opencode_info([])
         gone["families"] = [{"family": "other", "label": "Other", "name": "Other",
@@ -251,7 +128,7 @@ class ChosenModelTest(unittest.TestCase):
         gone["reason"] = "catalog refreshed"
         route = self.route(cfg={"execution": {"active": ("opencode",),
                                               "models": {"code": {"opencode": "kimi-pro-fast"}}}},
-                           role="coder", info=gone)
+                           role="coder", info=gone, host="t3-code", capabilities=CAPS)
         self.assertFalse(route["ok"])
         self.assertIn("kimi-pro-fast", route["error"])
         self.assertIn("catalog refreshed", route["error"])
@@ -267,10 +144,11 @@ class ChosenModelTest(unittest.TestCase):
                 ([], "", "", False)):
             with self.subTest(efforts=efforts):
                 info = _opencode_info(efforts)
-                first = self.route(cfg=cfg, role="coder", info=info)
+                first = self.route(cfg=cfg, role="coder", info=info, host="t3-code", capabilities=CAPS)
                 self.assertTrue(first["ok"], first)
                 self.assertEqual((first["effort"], first["chosen_model"]), (expected, True))
-                failed = self.route(cfg=cfg, role="coder", info=info, worker_failures=2)
+                failed = self.route(cfg=cfg, role="coder", info=info, host="t3-code", capabilities=CAPS,
+                                    worker_failures=2)
                 self.assertTrue(failed["ok"], failed)
                 self.assertEqual((failed["effort"], failed["escalated"]), (after_failures, escalated))
                 for warning in failed["warnings"]:
@@ -279,7 +157,8 @@ class ChosenModelTest(unittest.TestCase):
                         self.assertIn("Kimi Pro Fast", warning)
 
         no_max = _opencode_info(["low", "high"])
-        stay = self.route(cfg=cfg, role="coder", info=no_max, worker_failures=2)
+        stay = self.route(cfg=cfg, role="coder", info=no_max, host="t3-code", capabilities=CAPS,
+                          worker_failures=2)
         self.assertEqual((stay["effort"], stay["escalated"]), ("high", False))
         self.assertTrue(any("Kimi Pro Fast" in warning and "staying on High" in warning
                             for warning in stay["warnings"]), stay["warnings"])
@@ -379,9 +258,6 @@ class T3FunctionsTest(unittest.TestCase):
         self.assertFalse(no_caps["ok"])
         self.assertIn("opencode", no_caps["error"])
         self.assertIn("capabilities", no_caps["error"])
-        second = self.t3(role="reviewer", second_opinion=True, info=OPENCODE_INFO)
-        self.assertFalse(second["ok"])
-        self.assertIn("only for Claude Code", second["error"])
 
 
 if __name__ == "__main__":

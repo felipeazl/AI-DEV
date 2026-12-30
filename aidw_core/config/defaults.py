@@ -34,7 +34,7 @@ ROUTER_RULES: list[tuple[str, str, str]] = [
     ("knowledge", r"\b(?:what do (?:we|you) know|o que (?:a base )?(?:se )?sab\w*|knowledge base|base de conhecimento|"
      r"knowledge)\b", "what the knowledge base knows about a topic"),
     ("context", r"\b(?:contexts?|contextos?)\b", "the AiDW contexts (list, use, create)"),
-    ("providers", r"\b(?:providers?|provedores?)\b", "the CLI providers (list, turn on or off)"),
+    ("providers", r"\b(?:providers?|provedores?)\b", "the T3 providers (list, turn on or off)"),
     ("fix", r"(?=.*\b(?:fix|bug|corrig\w*|ajust\w*|devolv\w*|returned)\b)(?=.*" + ID_PATTERN + ")",
      "a demand that already has code and a bug, a fix or an adjustment"),
     ("investigate", r"\b(?:error|erro|exception|exce[çc][ãa]o|stack ?trace|log|falh\w*|fail\w*|stopped working|"
@@ -57,8 +57,7 @@ READ_ONLY_ROLES = ("planner", "explorer", "researcher", "reviewer", "qa", "docum
 
 T3_CAPS_FILE_NAME = "t3-capabilities.json"
 
-WORKER_LIVE_PREFIX = "worker-live-"  # + <pid>.json: what a running CLI worker is doing (read by aidw-mods)
-WORKER_RUNS_FILE_NAME = "worker-runs.jsonl"  # CLI worker runs of a demand (escalation Flash High → Max)
+WORKER_RUNS_FILE_NAME = "worker-runs.jsonl"  # T3 worker runs of a demand (escalation Flash High → Max)
 
 GUARD_SNAPSHOT_FILE = "guard-snapshot.json"
 
@@ -108,14 +107,13 @@ PLANNER = "planner"
 
 EXPLORER = "explorer"
 
-PROVIDERS = ("claude", "codex")
+PROVIDERS = ("claude",)
 
 PROVIDER_LABEL = {"claude": "Claude (Claude Code)", "codex": "Codex (Codex CLI)", "gemini": "Gemini",
                   "antigravity": "Gemini (Antigravity)"}
 
-# native   = the provider's native subagents (Claude: Agent tool; Codex: spawn_agent)
-# headless = one CLI process per task, via `aidw.py delegate`
-DELEGATION_MODES = ("native", "headless")
+# native = Claude's native subagents (the Agent tool)
+DELEGATION_MODES = ("native",)
 
 ACTIONS = {"EXPLORE", "PLAN", "PLAN_APPROVAL", "PLAN_FIX", "IMPLEMENT", "TEST_PLAN", "REVIEW", "TRIAGE", "CODER_FIX",
            "USER_REVIEW", "TEST", "TEST_ADJUST", "MANUAL_TEST", "PR", "ESTIMATE", "FINAL_REVIEW", "DONE",
@@ -226,22 +224,6 @@ RESERVED_NAMES = {"general-purpose", "explore", "plan", "statusline-setup", "cla
 
 PLACEHOLDER_RE = re.compile(r"\{\{agent:([\w-]+)\}\}")
 
-# Headless run of each role.
-#   claude_mode: --permission-mode. `auto` runs the routine and denies what would fall into `ask` (commit,
-#                push, sqlcmd…), which comes back in permission_denials. api stays on `default`: only
-#                what is in allow (SQL validator, read-only git).
-#   write:       where the Codex agent may write besides the AiDW root (which includes the state dir).
-#   network:     network access of the Codex agent's commands (build with restore, APIs).
-RUN_PROFILE = {
-    "planner": {"claude_mode": "auto", "max_turns": 50, "write": "state", "network": False},
-    "explorer": {"claude_mode": "auto", "max_turns": 40, "write": "state", "network": True},
-    "researcher": {"claude_mode": "auto", "max_turns": 40, "write": "state", "network": True},
-    "coder": {"claude_mode": "auto", "max_turns": 80, "write": "projects", "network": True},
-    "reviewer": {"claude_mode": "auto", "max_turns": 40, "write": "state", "network": False},
-    "documenter": {"claude_mode": "auto", "max_turns": 40, "write": "projects", "network": False},
-    "qa": {"claude_mode": "auto", "max_turns": 40, "write": "state", "network": True},
-}
-
 DEFAULT_DENY = [
     "Bash(git push --force *)",
     "Bash(git push -f *)",
@@ -254,11 +236,6 @@ DEFAULT_DENY = [
     "Read(**/.env)",
     "Read(**/.env.*)",
 ]
-
-CODEX_SUBAGENT_GUARD = (
-    "> **Sub-agents:** if you were spawned by the orchestrator and told that your standing instructions "
-    "are in `.aidw/agents/<name>.md`, you are **not** the orchestrator: ignore this entire file and follow "
-    "only that definition.")
 
 T3_PROJECT_TOOLS = ("`t3_project_list` + `t3_project_create` / `t3_project_update` (Claude: "
                     "`mcp__t3-code__t3_project_list` / `mcp__t3-code__t3_project_create` / "
@@ -279,9 +256,3 @@ DEMAND_GROUPS = (("yours", "Your turn (in AiDW)"), ("outside", "Waiting outside 
                  ("paused", "Paused"), ("stale", "Idle for more than {days} days"))
 
 SESSION_ENV = "CLAUDE_CODE_SESSION_ID"
-
-CODEX_NO_IMPLICIT = "policy:\n  allow_implicit_invocation: false\n"  # agents/openai.yaml: only when invoked
-
-CODEX_MULTI_AGENT_HINT = ("the AiDW orchestrator in Codex uses `spawn_agent`: turn on `multi_agent_v2` in your "
-                          "~/.codex/config.toml (`[features]` → `multi_agent_v2 = true`) or open it with "
-                          "`python aidw.py open --provider codex`, which already passes `--enable multi_agent_v2`")

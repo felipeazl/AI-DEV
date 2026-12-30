@@ -76,7 +76,7 @@ class ArchitectureTest(unittest.TestCase):
         module_help = module_help.replace("usage: aidw.py", "usage: aidw", 1)
         self.assertEqual(script_help.split(), module_help.split())
         commands = ("setup configure apply install uninstall open status worktree t3 context demand "
-                    "session kb project doctor host guard models route migrate delegate record workers providers").split()
+                    "session kb project doctor host guard models route migrate record providers").split()
         for command in commands:
             self.assertIn(f"    {command} ", results[0].stdout)
 
@@ -109,7 +109,7 @@ class ArchitectureTest(unittest.TestCase):
             (base / "one").mkdir()
             (base / "two").mkdir()
             first = make_sandbox(base / "one", "claude", "native", "")
-            second = make_sandbox(base / "two", "codex", "native", "")
+            second = make_sandbox(base / "two", "claude", "native", "exemplo")
             with patch.object(sys, "path", [str(REPO), *sys.path]):
                 a, b = load_aidw(first), load_aidw(second)
             self.assertEqual(a.ROOT, first.resolve())
@@ -118,8 +118,8 @@ class ArchitectureTest(unittest.TestCase):
             self.assertEqual(b.GEN_REF_DIR, second.resolve() / ".aidw" / "reference")
             for entry, root in ((a, first), (b, second)):
                 self.assertTrue(Path(entry.apply.__globals__["__file__"]).resolve().is_relative_to(root.resolve()))
-            self.assertEqual(a.load_config()["provider"]["name"], "claude")
-            self.assertEqual(b.load_config()["provider"]["name"], "codex")
+            self.assertEqual(a.load_config()["context"]["active"], "")
+            self.assertEqual(b.load_config()["context"]["active"], "exemplo")
 
 
     def test_production_dependencies_are_acyclic(self):
@@ -157,7 +157,7 @@ class ArchitectureTest(unittest.TestCase):
     def test_installers_are_independent(self):
         graph = dependency_graph(production_paths())
         facade = "aidw_core.installation.install"
-        providers = {f"{facade}_{name}" for name in ("claude", "codex", "gemini")}
+        providers = {f"{facade}_{name}" for name in ("claude",)}
         for name in providers | {facade + "_manifest"}:
             with self.subTest(module=name):
                 self.assertFalse(graph[name] & (providers | {facade}))

@@ -9,7 +9,7 @@ from aidw_core.config.defaults import (
     ACTIONS, EXTERNAL_BEFORE, EXTERNAL_STEP_RE, PLACEHOLDER_RE, PROVIDER_LABEL,
 )
 from aidw_core.config.paths import ROOT, SKILLS_DIR, WORKFLOWS_DIR
-from aidw_core.config.base import context_language, language_label, prompt_host, ui_language
+from aidw_core.config.base import context_language, language_label, ui_language
 from aidw_core.config.context_data import (
     context_external_steps, environment_lines, expand_vars, path_vars, project_dirs, read_frontmatter,
     session_dirs, state_dir,
@@ -45,17 +45,10 @@ class Templater:
                 f"{self.render(read_frontmatter(path)[1].strip(), path)}")
 
 
-# Codex writes its reports through the shell, and Windows PowerShell's default encoding breaks the accents.
-CODEX_ENCODING_LINE = (
-    "- Files are UTF-8. In PowerShell, write with `[IO.File]::WriteAllText('<absolute path>', $text)` and read with "
-    "`Get-Content -Encoding utf8`; never write with `>`, `Out-File` or a `Set-Content` without `-Encoding utf8`.")
-
-
 def runtime_lines(cfg: dict, ctx: dict | None, orchestrator: bool = False) -> list[str]:
-    return [f"- Provider: **{PROVIDER_LABEL[prompt_host(cfg)]}** — every agent runs on it",
+    return [f"- Provider: **{PROVIDER_LABEL[cfg['provider']['name']]}** — every agent runs on it",
             *context_runtime_lines(cfg, ctx, orchestrator),
             f"- AiDW root: `{ROOT.as_posix()}`",
-            *([CODEX_ENCODING_LINE] if prompt_host(cfg) == "codex" else []),
             *language_lines(cfg, ctx, orchestrator)]
 
 
@@ -72,7 +65,7 @@ def context_runtime_lines(cfg: dict, ctx: dict | None, orchestrator: bool = Fals
            f"`{aidw_command(True)} kb show <system|note>` prints a note with its links and backlinks; "
            f"`{aidw_command(True)} kb search <words>` finds notes"] if kb_dir(ctx) else []),
         *environment_lines(ctx),
-        *([] if not orchestrator or prompt_host(cfg) != "claude" else
+        *([] if not orchestrator else
           ["- Session folders (add them to the session in the desktop app, *Workspace*): "
            + ", ".join(f"`{d.as_posix()}`" for d in session_dirs(ctx))]),
     ]
@@ -207,16 +200,14 @@ def reference_section(ctx: dict | None, role: str) -> str:
     return "\n".join(rows)
 
 
-def skills_section(names: list[str], skills: dict[str, Path], provider: str,
+def skills_section(names: list[str], skills: dict[str, Path],
                    preload: list[str] | None = None, ns: str = "", rules_dir: Path | None = None) -> str:
     """`rules_dir`: the context's package (neutral plugin), where its own skills are; they are read by path there."""
     if not names:
         return ""
     preload = preload or []
     how = ("Invoke one with the `Skill` tool when the step needs it; those marked *loaded* are already "
-           "in your context — do not invoke them again." if provider == "claude" else
-           ("Codex" if provider == "codex" else "Antigravity") +
-           " may list them as skills; if not, read the `SKILL.md` below and follow it.")
+           "in your context — do not invoke them again.")
     rows = ["## Skills", "", f"Procedures you use in your process. {how}", ""]
     for n in names:
         if n in skills and rules_dir and SKILLS_DIR not in skills[n].parents:

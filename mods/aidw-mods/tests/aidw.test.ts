@@ -5,14 +5,11 @@ import {
   agentsShown,
   compact,
   demandSetId,
-  hoverUsageFrom,
   labelFor,
   parseDelegation,
   parseDelegations,
-  parseLive,
   parseMetrics,
   parseOrchestrator,
-  parseProviders,
   parseState,
   parseWorkerFailures,
   providerName,
@@ -23,10 +20,6 @@ import { setLang } from '../hooks/i18n'
 
 // These tests keep the old Portuguese UI strings and artifacts (compatibility); the English ones are in i18n.test.ts.
 setLang('pt-BR')
-
-const providerRow = (name: string, label: string, over: Record<string, unknown> = {}) =>
-  ({ name, label, active: false, state: 'off', reason: '', ...over })
-const providersJson = (providers: unknown[], error = '') => JSON.stringify({ providers, error })
 
 describe('métricas do orquestrador', () => {
   test('soma as sessões do orchestrator-metrics.md', async () => {
@@ -187,22 +180,6 @@ test('agentSpec: o modelo e o effort vêm da variante e do agente base', () => {
   expect(agentSpec('general-purpose', agents)).toEqual({ display: 'general-purpose', model: '', effort: '' })
 })
 
-test('parseLive: esconde segredo antes de cortar; arquivo inválido ou parado não vira card', () => {
-  const file = (over: object) => JSON.stringify({ agent: 'qa', started_ms: 1, beat_ms: 1_000, tokens: 0, ...over })
-  const clean = (s: string) => s.replace(/SEGREDO\w+/, '***')
-  const a = parseLive('worker-live-1.json', file({ action: { kind: 'shell', target: `curl ${'x'.repeat(38)} SEGREDO123456 fim` } }), 2_000, clean)
-  expect(a?.action).not.toContain('SEGREDO')
-  expect(a?.tokens).toBeUndefined()
-  expect(a?.provider).toBe('opencode')
-  expect(parseLive('w', '{', 2_000, clean)).toBeNull()
-  expect(parseLive('w', 'null', 2_000, clean)).toBeNull()
-  expect(parseLive('w', file({}), 40_000, clean)).toBeNull()
-  const codex = parseLive('w', file({ provider: 'codex', model_id: 'gpt-6.2-sol', effort: 'high' }), 2_000, clean)
-  expect([codex?.provider, codex?.model]).toEqual(['codex', 'GPT-6.2 Sol'])
-  const google = parseLive('w', file({ provider: 'gemini', model_id: 'gemini-4-neon-medium', effort: 'medium' }), 2_000, clean)
-  expect([google?.provider, google?.model, google?.effort]).toEqual(['antigravity', 'Gemini 4 Neon', 'medium'])
-})
-
 test('parseWorkerFailures: só quem falhou, por entrega; quem recuperou fica com 0', () => {
   const run = (o: object) => JSON.stringify({ agent: 'Dev', model_id: 'm', limit: 2, ...o })
   const list = parseWorkerFailures([
@@ -235,135 +212,4 @@ test('workerModel: nomes legíveis de Codex e Google, sem repetir o effort', () 
   expect(workerModel('outro-id')).toBe('outro-id')
   expect(providerName('gemini')).toBe('antigravity')
   expect(providerName(undefined)).toBe('opencode')
-})
-
-test('parseProviders: provedores, funções e cotas', () => {
-  const functions = [
-    { name: 'explore', provider: 'opencode', options: ['claude', 'opencode', 'codex', 'antigravity'] },
-    { name: 'second_opinion', provider: 'codex', options: ['none', 'codex', 'antigravity'] },
-  ]
-  const answer = parseProviders(JSON.stringify({
-    providers: [
-      providerRow('claude', 'Claude', { active: true, state: 'on' }),
-      providerRow('opencode', 'OpenCode', {
-        active: true, state: 'on',
-        usage: {
-          plan: 'plus',
-          windows: { '5h': { percent: 12, resetsAt: '2026-12-26T17:30:40Z' }, '7d': { percent: 40 } },
-          error: '',
-          tokens: { today: { tokens: 100, calls: 2 }, week: { tokens: 900, calls: 9 } },
-        },
-      }),
-    ],
-    functions,
-    error: '',
-  }))
-  expect(answer?.providers.map(p => p.name)).toEqual(['claude', 'opencode'])
-  expect(answer?.functions).toEqual(functions)
-  expect(answer?.providers[1]?.usage?.windows?.['5h']).toEqual({ percent: 12, resetsAt: '2026-12-26T17:30:40Z' })
-  expect(answer?.providers[1]?.usage?.windows?.['7d']).toEqual({ percent: 40, resetsAt: '' })
-  // absent functions: empty; invalid entries are dropped
-  expect(parseProviders(providersJson([providerRow('claude', 'Claude')]))?.functions).toEqual([])
-  const bad = parseProviders(JSON.stringify({
-    providers: [],
-    functions: [
-      { name: '', provider: 'codex', options: ['codex'] },
-      { name: 'code', provider: 'codex', options: 'x' },
-      { name: 'docs', provider: 'codex', options: [1] },
-      { name: 'ok', provider: 'codex', options: ['codex', 1] },
-    ],
-  }))
-  expect(bad?.functions).toEqual([{ name: 'ok', provider: 'codex', options: ['codex'] }])
-  expect(parseProviders('não é json')).toBeNull()
-})
-
-test('parseProviders: famílias, versão, modelos novos e modelo por função; resposta antiga omite os campos', () => {
-  const answer = parseProviders(JSON.stringify({
-    providers: [
-      providerRow('codex', 'Codex', {
-        families: [
-          { family: 'terra', label: 'Terra', model_id: 'gpt-6.1-terra' },
-          { family: 'astra', label: 'Astra', model_id: 'gpt-6.1-astra' },
-          { family: '', label: 'ignored', model_id: 'x' },
-        ],
-        version: { installed: '0.179.0', latest: '0.180.0', state: 'available', message: '', at: '2026-12-26T22:40:00' },
-        new_models: ['gpt-6.2-terra', 1, ' gpt-6.2-sol '],
-      }),
-      providerRow('antigravity', 'Antigravity', { families: [], version: null, new_models: [] }),
-    ],
-    functions: [
-      { name: 'code', provider: 'codex', options: ['codex'], model: 'terra' },
-      { name: 'docs', provider: 'codex', options: ['codex'], model: '' },
-      { name: 'old', provider: 'codex', options: ['codex'] },
-    ],
-    error: '',
-  }))
-  expect(answer?.providers[0]?.families).toEqual([
-    { family: 'terra', label: 'Terra', model_id: 'gpt-6.1-terra' },
-    { family: 'astra', label: 'Astra', model_id: 'gpt-6.1-astra' },
-  ])
-  expect(answer?.providers[0]?.version).toEqual({
-    installed: '0.179.0', latest: '0.180.0', state: 'available', message: '', at: '2026-12-26T22:40:00',
-  })
-  expect(answer?.providers[0]?.new_models).toEqual(['gpt-6.2-terra', 'gpt-6.2-sol'])
-  expect(answer?.providers[1]?.name).toBe('antigravity')
-  expect(answer?.functions).toEqual([
-    { name: 'code', provider: 'codex', options: ['codex'], model: 'terra' },
-    { name: 'docs', provider: 'codex', options: ['codex'], model: 'auto' },
-    { name: 'old', provider: 'codex', options: ['codex'] },
-  ])
-  expect(answer?.providers[1]?.families).toEqual([])
-  expect(answer?.providers[1]?.version).toBeNull()
-  expect(answer?.providers[1]?.new_models).toEqual([])
-  // old AiDW: no fields; they stay absent so the panel draws as before
-  const old = parseProviders(JSON.stringify({
-    providers: [providerRow('claude', 'Claude', { active: true, state: 'on' })],
-    functions: [{ name: 'code', provider: 'claude', options: ['claude'] }],
-  }))
-  expect('families' in (old?.providers[0] ?? {})).toBe(false)
-  expect('version' in (old?.providers[0] ?? {})).toBe(false)
-  expect('new_models' in (old?.providers[0] ?? {})).toBe(false)
-  expect('model' in (old?.functions[0] ?? {})).toBe(false)
-})
-
-test('hoverUsageFrom: um provedor, três provedores e desligado fora da lista', () => {
-  const map = {
-    opencode: {
-      windows: { '5h': { percent: 12, resetsAt: '' }, '7d': { percent: 40, resetsAt: '' } },
-      tokens: { today: { tokens: 100, calls: 2 }, week: { tokens: 900, calls: 9 } },
-    },
-  }
-  // before the list is read, the OpenCode measurement still feeds the hover
-  const one = hoverUsageFrom(null, map)
-  expect(one.map(h => h.name)).toEqual(['opencode'])
-  expect(one[0]?.go).toEqual({ today: { tokens: 100, calls: 2 }, week: { tokens: 900, calls: 9 } })
-  expect(one[0]?.go?.quota).toBeUndefined()
-  expect(one[0]?.hasUsage).toBe(true)
-  const list = parseProviders(JSON.stringify({
-    providers: [
-      providerRow('claude', 'Claude', { active: true, state: 'on' }),
-      providerRow('codex', 'Codex', { active: true, state: 'on' }),
-      providerRow('opencode', 'OpenCode', { active: true, state: 'on' }),
-      providerRow('antigravity', 'Antigravity', { active: true, state: 'on' }),
-    ],
-  }))?.providers ?? []
-  const usage = {
-    opencode: {
-      windows: { '5h': { percent: 1, resetsAt: '' }, '7d': { percent: 2, resetsAt: '' }, '30d': { percent: 3, resetsAt: '' } },
-      tokens: { today: { tokens: 1, calls: 1 }, week: { tokens: 2, calls: 2 } },
-    },
-    codex: { windows: { '5h': { percent: 80, resetsAt: '' } } },
-    antigravity: { windows: {}, error: 'not signed in' },
-  }
-  const three = hoverUsageFrom(list, usage)
-  expect(three.map(h => h.name)).toEqual(['opencode', 'codex', 'antigravity'])
-  expect(three[0]?.go?.quota?.['30d'].percent).toBe(3)
-  expect(three[1]?.windows?.['5h']?.percent).toBe(80)
-  expect(three[2]?.windows).toBeUndefined()
-  expect(three[2]?.error).toBe('not signed in')
-  expect(three[2]?.hasUsage).toBe(true)
-  // turning Codex off removes it from the hover; no active provider, no hover
-  const off = list.map(p => (p.name === 'codex' ? { ...p, active: false, state: 'off' as const } : p))
-  expect(hoverUsageFrom(off, usage).map(h => h.name)).toEqual(['opencode', 'antigravity'])
-  expect(hoverUsageFrom([], usage)).toEqual([])
 })

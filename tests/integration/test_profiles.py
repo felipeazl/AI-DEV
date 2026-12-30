@@ -18,17 +18,6 @@ class ProfilesIntegrationTest(unittest.TestCase):
     def _root(self, tmp: str, context: str = "exemplo") -> Path:
         return make_sandbox(Path(tmp).resolve(), "claude", "native", context)
 
-    def test_cli_worker_mode_is_per_host_and_reversible(self):
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-            root = self._root(tmp)
-            for mode, expected in (("deepseek", "inline"), ("native", "native")):
-                result = run_aidw(root, "install", "--profile", "claude", "--skip-cli", "--workers", mode)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                for host, method in (("claude-code", expected), ("t3-code", "inline")):
-                    route = run_aidw(root, "route", "--host", host, "--role", "reviewer", "--json", "--no-save")
-                    self.assertEqual(json.loads(route.stdout)["method"], method)
-                self.assertFalse((root / ".aidw/workers-codex.txt").exists())
-
     def test_install_accepts_repeated_profiles_and_is_idempotent(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-profiles-") as tmp:
             root = self._root(tmp)
@@ -43,19 +32,13 @@ class ProfilesIntegrationTest(unittest.TestCase):
             self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
             self.assertEqual(snapshot(root, ("claude-home/settings.json",)), before)
 
-    def test_antigravity_and_t3_do_not_install_claude(self) -> None:
+    def test_t3_does_not_install_claude(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-profiles-") as tmp:
             root = self._root(tmp)
-            cache = Path(tmp) / "gemini-home" / "models_cache.json"
-            cache.parent.mkdir(exist_ok=True)
-            cache.write_text(json.dumps({"models": ["gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-helium"]}))
-            proc = run_aidw(root, "install", "--skip-cli", "--profile", "antigravity",
-                             "--profile", "t3")
+            proc = run_aidw(root, "install", "--skip-cli", "--profile", "t3")
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertTrue((root / ".aidw" / "t3" / "AGENTS.md").is_file())
-            self.assertFalse((root / ".aidw" / "marketplace").exists(),
-                             "selecting antigravity+t3 must not implicitly install Claude")
-            self.assertTrue((Path(tmp) / "antigravity-plugins" / "aidw").is_dir())
+            self.assertFalse((root / ".aidw" / "marketplace").exists(), "selecting t3 must not install Claude")
 
     def test_t3_isolated_refresh_is_discoverable_from_a_new_session(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-profiles-") as tmp:

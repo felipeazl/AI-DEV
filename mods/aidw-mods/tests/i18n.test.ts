@@ -77,50 +77,14 @@ describe('English UI strings', () => {
     const why = checkDelegation({ subagentType: 'aidw:coder-high', prompt: 'Task: a.md. Demand folder: C:/d/us-1.', runtime, userPrompts: [] })
     expect(why).toContain('AiDW (delegation lock)')
     expect(why).toContain('is not in the Agents and effort table')
-    expect(viewTitle('providers', 'survey')).toBe('Providers')
-    expect(t('providers.on')).toBe('Turn on')
-    expect(t('providers.off')).toBe('Turn off')
-    expect(t('providers.functionsTitle')).toBe('Who does what')
-    expect(t('providers.fn.second_opinion')).toBe('Second opinion in review')
-    expect(t('providers.none')).toBe('Nobody')
-    expect(t('providers.noFunction')).toBe('no function')
-    expect(t('providers.modelAuto')).toBe('Automatic')
-    expect(t('providers.modelUnavailable')).toBe(' (unavailable)')
-    expect(t('providers.update')).toBe('Update')
-    expect(t('providers.updating')).toBe('updating…')
-    expect(t('providers.version.waiting')).toBe('updates when not in use')
-    expect(t('providers.newModels', { list: 'gpt-6.2-terra' })).toBe('new: gpt-6.2-terra')
-    expect(t('providers.lastCheck', { time: '22:40' })).toBe('Last check: 22:40')
-    expect(t('providers.checkNow')).toBe('Check now')
-    setLang('pt-BR')
-    expect(t('providers.functionsTitle')).toBe('Quem faz o quê')
-    expect(t('providers.fn.explore')).toBe('Explorar o código')
-    expect(t('providers.fn.code')).toBe('Escrever o código')
-    expect(t('providers.modelAuto')).toBe('Automático')
-    expect(t('providers.modelUnavailable')).toBe(' (indisponível)')
-    expect(t('providers.update')).toBe('Atualizar')
-    expect(t('providers.updating')).toBe('atualizando…')
-    expect(t('providers.version.waiting')).toBe('atualiza quando não estiver em uso')
-    expect(t('providers.newModels', { list: 'gpt-6.2-terra' })).toBe('novo: gpt-6.2-terra')
-    expect(t('providers.lastCheck', { time: '22:40' })).toBe('Última checagem: 22:40')
-    expect(t('providers.checkNow')).toBe('Checar agora')
-    expect(t('providers.fn.docs')).toBe('Documentar')
-    expect(t('providers.fn.tests')).toBe('Massa e testes automáticos')
-    expect(t('providers.fn.research')).toBe('Pesquisar na web')
-    expect(t('providers.fn.second_opinion')).toBe('Segunda opinião na revisão')
-    expect(t('providers.none')).toBe('Ninguém')
-    expect(t('providers.noFunction')).toBe('sem função')
-    setLang('en')
-    const cli = checkDelegation({
+    const inline = checkDelegation({
       subagentType: 'aidw:coder',
       prompt: 'Task: a.md. Demand folder: C:/d/us-1.',
-      route: { role: 'coder', agent: 'coder', provider: 'codex', method: 'cli' },
+      route: { role: 'coder', agent: 'coder', method: 'inline' },
       runtime: { ...runtime, routeMode: true },
       userPrompts: [],
     })
-    expect(cli).toContain('--provider codex --agent coder')
-    expect(cli).not.toContain('DeepSeek')
-    expect(t('guard.cli', { role: 'coder', agent: 'coder', provider: 'codex' })).toContain('--provider codex')
+    expect(inline).toContain('runs in this chat')
     const r = redact('Server=a;Pass' + 'word=S3nh@Forte!;')
     expect(r.text).toContain('«secret hidden: Password, 11 characters»')
     // an old Portuguese mask is already masked: it passes through unchanged

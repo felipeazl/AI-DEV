@@ -231,10 +231,6 @@ export type RunningAgent = {
   /** The subagent loop id (`agent.spawn`), to match its steps with the card. */
   agentId?: string
   tokens?: number
-  /** A CLI worker's last finished action, already in words (`editing calc.py`). */
-  action?: string
-  /** The CLI provider of the run (`opencode`, `codex`, `antigravity`). */
-  provider?: string
 }
 
 /** The latest run of a CLI worker on a delivery that had failures (`worker-runs.jsonl`). */
@@ -266,79 +262,7 @@ export type TokenUsage = {
 }
 
 export type Limit = { kind: '5h' | '7d'; percent: number; resetsAt: string }
-/** OpenCode Go on this machine (`aidw.py providers --usage`): tokens and model calls. */
-export type GoUse = { tokens: number; calls: number }
-export type GoQuota = Record<'5h' | '7d' | '30d', { percent: number; resetsAt: string }>
-export type GoUsage = { today: GoUse; week: GoUse; quota?: GoQuota }
 export type Usage = { percent: number; tokens: number; limits: Limit[] }
-
-/** One model family of a provider (`families` of `aidw.py providers --json`). */
-export type ProviderFamily = {
-  family: string
-  label: string
-  model_id: string
-}
-
-/** Installed and latest version of a provider (`version` of `aidw.py providers --json`). */
-export type ProviderVersion = {
-  installed: string
-  latest: string
-  /** `current`, `available`, `waiting`, `updated`, `major`, `self`, `unknown` or `error`. */
-  state: string
-  message: string
-  at: string
-}
-
-/** A CLI provider on this machine (`aidw.py providers --json`). */
-export type ProviderState = 'on' | 'off' | 'not_installed' | 'blocked'
-export type ProviderInfo = {
-  name: 'claude' | 'opencode' | 'codex' | 'antigravity' | string
-  label: string
-  active: boolean
-  state: ProviderState
-  reason: string
-  /** Present in `providers --usage` answers. */
-  usage?: ProviderUsage
-  /** Model families of the provider; absent in an older AiDW. */
-  families?: ProviderFamily[]
-  /** Version and update state; null without cache, absent in an older AiDW. */
-  version?: ProviderVersion | null
-  /** Models that appeared since the last check; absent in an older AiDW. */
-  new_models?: string[]
-}
-export type ProviderWindows = Partial<Record<'5h' | '7d' | '30d', { percent: number; resetsAt: string }>>
-/** A provider's plan, quotas and tokens (`aidw.py providers --usage`). */
-export type ProviderUsage = {
-  plan?: string
-  windows?: ProviderWindows
-  error?: string
-  tokens?: { today: GoUse; week: GoUse }
-}
-
-/** A function routed to a provider (`aidw.py providers --json`). */
-export type ProviderFunction = {
-  name: string
-  /** Effective provider of the function (`none` when nobody does it). */
-  provider: string
-  /** Providers allowed for the function, without blocked or not installed ones. */
-  options: string[]
-  /** Chosen model family for the effective provider, or `auto`; absent in an older AiDW. */
-  model?: string
-}
-
-/** One block of the usage hover: an active CLI provider and its quotas. */
-export type HoverProvider = {
-  name: string
-  label: string
-  /** OpenCode tokens and plan quota, when the answer has them. */
-  go?: GoUsage
-  /** Plan windows (5h, 7d, 30d) the answer has. */
-  windows?: ProviderWindows
-  /** Error of the usage answer (`not signed in`, `timed out`...). */
-  error?: string
-  /** The usage answer had an entry for the provider (false before the first read). */
-  hasUsage: boolean
-}
 
 /** The Review filters: what is switched off leaves the list. */
 export type ReviewFilter = { severities: string[]; sources: string[]; statuses: string[]; open: boolean }
@@ -349,8 +273,6 @@ declare module 'claude-code' {
       active: boolean
       snap: Snapshot | null
       running: RunningAgent[]
-      /** CLI workers (OpenCode) at work, from the demand's `worker-live-*.json`. */
-      workers: RunningAgent[]
       /** AiDW agents in the background, by agentId: the record goes out when each one ends. */
       background: Record<string, Pending>
       /**
@@ -364,18 +286,6 @@ declare module 'claude-code' {
       tick: number
       reviewRound: number
       usage: Usage | null
-      /** CLI providers of this machine, from `aidw.py providers --json`; null before the first read. */
-      providers: ProviderInfo[] | null
-      /** Functions routed per provider, from `aidw.py providers --json`; empty with an old AiDW. */
-      providersFunctions: ProviderFunction[]
-      /** Quotas and tokens per provider, from `aidw.py providers --usage --json`; null before the first read. */
-      providersUsage: Record<string, ProviderUsage> | null
-      /** Provider actions running right now (provider name or `function:<name>`). */
-      providersBusy: Record<string, boolean>
-      /** Provider updates running right now, by provider name (`check` for the Check now button). */
-      providersUpdating: Record<string, boolean>
-      /** Last action failure (provider name or `function:<name>`), shown until the next action. */
-      providersErrors: Record<string, string>
       /** The largest context (tokens) seen since your last message: compaction is measured against it. */
       contextPeak: number
       codeReads: number

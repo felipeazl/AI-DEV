@@ -14,7 +14,6 @@ from aidw_core.infra.filesystem import norm_path
 from aidw_core.installation.install_claude import installed_plugins
 from aidw_core.installation.install_manifest import load_manifest
 from aidw_core.installation.t3_state import t3_installed
-from aidw_core.installation.profiles import worker_mode
 from aidw_core.installation.provider_state import WORKER_PROVIDERS, active_providers
 from aidw_core.knowledge.notes import KB_TYPES, kb_dir
 from aidw_core.config.paths import CONTEXT_RULES_DIR, NO_CONTEXT, ROOT
@@ -34,8 +33,8 @@ def demand_worktrees(demand: str) -> list[dict]:
 
 
 def open_command(cfg: dict, provider: str, demand: str, path: str, print_only: bool, orchestrate: bool = True,
-                 repo: str = "", app: bool = False) -> int:
-    """Opens Claude or Codex right in the demand folder (its worktree) — Codex with `multi_agent_v2` — and, with
+                 repo: str = "") -> int:
+    """Opens Claude right in the demand folder (its worktree) and, with
     `--demand`, calls the orchestrator to resume the demand (the session's first message). A demand with more than
     one repository: the session opens in the demand folder, which holds the worktrees (`/aidw diff` switches the
     diff panel between them); with `--repo`, or with old-format worktrees, in that worktree (default: the first one
@@ -73,34 +72,25 @@ def open_command(cfg: dict, provider: str, demand: str, path: str, print_only: b
         extra = [Path(e["path"]) for e in hits if e is not main]
         demand, target = main["demand"], Path(main["path"])
         parents = {norm_path(Path(e["path"]).parent) for e in hits}
-        if (provider == "claude" or app) and not repo and len(hits) > 1 and len(parents) == 1 and \
+        if not repo and len(hits) > 1 and len(parents) == 1 and \
                 all(in_demand_folder(e) for e in hits):
             target, extra = Path(main["path"]).parent, []  # the demand folder: the worktrees are inside it
         ctx = load_context(cfg, Report(quiet=True))
         folder = state_dir(ctx) / demand
-        if provider == "claude":  # the whole context (plans, reports, references) opens in the app; covers the folder
-            shared = [d for d in session_dirs(ctx) if d.is_dir()]
-            folder = None if any(d == folder or d in folder.parents for d in shared) else folder
-        manifest = load_manifest()
-        installed = bool(manifest.get("codex")) if provider == "codex" else bool(manifest.get("plugins"))
+        # the whole context (plans, reports, references) opens in the app; covers the folder
+        shared = [d for d in session_dirs(ctx) if d.is_dir()]
+        folder = None if any(d == folder or d in folder.parents for d in shared) else folder
+        installed = bool(load_manifest().get("plugins"))
         if orchestrate and installed:
-            prompt = f"$aidw go {demand}" if provider == "codex" else f"/{plugin_name()}:aidw go {demand}"
+            prompt = f"/{plugin_name()}:aidw go {demand}"
         elif orchestrate:
-            print(f"[warn]  AiDW is not installed in {provider} (`aidw.py install --provider {provider}`): "
+            print(f"[warn]  AiDW is not installed in {provider} (`aidw.py install`): "
                   "opening without calling the orchestrator")
     exe = shutil.which(provider) or (provider if print_only else None)
     if not exe:
         print(f"[error] CLI `{provider}` not found")
         return 1
-    if app:  # Codex desktop app: opens the folder as a workspace; the conversation starts empty
-        cmd = [exe, "app", str(target)]
-        print(f"[ok]    in the app, start the conversation with `{prompt or '$aidw go <demand>'}`")
-        print(f"Opening the Codex app in {target}: {subprocess.list2cmdline([Path(exe).stem, *cmd[1:]])}")
-        return 0 if print_only else subprocess.run(cmd, cwd=target).returncode
-    if provider == "codex":  # no AiDW profile: only the subagent and the AiDW folder (demand artifacts) allowed
-        cmd = [exe, "-C", str(target), "--enable", "multi_agent_v2", "--add-dir", str(ROOT)]
-    else:
-        cmd = [exe]
+    cmd = [exe]
     for d in [*extra, *shared, *([folder] if folder else [])]:
         cmd += ["--add-dir", str(d)]
     if extra:
@@ -124,14 +114,10 @@ def status_data(cfg: dict, catalog: dict) -> dict:
     manifest = load_manifest()
     claude = {"installed": bool(manifest.get("plugins"))}
     if claude["installed"]:
-        plug = build_plugin(cfg, catalog, Report(quiet=True)) if cfg["provider"]["name"] == "claude" else None
+        plug = build_plugin(cfg, catalog, Report(quiet=True))
         claude.update(version=manifest.get("version"), sources=plug["version"] if plug else None,
                       cli=installed_plugins().get(manifest["plugins"][-1], "") if manifest.get("cli", True) else None,
                       cli_done=manifest.get("cli_done", True), context=manifest.get("context"))
-    codex = {"installed": bool(manifest.get("codex"))}
-    if codex["installed"]:
-        files = manifest["codex"].get("files", {})
-        codex.update(files=len(files), missing=sum(not Path(k).is_file() for k in files))
     reg = load_registry()["worktrees"]
     demands = demand_list(cfg, active_only=True)
     known = {d["id"] for d in demand_list(cfg)}
@@ -165,11 +151,9 @@ def status_data(cfg: dict, catalog: dict) -> dict:
         attention.append(f"no rules generated for {ctx['name'] if ctx else NO_CONTEXT}: `aidw.py install`")
     return {"context": {"name": ctx["name"], "description": ctx["description"]} if ctx else None,
             "execution": {"profile": cfg["execution"]["profile"], "providers": execution_providers(cfg)},
-            "state_dir": state_dir(ctx).as_posix(), "claude": claude, "codex": codex, "demands": demands,
-            "antigravity": {"installed": bool(manifest.get("gemini"))},
+            "state_dir": state_dir(ctx).as_posix(), "claude": claude, "demands": demands,
             "t3": {"installed": t3_installed()},
             "providers": list(active_providers(ctx)),
-            "workers": {host: worker_mode(host) for host in ("claude-code", "codex", "antigravity")},
             "attention": attention}
 
 
@@ -197,24 +181,13 @@ def status_command(cfg: dict, catalog: dict, as_json: bool) -> int:
                  "`aidw.py install`")
     else:
         rep.ok(f"Claude: plugin {plugin_name()} {c['version']}, up to date")
-    x = data["codex"]
-    if not x["installed"]:
-        rep.info("Codex: not installed (`aidw.py install --provider codex`)")
-    elif x["missing"]:
-        rep.warn(f"Codex: {x['missing']} of {x['files']} AiDW files disappeared: `aidw.py install --provider codex`")
+    if data["t3"]["installed"]:
+        rep.ok("T3 Code: installed")
+        if data["providers"]:
+            labels = ", ".join(WORKER_PROVIDERS[name]["label"] for name in data["providers"])
+            rep.info(f"t3-code: providers {labels}")
     else:
-        rep.ok(f"Codex: {x['files']} files (agents and skills)")
-    for profile, label in (("antigravity", "Antigravity"), ("t3", "T3 Code")):
-        if data[profile]["installed"]:
-            rep.ok(f"{label}: installed")
-        else:
-            rep.info(f"{label}: not installed (`aidw.py install --profile {profile}`)")
-    if data["providers"]:
-        labels = ", ".join(WORKER_PROVIDERS[name]["label"] for name in data["providers"])
-        rep.info(f"claude-code: providers {labels}")
-    for host, mode in data["workers"].items():
-        if host != "claude-code" and mode == "deepseek":
-            rep.info(f"{host}: DeepSeek workers via OpenCode CLI (Flash High, Flash Max after consecutive failures)")
+        rep.info("T3 Code: not installed (`aidw.py install --profile t3`)")
     heading(f"Active demands ({len(data['demands'])})")
     if not data["demands"]:
         print(f"  none in {data['state_dir']}")
@@ -238,5 +211,5 @@ def status_command(cfg: dict, catalog: dict, as_json: bool) -> int:
         for a in data["attention"]:
             rep.warn(a)
     if data["demands"]:
-        print("\nResume: `aidw.py open --demand <id>` (Claude) or `--provider codex`.")
+        print("\nResume: `aidw.py open --demand <id>`.")
     return 0

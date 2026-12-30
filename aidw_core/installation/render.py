@@ -17,17 +17,17 @@ from aidw_core.routing.config import load_routing
 from aidw_core.infra.report import Report, heading, rel
 from aidw_core.installation.render_agents import (
     agent_tool_policy, claude_agent_entry, final_message_reminder, render_agent, render_agent_context,
-    render_claude_subagent, render_codex_role,
+    render_claude_subagent,
 )
 from aidw_core.installation.context_rules import (
     context_folder, context_rules, for_context, installed_contexts, neutral_tools, sync_context_rules,
 )
 from aidw_core.installation.render_delegation import (
-    cross_provider_delegation_section, delegation_section, effort_table, explore_line,
-    headless_delegation_section, record_hint, t3_demand_steps, variant_cells,
+    delegation_section, effort_table, explore_line, record_hint, t3_delegation_section, t3_demand_steps,
+    variant_cells,
 )
 from aidw_core.installation.render_mcp import (
-    codex_mcp_table, mcp_agent_section, mcp_for_role, mcp_orchestrator_section, resolve_mcp,
+    mcp_agent_section, mcp_for_role, mcp_orchestrator_section, resolve_mcp,
 )
 from aidw_core.installation.render_orchestrator import (
     mode_source, orchestrator_reference_section, orchestrator_references, render_mode,
@@ -93,10 +93,6 @@ def build(cfg: dict, catalog: dict, rep: Report, ns: str = "", ref_dir: Path = G
             "orchestrator_md": modes["go"]["md"] + "\n" + common_md, "orchestrator_refs": refs}
 
 
-def native_plugin(cfg: dict) -> bool:
-    return cfg["provider"]["name"] == "claude" and cfg["delegation"]["mode"] == "native"
-
-
 def build_context_rules(cfg: dict, catalog: dict, rep: Report) -> dict[str, dict[str, bytes]] | None:
     """{context ("" = none): its package}, for every context of this machine. An error in the default one stops the
     install; another one is only left out, with a warning."""
@@ -106,13 +102,13 @@ def build_context_rules(cfg: dict, catalog: dict, rep: Report) -> dict[str, dict
         chosen, folder = for_context(cfg, name), context_folder(name)
         check = rep if default else Report(quiet=True)
         chat = build(chosen, catalog, check, ns=f"{plugin_name()}:", ref_dir=folder / "reference", rules_dir=folder)
-        workers = build(chosen, catalog, Report(quiet=True))
-        if chat is None or workers is None:
+        plain = build(chosen, catalog, Report(quiet=True))  # without the plugin's namespace: runtime.json
+        if chat is None or plain is None:
             if default:
                 return None
             rep.warn(f"context {name or 'none'} left out: {'; '.join(check.errors[:2])}")
             continue
-        packages[name] = context_rules(chosen, plugin_name(), chat, workers, runtime_data(chosen, workers))
+        packages[name] = context_rules(chosen, plugin_name(), chat, runtime_data(chosen, plain))
     return packages
 
 
@@ -128,11 +124,10 @@ def sync_runtime(cfg: dict, catalog: dict, dry: bool, rep: Report) -> bool:
     ctx = b["ctx"]
     rep.ok(f"valid configuration · provider {cfg['provider']['name']} · delegation {cfg['delegation']['mode']} · "
            f"profile {cfg['execution']['profile']}" + (f" · context {ctx['name']}" if ctx else ""))
-    if native_plugin(cfg):
-        packages = build_context_rules(cfg, catalog, rep)
-        if packages is None:
-            return False
-        sync_context_rules(packages, dry, rep)
+    packages = build_context_rules(cfg, catalog, rep)
+    if packages is None:
+        return False
+    sync_context_rules(packages, dry, rep)
     write_runtime(cfg, b, dry, rep)
     remove_project_mode(prev, dry, rep)
     if state_active_context() is None:
@@ -147,8 +142,8 @@ def sync_runtime(cfg: dict, catalog: dict, dry: bool, rep: Report) -> bool:
 
 def apply(cfg: dict, catalog: dict, dry: bool, next_hint: bool = True) -> bool:
     """Validates aidw.config.toml, the context and every prompt, and writes only the run-time state under .aidw/
-    (sync_runtime). It no longer generates a chat environment at the root: the product is the plugin (`install`)
-    and the Codex global install (`install --provider codex`)."""
+    (sync_runtime). It no longer generates a chat environment at the root: the product is the plugin
+    (`install`)."""
     heading("Validating configuration" + (" (dry-run)" if dry else ""))
     rep = Report()
     if not sync_runtime(cfg, catalog, dry, rep):
@@ -156,20 +151,13 @@ def apply(cfg: dict, catalog: dict, dry: bool, next_hint: bool = True) -> bool:
         return False
     print(f"\nDone{' (nothing was changed: dry-run)' if dry else ''}"
           f"{f' with {len(rep.warnings)} warning(s)' if rep.warnings else ''}."
-          + (" Next: `python aidw.py install` (and `--provider codex` for Codex), then a new chat." if next_hint else ""))
+          + (" Next: `python aidw.py install`, then a new chat." if next_hint else ""))
     return True
 
 
 def build_plugin(cfg: dict, catalog: dict, rep: Report) -> dict | None:
     """Renders the local marketplace with the `aidw` plugin: {relative path: bytes}. The plugin is neutral: the rules
     of each context are in `.aidw/contexts/` (`sync_runtime`), chosen per demand."""
-    if cfg["provider"]["name"] != "claude":
-        rep.error("the plugin install is Claude's; for Codex use `install --provider codex` (agents and skills)")
-        return None
-    if cfg["delegation"]["mode"] != "native":
-        rep.error('the global install uses native subagents: use [delegation] mode = "native" (headless stays '
-                  "only as the executor, `aidw.py delegate`, whose inputs `apply` writes under .aidw/)")
-        return None
     ctx = load_context(cfg, rep)
     plugin = plugin_name(ctx)
     base = f"plugins/{plugin}"

@@ -7,9 +7,9 @@ import re
 from pathlib import Path
 
 from aidw_core.config.defaults import (
-    ADMIN_GUARD, CODEX_NS, GENERATED_MARK, GENERATED_MODES, ORCHESTRATOR, PLUGIN_GUARD, ROUTER_RULES,
+    ADMIN_GUARD, GENERATED_MARK, GENERATED_MODES, ORCHESTRATOR, PLUGIN_GUARD, ROUTER_RULES,
 )
-from aidw_core.config.paths import ANTIGRAVITY_PLUGIN_DIR, MODE_SOURCES, ROOT
+from aidw_core.config.paths import MODE_SOURCES, ROOT
 from aidw_core.config.base import DEFAULT_LANGUAGE, language_label
 from aidw_core.config.context_data import read_frontmatter
 from aidw_core.installation.render_delegation import t3_demand_steps
@@ -81,9 +81,7 @@ def guard_skill(text: str) -> str:
 
 
 def entry_commands(plugin: str, provider: str) -> dict[str, str]:
-    """How the user calls AiDW in the chat: the entry and the two commands of their own."""
-    if provider == "antigravity":
-        return {"aidw": "/aidw", "done": "/aidw-done", "list": "/aidw-list"}
+    """How the user calls AiDW in the chat: the entry and the two commands of their own (`codex`: the T3 profile)."""
     return ({"aidw": "$aidw", "done": "$aidw-done", "list": "$aidw-list"} if provider == "codex" else
             {"aidw": f"/{plugin}", "done": f"/{plugin}:done", "list": f"/{plugin}:list"})
 
@@ -92,8 +90,6 @@ def host_commands(text: str, provider: str) -> str:
     """The Claude command names of the sources (`/aidw go`, `/aidw:done`) in the host's form (Codex: `$aidw go`)."""
     if provider == "claude":
         return text
-    if provider == "antigravity":
-        return re.sub(r"/aidw:(done|list)\b", r"/aidw-\1", text)
     return re.sub(r"/aidw:(done|list)\b", r"$aidw-\1", re.sub(r"(?<![\w/])/aidw(?=[\s`])", "$aidw", text))
 
 
@@ -131,65 +127,19 @@ def suggest_mode(text: str, modes: tuple[str, ...] | list[str] = ()) -> tuple[st
     return "go", False
 
 
-def aidw_skill(plugin: str, b: dict, skill_dir: Path, provider: str = "claude") -> str:
-    """The single entry `/aidw <text>` (Codex: `$aidw`): the router, then the orchestrator's shared instructions."""
-    claude, codex = provider == "claude", provider == "codex"
-    c = entry_commands(plugin, provider)
-    aidw = aidw_command(True)
-    rows = mode_rows(b, c["aidw"], claude)
+def aidw_skill(plugin: str, b: dict, skill_dir: Path) -> str:
+    """The single entry `/aidw <text>`: the router, which sends to the context's package."""
+    c = entry_commands(plugin, "claude")
+    rows = mode_rows(b, c["aidw"])
     skills = [m for m, *_ in rows if m not in MODE_SOURCES]
     description = (f"{PLUGIN_GUARD} The AiDW entry: `{c['aidw']} <mode> <request>` starts that mode (go, fix, "
                    "survey, pr-review, ask, investigate, card, refine, explain…); `" + c["aidw"] + " <text>` "
                    "suggests the mode and asks.")
     rules = [f"   {i}. {why} → `{mode}`" for i, (mode, _, why) in enumerate(ROUTER_RULES, 2)
              if mode in MODE_SOURCES or mode in skills]
-    ask = ("a question in the chat with numbered options" if codex else "`ask_question`" if not claude else
-           "AskUserQuestion (if it is deferred, load it with ToolSearch `select:AskUserQuestion`)")
-    skill_call = (f"read `{skill_dir.parent.as_posix()}/{CODEX_NS}<name>/SKILL.md` and follow it, with the request"
-                  if not claude else f"call the skill `{plugin}:<name>` with the Skill tool, the request as its `args`")
-    bind = ("" if not claude else
-            f"`{aidw} session bind --mode <mode> --request \"<the request, up to 200 characters, without quotes>\"`, "
-            "which turns on orchestrator mode in this session; then ")
-    if claude:
-        return claude_router(plugin, rows, rules, ask, skills, skill_call, description, skill_dir)
-    text = "\n".join([
-        "---", "name: aidw", f"description: {json.dumps(description, ensure_ascii=False)}",
-        *(['argument-hint: "[mode] <request>"', "disable-model-invocation: true"] if claude else []), "---", "",
-        f"<!-- {GENERATED_MARK} install; do not edit: change the sources and run `python aidw.py install`. -->", "",
-        "# AiDW", "",
-        *(["> **In Antigravity** (your tools are `invoke_subagent` and `run_command`): this copy is Codex's. Use the "
-           "`aidw` skill of the AiDW plugin instead, at `" + (ANTIGRAVITY_PLUGIN_DIR / "skills/aidw/SKILL.md").as_posix()
-           + "`; if that file does not exist, tell the user to run "
-           "`python aidw.py install --profile antigravity` and stop.", ""] if codex else []),
-        "User request (may be empty): " + ("$ARGUMENTS" if claude else "the text of the message that called this skill, "
-                                           f"after `{c['aidw']}`."), "",
-        "## 1. Choose the mode", "",
-        "| Mode | Call | What it does |", "|---|---|---|",
-        *["| `{}` | `{}` | {} |".format(m, usage.replace("|", "\\|"), summary.replace("|", "\\|"))
-          for m, usage, summary in rows], "",
-        "- **The first word is a mode** of the table (any case): go straight to it; the request is the rest.",
-        "- **No request:** `go` (it resumes the demand of this folder or session, or asks which).",
-        "- **Otherwise,** suggest the mode by the first of these that matches the request:",
-        "   1. the name of a mode of the table that is not AiDW's own (a context's, e.g.) → that mode",
-        *rules,
-        f"   {len(rules) + 2}. anything else (a task to implement) → `go`",
-        f"  Then ask the user with {ask}: the suggestion first (recommended), then the two next most likely modes, "
-        "each with a short line from the table; the user may name another mode. The request stays the whole text. "
-        "Do not start anything before the answer.", "",
-        "## 2. Start the mode", "",
-        f"- **Orchestrator modes** (the ones with a file): {bind}read the mode's file, "
-        f"`{(skill_dir / 'modes').as_posix()}/<mode>.md`, and follow it with the request. "
-        f"`pr-review` is `go` with the request `pr <request>`{' (`--mode go`)' if claude else ''}.",
-        ("- **`exit`:** read its file the same way and follow it; it does not enter orchestrator mode." if not claude else
-         "- **`exit` and `diff`:** read the file the same way and follow it; they do not enter orchestrator mode."),
-        f"- **Skill modes** ({', '.join(f'`{s}`' for s in skills) or 'none in this install'}): {skill_call}. "
-        "No orchestrator mode.",
-        f"- `{c['list']}` and `{c['done']}` are commands of their own, not modes.", "",
-        "The sections below are the shared instructions of the orchestrator modes; they do not apply to `exit`, "
-        + ("`diff`, " if claude else "") + "a skill mode or the commands of their own.", "",
-        b["common_md"].strip(), "",
-    ])
-    return host_commands(text, provider)
+    ask = "AskUserQuestion (if it is deferred, load it with ToolSearch `select:AskUserQuestion`)"
+    skill_call = f"call the skill `{plugin}:<name>` with the Skill tool, the request as its `args`"
+    return claude_router(plugin, rows, rules, ask, skills, skill_call, description, skill_dir)
 
 
 def claude_router(plugin: str, rows: list, rules: list[str], ask: str, skills: list[str], skill_call: str,
@@ -295,11 +245,7 @@ def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = 
         "`EnterWorktree`: every task takes the worktree's absolute path. `worktree create` writes to the "
         "repository's `.git`, which the Codex sandbox leaves read-only: ask for approval (escalation) for "
         "that command and for any write outside the session folder (in Codex, AiDW installs no profile or "
-        "rules). " + t3_demand_steps(aidw) + " Outside T3 Code, after "
-        f"creating the worktree, ask the user to reopen with `{aidw} open --provider codex --demand <id>`." if codex else
-        "6. **Code:** the demand's worktree (section *Workspace*). Every task takes the worktree's absolute path, and "
-        "so do your own commands and file tools; `run_command` may ask the user before writing outside this chat's "
-        "folder. " + t3_demand_steps(aidw) if not claude else
+        "rules). " + t3_demand_steps(aidw) if codex else
         "6. **Code:** the demand's worktree (section *Workspace*); all of them live in the demand folder "
         "(`<worktree root>/<id>/<repository>`). " + t3_demand_steps(aidw) + " "
         "Outside T3 Code, if the session opened in that folder or in one of its "
@@ -363,27 +309,26 @@ def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = 
     return host_commands(text, provider)
 
 
-def list_skill(plugin: str, provider: str = "claude", language: str = DEFAULT_LANGUAGE) -> str:
+def list_skill(plugin: str, language: str = DEFAULT_LANGUAGE) -> str:
     """`/aidw:list`: the unfinished demands of the active context, grouped, and closing the abandoned ones (dropped).
     Outside orchestrator mode: no agent, no flow; it only reads demand.json and, with the user's OK, sets a status."""
-    claude = provider == "claude"
-    c = entry_commands(plugin, provider)
+    c = entry_commands(plugin, "claude")
     aidw = aidw_command(True)
     go = f"{c['aidw']} go"
     done = c["done"]
     description = (f"{PLUGIN_GUARD} Lists the unfinished demands (not closed by done or "
                    "dropped), grouped by whose turn it is, and closes the abandoned ones as dropped with the user's OK.")
     return "\n".join([
-        "---", f"name: {'list' if claude else CODEX_NS + 'list'}",
+        "---", "name: list",
         f"description: {json.dumps(description, ensure_ascii=False)}",
-        *(["disable-model-invocation: true"] if claude else []), "---", "",
+        "disable-model-invocation: true", "---", "",
         f"<!-- {GENERATED_MARK} install; do not edit: change the sources and run `python aidw.py install`. -->", "",
         "# Open demands", "",
-        "Request (may be empty): " + ("$ARGUMENTS" if claude else f"the text after `{c['list']}`."), "",
+        "Request (may be empty): $ARGUMENTS", "",
         "This command does not enter orchestrator mode and delegates to no agent: it reads the demands and, only "
         "with the user's OK, closes some of them.", "",
-        *(["In the commands below, add `--all-contexts` to `demand list`: it covers every context and the demands "
-           "without one, and says whose each is.", ""] if claude else []),
+        "In the commands below, add `--all-contexts` to `demand list`: it covers every context and the demands "
+        "without one, and says whose each is.", "",
         f"1. **List.** Empty request: `{aidw} demand list --active` (already grouped: your turn, waiting outside "
         f"AiDW, paused, idle). `all`: `{aidw} demand list` (every demand, flat). A number of days "
         f"(`30`): `{aidw} demand list --active --stale-days 30`. Show the output as a short table per group, the "

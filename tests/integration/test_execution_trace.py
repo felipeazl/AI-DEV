@@ -55,7 +55,7 @@ class ExecutionTraceIntegrationTest(WorktreeSupport, unittest.TestCase):
             self.assertEqual(len(lines), 2)
             self.assertEqual([json.loads(line)["label"] for line in lines], ["mismatch", "unknown"])
 
-    def test_claude_alias_and_codex_session_evidence(self) -> None:
+    def test_claude_alias_evidence(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-trace-") as tmp:
             root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             demand = root / "state" / "trace"
@@ -66,15 +66,3 @@ class ExecutionTraceIntegrationTest(WorktreeSupport, unittest.TestCase):
             trace = out["execution"]
             self.assertEqual((trace["source"], trace["model_status"], trace["effort_status"]),
                              ("claude_usage_model", "match", "unknown"))
-            sessions = root.parent / "codex-home" / "sessions"
-            sessions.mkdir(parents=True)
-            events = [{"type": "session_meta", "payload": {"agent_path": "/root/probe"}},
-                      {"type": "turn_context", "payload": {"model": "gpt-5.6-luna", "effort": "medium"}}]
-            (sessions / "probe.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
-            code, out = self.aidw_json(root, *base, "--label", "codex", "--model", "gpt-6-luna",
-                                       "--codex-task", "probe")
-            self.assertEqual(code, 0, out)
-            trace = out["execution"]
-            self.assertEqual((trace["source"], trace["model_status"], trace["effort_status"]),
-                             ("codex_turn_context", "mismatch", "match"))
-            self.assertTrue(any("model mismatch" in w for w in out["warnings"]))

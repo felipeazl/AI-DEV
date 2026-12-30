@@ -169,10 +169,6 @@ class DemandContextTest(unittest.TestCase):
         for path, content in rules[""].items():
             for word in EXAMPLE_WORDS:
                 self.assertNotIn(word, content.decode("utf-8"), f"no-context/{path}")
-        # the CLI workers read the whole definition of the demand's context
-        from_none = (self.root / ".aidw/contexts/no-context/workers/coder.md").read_text(encoding="utf-8")
-        self.assertNotIn("Sistema A", from_none)
-        self.assertIn("Sistema A", (self.root / ".aidw/contexts/exemplo/workers/coder.md").read_text(encoding="utf-8"))
         # a broken context that is not the default is left out; the default one stops the install
         toml = self.root / "contexts" / "outro" / "context.toml"
         toml.write_text(toml.read_text(encoding="utf-8") + '\n[agents.qa]\ninclude = ["missing.md"]\n', encoding="utf-8")

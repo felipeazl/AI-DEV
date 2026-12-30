@@ -344,7 +344,7 @@ class WorktreeTest(WorktreeSupport, unittest.TestCase):
 
     def test_status_and_open(self) -> None:
         """F7: `status` joins active demand and worktree and points out what needs attention; `open --demand` opens
-        in the worktree calling the orchestrator (only if AiDW is installed in that provider)."""
+        in the worktree calling the orchestrator (only if AiDW is installed)."""
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
             tmp = Path(tmp).resolve()
             root = make_sandbox(tmp, "claude", "native", "exemplo")
@@ -367,7 +367,7 @@ class WorktreeTest(WorktreeSupport, unittest.TestCase):
             self.assertNotRegex(out.strip().splitlines()[-1], r"(:|aidw-)go\b", "without the plugin, the command does not exist")
             manifest = root / ".aidw" / "install-manifest.json"
             manifest.parent.mkdir(parents=True, exist_ok=True)
-            manifest.write_text(json.dumps({"plugins": ["aidw@aidw-local"], "context": "exemplo", "codex": {"files": {}}}),
+            manifest.write_text(json.dumps({"plugins": ["aidw@aidw-local"], "context": "exemplo"}),
                                 encoding="utf-8")
             code, st = self.aidw_json(root, "status", "--json")
             self.assertTrue([a for a in st["attention"] if "no rules generated for exemplo" in a], st["attention"])
@@ -377,10 +377,6 @@ class WorktreeTest(WorktreeSupport, unittest.TestCase):
             code, out = self.aidw_json(root, "open", "--demand", "us-1", "--print")
             self.assertIn('"/aidw:aidw go us-1"', out)
             self.assertIn("--add-dir", out)
-            code, out = self.aidw_json(root, "open", "--demand", "us-1", "--provider", "codex", "--print")
-            self.assertIn("--enable multi_agent_v2", out)
-            self.assertNotIn("--profile", out, "on Codex AiDW installs no profile")
-            self.assertIn('"$aidw go us-1"', out)
             code, out = self.aidw_json(root, "open", "--demand", "us-1", "--no-orchestrate", "--print")
             self.assertNotRegex(out, r"(:|aidw-)go\b")
             code, out = self.aidw_json(root, "open", "--demand", "us-9", "--print")

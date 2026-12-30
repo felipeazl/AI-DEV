@@ -38,7 +38,7 @@ When a command answers `"ok": false`:
 | `diff` | `/aidw diff [repo\|exit]` | Moves the session (and the diff panel) to the demand's next repository, or the one named. |
 | `context` | `/aidw context [list \| use <name> \| create]` | List, activate or create an AiDW work context on request, including /aidw context. |
 | `knowledge` | `/aidw knowledge [topic]` | Answer from the active context knowledge base or update a note on explicit request. |
-| `providers` | `/aidw providers [list \| on <name> \| off <name> \| assign <function> <provider> \| model <function> <family\|auto>] \| updates` | List, turn on or off the CLI providers of Claude Code, choose the provider of each function and its model family, and manage provider updates, including /aidw providers. |
+| `providers` | `/aidw providers [list \| on <name> \| off <name> \| assign <function> <provider> \| model <function> <family\|auto>]` | List, turn on or off the providers of T3 Code and choose the provider of each function and its model family, including /aidw providers. |
 
 - **The first word is a mode** of the table (any case): go straight to it; the request is the rest.
 - **No request:** `go` (it resumes the demand of this folder or session, or asks which).
@@ -52,7 +52,7 @@ When a command answers `"ok": false`:
    7. review the knowledge base or its notes → `kb-review`
    8. what the knowledge base knows about a topic → `knowledge`
    9. the AiDW contexts (list, use, create) → `context`
-   10. the CLI providers (list, turn on or off) → `providers`
+   10. the T3 providers (list, turn on or off) → `providers`
    11. a demand that already has code and a bug, a fix or an adjustment → `fix`
    12. an error, a log, a stack trace or a stuck record → `investigate`
    13. a question → `ask`

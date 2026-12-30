@@ -1,4 +1,4 @@
-"""Which provider performs each function in Claude Code."""
+"""Which provider performs each function in T3 Code."""
 
 from __future__ import annotations
 
@@ -16,27 +16,23 @@ FUNCTIONS: dict[str, dict] = {
               "options": ("claude", "opencode", "codex")},
     "research": {"role": "researcher", "default": "antigravity",
                  "options": ("claude", "antigravity")},
-    "second_opinion": {"role": "reviewer", "default": "codex",
-                       "options": ("none", "codex", "antigravity")},
 }
 FUNCTION_NAMES = tuple(FUNCTIONS)
 
 
-def function_for_role(role: str, qa_task: str = "plan", second_opinion: bool = False) -> str | None:
+def function_for_role(role: str, qa_task: str = "plan") -> str | None:
     """The function a route role performs, or None for the roles the chat keeps inline."""
-    if second_opinion:
-        return "second_opinion"
     if role == "qa":
         return "tests" if qa_task in ("data", "automated") else None
     for name, spec in FUNCTIONS.items():
-        if name != "second_opinion" and spec["role"] == role:
+        if spec["role"] == role:
             return name
     return None
 
 
 def effective_functions(active, chosen: Mapping[str, str] | None = None) -> dict[str, str]:
     """The provider that performs each function: the saved choice (or its default) when it is active,
-    otherwise Claude (or none for the second opinion). Pure: reads no disk."""
+    otherwise Claude. Pure: reads no disk."""
     available = {str(name).strip().lower() for name in (active or ())}
     if "gemini" in available:
         available.add("antigravity")
@@ -47,10 +43,5 @@ def effective_functions(active, chosen: Mapping[str, str] | None = None) -> dict
         picked = choices.get(name, spec["default"])
         if picked not in spec["options"]:
             picked = spec["default"]
-        if picked == "none":
-            result[name] = "none"
-        elif picked in available:
-            result[name] = picked
-        else:
-            result[name] = "none" if name == "second_opinion" else "claude"
+        result[name] = picked if picked in available else "claude"
     return result

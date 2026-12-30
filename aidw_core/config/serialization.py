@@ -51,7 +51,7 @@ def render_config(cfg: dict) -> str:
         "",
         "[execution]",
         "# profile: native | work | personal | custom (docs/configuration.md). Used by `aidw.py route`.",
-        "# providers: the ones this machine may use (claude, codex, gemini; [] = the chat's).",
+        "# providers: the ones this machine may use (claude; [] = the chat's). T3 Code: `aidw.py providers`.",
         f"profile = {toml_value(ex.get('profile') or DEFAULT_EXECUTION_PROFILE)}",
         f"providers = {toml_value(list(ex.get('providers') or []))}",
     ]

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import os
 import shutil
 import subprocess
@@ -93,18 +92,6 @@ def _gemini_group_models(entries: list[tuple[str, list[str]]]) -> list[dict]:
             model.pop("effort_ids")
         models.append(model)
     return models
-
-
-def antigravity_model_label(model_id: str, effort: str = "") -> str:
-    """The name `invoke_subagent` takes for a model ID: `gemini-4-neon-medium` -> `Gemini Neon (Medium)`."""
-    base = model_id
-    for candidate in EFFORTS:
-        if model_id.endswith(f"-{candidate}"):
-            base, effort = model_id[:-len(candidate) - 1], candidate
-            break
-    family = " ".join(w.capitalize() for w in base.split("-")[1:] if not w[:1].isdigit())
-    level = "XHigh" if effort == "xhigh" else effort.capitalize()
-    return f"Gemini {family}" + (f" ({level})" if level else "")
 
 
 def parse_agy_models(output: str) -> list[dict]:
@@ -267,8 +254,6 @@ def resolve_provider_models(provider: str, cfg: dict, catalog: dict, capabilitie
         "reason": disc["reason"],
         "ruler": tier_fams,
         "tiers": resolved_tiers,
-        "implementation_models": [m for m in disc["models"] if provider == "gemini"
-                                  and re.fullmatch(r"gemini-(?:[0-9.]+-)?helium", m["slug"])],
         "chat_only": {"families": ruler["chat_only"], "models": chat_only_models},
         "unknown_families": unknown_families,
     }

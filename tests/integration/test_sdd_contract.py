@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import re
 import sys
 import tempfile
@@ -48,30 +47,16 @@ class SddContractIntegrationTest(unittest.TestCase):
                 seen.update(states)
             self.assertEqual(expected - seen, {"existing_work_found", "agent_wrote", "final_review_approved"})
 
-    def test_generated_claude_codex_and_gemini_prompts_keep_sdd_contract(self) -> None:
+    def test_generated_claude_prompts_keep_sdd_contract(self) -> None:
         with tempfile.TemporaryDirectory(prefix="aidw-sdd-contract-") as tmp:
-            base = Path(tmp).resolve()
-            root = make_sandbox(base, "claude", "native", "exemplo")
-            home = base / "gemini-home"
-            home.mkdir()
-            (home / "models_cache.json").write_text(
-                json.dumps({"models": ["gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-4-hydrogen"]}),
-                encoding="utf-8")
+            root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
             installed = run_aidw(root, "install", "--provider", "all", "--skip-cli")
             self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
             plugin = root / ".aidw" / "marketplace" / "plugins" / "aidw"
-            gemini = base / "antigravity-plugins" / "aidw"
-            for common, template, coder, planner in (
-                (root / ".aidw/contexts/exemplo/orchestrator.md", plugin / "skills/to-spec/SKILL.md",
-                 plugin / "agents/coder.md", plugin / "agents/planner.md"),
-                (base / "agents-skills/aidw/SKILL.md", base / "agents-skills/aidw-to-spec/SKILL.md",
-                 base / "codex-home/agents/aidw-coder.toml", base / "codex-home/agents/aidw-planner.toml"),
-                (gemini / "skills/aidw/SKILL.md", gemini / "skills/aidw-to-spec/SKILL.md",
-                 gemini / "agents/aidw-coder.md", gemini / "skills/aidw/roles/planner.md"),
-            ):
-                with self.subTest(provider=common):
-                    self.assertIn(STABLE, common.read_text(encoding="utf-8"))
-                    self.assert_delivery_contract(template, coder, planner)
+            common = root / ".aidw/contexts/exemplo/orchestrator.md"
+            self.assertIn(STABLE, common.read_text(encoding="utf-8"))
+            self.assert_delivery_contract(plugin / "skills/to-spec/SKILL.md", plugin / "agents/coder.md",
+                                          plugin / "agents/planner.md")
 
     def test_t3_profile_contract_is_explicit_and_has_no_provider_fallback(self) -> None:
         """The SDD must describe the fixed T3 target and leave chat-owned roles inline."""

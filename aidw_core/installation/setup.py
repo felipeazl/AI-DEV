@@ -12,10 +12,7 @@ from aidw_core.config.paths import (
     CONTEXTS_DIR,
 )
 from aidw_core.config.defaults import (
-    DEFAULT_EXECUTION_PROFILE,
     DEFAULT_NAMES,
-    EXECUTION_PROFILES,
-    EXECUTION_PROVIDERS,
     PROVIDERS,
     RESERVED_NAMES,
     SLUG_RE,
@@ -79,53 +76,17 @@ def installed_providers() -> list[str]:
 
 
 def wizard(cfg: dict, catalog: dict) -> dict:
-    """The few questions of the user config: execution profile and providers, project folders,
-    language, the agents' names (optional) and the context. Everything else keeps its default in code."""
+    """The few questions of the user config: project folders, language, the agents' names (optional) and the context. Everything else keeps its default in code."""
     heading("AiDW · configuration")
     print("Enter keeps the current value. Everything can be changed later in aidw.config.toml.\n")
-    ask_execution(cfg, "1/5")
+    ask_project_dirs(cfg, "1/4")
     print()
-    ask_project_dirs(cfg, "2/5")
+    ask_language(cfg, "2/4")  # before the context: a context created now inherits it
     print()
-    ask_language(cfg, "3/5")  # before the context: a context created now inherits it
+    ask_agent_names(cfg, "3/4")
     print()
-    ask_agent_names(cfg, "4/5")
-    print()
-    ask_context(cfg, "5/5")
+    ask_context(cfg, "4/4")
     return cfg
-
-
-EXECUTION_PROFILE_HELP = {
-    "native": "native   — one tool: the chat's provider runs every step",
-    "work": "work     — primary Claude, secondary Gemini (review & docs), Codex fallback",
-    "personal": "personal — Codex with Gemini (review & docs); never Claude",
-    "custom": "custom   — another combination, set explicitly",
-}
-
-
-def ask_execution(cfg: dict, step: str) -> None:
-    """[execution] profile (asked once; default native) and the providers this machine may use."""
-    ex = cfg.setdefault("execution", {"profile": DEFAULT_EXECUTION_PROFILE, "providers": []})
-    print(f"{step} Execution profile (used by `aidw.py route`):")
-    ex["profile"] = choose("  Profile:", [(p, EXECUTION_PROFILE_HELP[p]) for p in EXECUTION_PROFILES],
-                           ex.get("profile") if ex.get("profile") in EXECUTION_PROFILES else DEFAULT_EXECUTION_PROFILE)
-    found = [p for p in EXECUTION_PROVIDERS if shutil.which(p)]
-    current = list(ex.get("providers") or found or [cfg["provider"]["name"]])
-    print(f"  Providers this machine may use: {', '.join(EXECUTION_PROVIDERS)} "
-          f"(installed: {', '.join(found) or 'none'})")
-    while True:
-        chosen = split_answer(ask("  Which? (comma)", ",".join(current)))
-        unknown = [p for p in chosen if p not in EXECUTION_PROVIDERS]
-        if chosen and not unknown:
-            break
-        print(f"  Unknown: {', '.join(unknown)}." if unknown else "  At least one.")
-    ex["providers"] = list(dict.fromkeys(chosen))
-    previous = cfg["provider"]["name"]
-    if previous not in ex["providers"]:  # the chat's provider: Claude when allowed, otherwise Codex
-        cfg["provider"]["name"] = next((p for p in PROVIDERS if p in ex["providers"]), previous)
-    if cfg["provider"]["name"] != previous:  # the other provider's models do not apply
-        for a in cfg["agents"].values():
-            a.pop("model", None)
 
 
 def ask_agent_names(cfg: dict, step: str) -> None:

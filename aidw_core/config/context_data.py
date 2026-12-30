@@ -7,7 +7,7 @@ from pathlib import Path
 
 from aidw_core.config.base import load_toml
 from aidw_core.config.paths import (
-    CLAUDE_AGENTS_JSON, CONTEXT_RULES_DIR, CONTEXTS_DIR, GEN_AGENTS_DIR, NO_CONTEXT, POLICIES_DIR, ROOT, SKILLS_DIR,
+    CONTEXTS_DIR, POLICIES_DIR, ROOT, SKILLS_DIR,
 )
 from aidw_core.infra.report import Report, rel, win
 
@@ -165,21 +165,6 @@ def environment_lines(ctx: dict | None) -> list[str]:
         lines.append(f"- Explore in: {code(envs['explore'])} — every one of them; when they disagree, trust the one "
                      f"with more data and, in a tie, the one closest to production")
     return lines
-
-
-def worker_file(ctx: dict | None, path: str, fallback: Path) -> Path:
-    """A CLI worker's input in the package of the demand's context; `fallback` is the default context's, written where
-    there are no packages (another main provider)."""
-    file = CONTEXT_RULES_DIR / ((ctx or {}).get("name") or NO_CONTEXT) / path
-    return file if file.is_file() else fallback
-
-
-def agent_definition(ctx: dict | None, name: str) -> Path:
-    return worker_file(ctx, f"workers/{name}.md", GEN_AGENTS_DIR / f"{name}.md")
-
-
-def claude_agents_file(ctx: dict | None) -> Path:
-    return worker_file(ctx, "claude-agents.json", CLAUDE_AGENTS_JSON)
 
 
 def context_missing(cfg: dict) -> bool:

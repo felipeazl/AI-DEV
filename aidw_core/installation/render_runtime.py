@@ -16,7 +16,7 @@ from aidw_core.config.context_data import context_external_steps, state_dir
 from aidw_core.routing.config import routing_matrix
 from aidw_core.infra.filesystem import is_link, make_link, remove_link
 from aidw_core.infra.report import Report, rel
-from aidw_core.installation.render_agents import agent_tool_policy, claude_agent_entry
+from aidw_core.installation.render_agents import agent_tool_policy
 from aidw_core.installation.render_delegation import variant_cells
 from aidw_core.installation.render_sections import GEN_REF_DIR
 
@@ -189,11 +189,9 @@ def runtime_data(cfg: dict, b: dict) -> dict:
 
 
 def write_runtime(cfg: dict, b: dict, dry: bool, rep: Report) -> None:
-    """The run-time state under .aidw/ (no chat environment): runtime.json (read by the guard and the mods), each
-    agent's definition in .aidw/agents/ (the headless executor, `aidw.py delegate`) and, on Claude,
-    .aidw/claude-agents.json (`claude -p --agents`). Also creates the state folder."""
-    ctx, resolved, servers = b["ctx"], b["resolved"], b["servers"]
-    provider, mode = cfg["provider"]["name"], cfg["delegation"]["mode"]
+    """The run-time state under .aidw/ (no chat environment): runtime.json (read by the guard and the mods). Also
+    creates the state folder, and removes the inputs an older version wrote for the CLI executors."""
+    ctx = b["ctx"]
     sdir = state_dir(ctx)
     if not sdir.is_dir():
         if dry:
@@ -201,15 +199,13 @@ def write_runtime(cfg: dict, b: dict, dry: bool, rep: Report) -> None:
         else:
             sdir.mkdir(parents=True)
             rep.ok(f"created {rel(sdir)}/")
-    files = {resolved[role]["name"]: g["prompt"] for role, g in b["agents"].items()}
-    sync_generated_dir(GEN_AGENTS_DIR, files, ".md", dry, rep)
-    if provider == "claude":
-        agents_json = {resolved[r]["name"]: claude_agent_entry(r, g["meta"], g["prompt"], ctx, servers,
-                                                               resolved[r]["preload"])
-                       for r, g in b["agents"].items()}
-        write_if_changed(CLAUDE_AGENTS_JSON, json.dumps(agents_json, indent=2, ensure_ascii=False) + "\n", dry, rep)
-    else:
-        remove_generated(CLAUDE_AGENTS_JSON, dry, rep, "codex provider")
+    sync_generated_dir(GEN_AGENTS_DIR, {}, ".md", dry, rep)
+    if CLAUDE_AGENTS_JSON.is_file():  # in AiDW's own folder, without a generated mark
+        if dry:
+            rep.info(f"(dry-run) remove {rel(CLAUDE_AGENTS_JSON)}")
+        else:
+            CLAUDE_AGENTS_JSON.unlink()
+            rep.ok(f"removed {rel(CLAUDE_AGENTS_JSON)} (the headless executor was removed)")
     runtime = runtime_data(cfg, b)
     write_if_changed(RUNTIME_FILE, json.dumps(runtime, indent=2, ensure_ascii=False) + "\n", dry, rep)
 

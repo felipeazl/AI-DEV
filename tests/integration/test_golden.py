@@ -26,12 +26,7 @@ class ApplyGoldenTest(unittest.TestCase):
             self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
             self.assertEqual(snapshot(root), {}, "dry-run must not write anything")
 
-            if mode == "headless":  # the plugin is native-only: apply writes the headless executor's inputs
-                command, outside = ("apply",), ()
-            elif provider == "codex":
-                command, outside = ("install", "--provider", "codex"), tuple(OUTSIDE["codex"])
-            else:
-                command, outside = ("install", "--skip-cli"), tuple(OUTSIDE["claude"])
+            command, outside = ("install", "--skip-cli"), tuple(OUTSIDE["claude"])
             first = run_aidw(root, *command)
             self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
             actual = snapshot(root, outside)
@@ -57,12 +52,6 @@ class ApplyGoldenTest(unittest.TestCase):
 
     def test_claude_native_context(self) -> None:
         self.check_scenario("claude-native-contexto")
-
-    def test_claude_headless_no_context(self) -> None:
-        self.check_scenario("claude-headless-sem-contexto")
-
-    def test_codex_native_context(self) -> None:
-        self.check_scenario("codex-native-contexto")
 
 
 class OrchestratorReferenceTest(unittest.TestCase):
@@ -106,7 +95,7 @@ class OrchestratorReferenceTest(unittest.TestCase):
 
     def test_agents_and_variants(self) -> None:
         """Plan v4 (F4): 6 base agents (no variant duplicate files); per-delegation tier/effort matrix with floors
-        in routing.toml; on Codex, three distinct tiers."""
+        in routing.toml."""
         expected_roles = {"planner", "explorer", "researcher", "coder", "reviewer", "qa", "documenter"}
         with tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True) as tmp:
             root = make_sandbox(Path(tmp).resolve(), "claude", "native", "exemplo")
@@ -120,17 +109,11 @@ class OrchestratorReferenceTest(unittest.TestCase):
             plug = aidw.build_plugin(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))
             agent_files = [k for k in plug["files"] if "/agents/" in k]
             self.assertEqual(len(agent_files), 7, f"7 agent files in plugin, not 14: {agent_files}")
-            codex_inst = aidw.build_codex_install(aidw.load_config(), aidw.load_catalog(), aidw.Report(quiet=True))
-            codex_roles = [p.name for p in codex_inst["files"] if p.suffix == ".toml"]
-            self.assertEqual(len(codex_roles), 7, f"7 Codex role files, not 14: {codex_roles}")
             orq = b["orchestrator_md"]
             self.assertIn("## Agents and effort", orq)
             self.assertIn("route --role <role>", orq)
             self.assertIn("`top` medium", orq)
             self.assertIn("`mid` high", orq)
-            cat = aidw.load_catalog()
-            tiers = {t: aidw.tier_model(cat, "codex", t) for t in ("top", "mid", "fast")}
-            self.assertEqual(len(set(tiers.values())), 3, f"three tiers on Codex: {tiers}")
 
     def test_policies_and_systems_by_role(self) -> None:
         """Prompts by role (2026-11-11): a policy with `roles` in its frontmatter goes only to those roles (none =

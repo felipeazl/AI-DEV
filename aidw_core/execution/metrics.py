@@ -16,77 +16,11 @@ from aidw_core.config.context_data import available_skills, load_context
 from aidw_core.routing.config import escalate_after, load_routing
 from aidw_core.routing.models import EFFORTS
 from aidw_core.execution.contracts import ROLE_STATES
-from aidw_core.config.paths import (
-    CODEX_HOME,
-)
 from aidw_core.config.defaults import (
-    CODEX_NS,
     ORCHESTRATOR,
 )
 from aidw_core.infra.report import Report, header
 from aidw_core.routing.state import load_demand_routes, record_worker_run, route_for
-
-
-def fmt_window(w: dict | None, fmt: str) -> str:
-    if w and w.get("stale"):
-        return "no current data"
-    if not w or w.get("pct") is None:
-        return "?"
-    when = f" (resets {datetime.fromtimestamp(w['resets_at']).strftime(fmt)})" if w.get("resets_at") else ""
-    return f"{w['pct']:.0f}%{when}"
-
-
-def claude_limits(events: list[dict]) -> str:
-    for e in reversed(events):
-        if e.get("type") == "rate_limit_event":
-            windows = (e.get("rate_limit_info") or {}).get("unifiedWindows") or {}
-            out = {}
-            for key, name in (("five_hour", "5h"), ("seven_day", "week")):
-                w = windows.get(key) or {}
-                if w.get("utilization") is not None:
-                    out[name] = {"pct": round(w["utilization"] * 100), "resets_at": w.get("resetsAt")}
-            if out:
-                return (f"Claude 5h {fmt_window(out.get('5h'), '%H:%M')} · week "
-                        f"{fmt_window(out.get('week'), '%d/%m %H:%M')}")
-    return "Claude limits ?"
-
-
-def codex_limits() -> str:
-    """ChatGPT plan windows from the most recent event of the Codex sessions."""
-    root = CODEX_HOME / "sessions"
-    try:
-        files = sorted(root.rglob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)[:3]
-    except OSError:
-        return "Codex limits ?"
-    for f in files:
-        try:
-            lines = f.read_text(encoding="utf-8", errors="replace").splitlines()[-400:]
-        except OSError:
-            continue
-        for line in reversed(lines):
-            if '"rate_limits"' not in line:
-                continue
-            try:
-                payload = json.loads(line).get("payload") or {}
-            except json.JSONDecodeError:
-                continue
-            rl = payload.get("rate_limits") or (payload.get("info") or {}).get("rate_limits")
-            if not rl:
-                continue
-            parts = []
-            for key in ("primary", "secondary"):
-                w = rl.get(key) or {}
-                if w.get("used_percent") is None:
-                    continue
-                minutes = w.get("window_minutes") or 0
-                name = {300: "5h", 10080: "week", 43200: "month"}.get(minutes, f"{minutes // 60}h")
-                stale = bool(w.get("resets_at")) and w["resets_at"] < time.time()
-                parts.append(f"{name} " + fmt_window({"pct": w["used_percent"], "resets_at": w.get("resets_at"),
-                                                      "stale": stale}, "%H:%M" if name == "5h" else "%d/%m %H:%M"))
-            if parts:
-                plan = f" ({rl['plan_type']})" if rl.get("plan_type") else ""
-                return f"Codex{plan} " + " · ".join(parts)
-    return "Codex limits ?"
 
 
 def append_metrics(demand: Path, row: dict) -> None:
@@ -109,7 +43,7 @@ def append_metrics(demand: Path, row: dict) -> None:
             f"{level} | {signals} |\n")
     if not f.exists():
         f.write_text("# Demand metrics\n\nReal usage of each delegation (recorded by "
-                     "`aidw.py delegate` or `aidw.py record`). For Claude's native subagent, the input "
+                     "`aidw.py record`). For Claude's native subagent, the input "
                      "is the total tokens and the output is —.\n\n" + head, encoding="utf-8", newline="\n")
     elif not f.read_bytes().endswith(b"\n"):
         line = "\n" + line  # file edited by hand without the trailing newline
@@ -364,52 +298,6 @@ def record_orchestrator(args: argparse.Namespace) -> int:
     return 0
 
 
-def codex_subagent_usage(task_name: str) -> dict | None:
-    """Real tokens, duration and model of the Codex subagent, from its session in ~/.codex/sessions
-    (the most recent one whose agent_path ends in /<task_name>)."""
-    root = CODEX_HOME / "sessions"
-    try:
-        files = sorted(root.rglob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)[:60]
-    except OSError:
-        return None
-    for f in files:
-        try:
-            with f.open(encoding="utf-8", errors="replace") as fh:
-                meta = json.loads(fh.readline()).get("payload") or {}
-                if not str(meta.get("agent_path", "")).endswith("/" + task_name):
-                    continue
-                lines = fh.readlines()
-        except (OSError, json.JSONDecodeError):
-            continue
-        usage, model, effort, last_ts, turns = {}, None, None, meta.get("timestamp"), 0
-        for line in lines:
-            try:
-                e = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            last_ts = e.get("timestamp") or last_ts
-            payload = e.get("payload") or {}
-            if e.get("type") == "turn_context":
-                model = payload.get("model")
-                effort = payload.get("effort")
-                turns += 1
-            info = payload.get("info") if isinstance(payload, dict) else None
-            if isinstance(info, dict) and info.get("total_token_usage"):
-                usage = info["total_token_usage"]
-        duration = 0
-        try:
-            t0 = datetime.fromisoformat(meta["timestamp"].replace("Z", "+00:00"))
-            t1 = datetime.fromisoformat(last_ts.replace("Z", "+00:00"))
-            duration = round((t1 - t0).total_seconds())
-        except (KeyError, AttributeError, ValueError):
-            pass
-        return {"tokens_in": usage.get("input_tokens", 0),
-                "tokens_out": usage.get("output_tokens", 0) + usage.get("reasoning_output_tokens", 0),
-                "duration_s": duration, "model": model, "effort": effort,
-                "turns": turns or None, "thread": meta.get("id")}
-    return None
-
-
 def execution_record(requested_model: str, requested_effort: str, observed_model: str, observed_effort: str,
                      source: str, provider: str, is_t3: bool) -> dict:
     """Comparison of what AiDW requested with evidence emitted by the provider, never a capability guess."""
@@ -444,10 +332,6 @@ def append_execution(demand: Path, agent: str, provider: str, host: str | None, 
 
 def record(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     """Records a delegation made with a native subagent: metrics.md + header and summary."""
-    if getattr(args, "codex_task", None) and cfg["provider"]["name"] != "codex":
-        # a Codex delegation (global install) on a machine whose config is Claude's: Codex models and tokens
-        cfg = json.loads(json.dumps(cfg))
-        cfg["provider"]["name"] = "codex"
     rep = Report(quiet=True)
     ctx = load_context(cfg, rep)
     resolved = resolve(cfg, catalog, ctx, available_skills(ctx, rep), rep)
@@ -455,8 +339,6 @@ def record(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     provider = cfg["provider"]["name"]
     attach_variants(resolved, routing, catalog, rep)
     wanted = slugify(args.agent.rsplit(":", 1)[-1])
-    if wanted.startswith(CODEX_NS) and not any(wanted in (r, a["name"]) for r, a in resolved.items()):
-        wanted = wanted[len(CODEX_NS):]
     role, effort, model = None, args.effort or "", None
     for r, a in resolved.items():
         if r == ORCHESTRATOR:
@@ -516,19 +398,9 @@ def record(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         row["turns"] = args.tool_uses  # in the Claude subagent, the column holds the tool calls
     if args.usage_model:  # the mod added up the usage of each subagent response: the equivalent cost at API price
         row["cost_usd"] = api_cost(args.usage_model, args.input, args.cache_write, args.cache_read, args.output)
-    codex_usage = None
-    if provider == "codex" and args.codex_task:
-        codex_usage = codex_subagent_usage(args.codex_task)
-        if codex_usage:
-            row.update({k: codex_usage[k] for k in ("tokens_in", "tokens_out", "duration_s", "turns")})
-            if codex_usage.get("model") and codex_usage["model"] != model["model_id"]:
-                row["model"] = codex_usage["model"]
-        else:
-            rep.warn(f"session of subagent {args.codex_task!r} not found in {CODEX_HOME / 'sessions'}")
-        row["limits"] = codex_limits()
     rec_provider = (getattr(args, "provider", None) or active_route.get("provider") or provider).strip().lower()
     is_t3 = bool(getattr(args, "t3_task", None)) or getattr(args, "host", None) in ("t3", "t3-code")
-    known = recorded_by_mod(demand, row) if args.tokens is None and not args.codex_task else None
+    known = recorded_by_mod(demand, row) if args.tokens is None else None
     if known:
         row.update(known)
         rep.warn("the aidw-mods mod already recorded this delegation: nothing was written")
@@ -547,13 +419,6 @@ def record(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     source = "explicit" if observed_model or observed_effort else "unknown"
     if rec_provider == "claude" and not observed_model and args.usage_model:
         observed_model, source = args.usage_model, "claude_usage_model"
-    if codex_usage:
-        if not observed_model and codex_usage.get("model"):
-            observed_model, source = codex_usage["model"], "codex_turn_context"
-        if not observed_effort and codex_usage.get("effort"):
-            observed_effort = codex_usage["effort"]
-            if source == "unknown":
-                source = "codex_turn_context"
     execution = execution_record(requested_model, requested_effort, observed_model, observed_effort, source,
                                  rec_provider, is_t3)
     for field in ("model", "effort"):
@@ -563,7 +428,7 @@ def record(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     append_execution(demand, a["name"], rec_provider, getattr(args, "host", None), getattr(args, "t3_task", None),
                      args.label, execution)
     real_id = row["model"] != model["model_id"]
-    if real_id:  # the Codex session ran on another model: the header shows the real one
+    if real_id:  # the mod saw another model: the header shows the real one
         real = next((m for m in catalog.values() if m["model_id"] == row["model"]), {})
         model = {**model, "name": real.get("name", row["model"]), "label": real.get("label", row["model"]),
                  "model_id": row["model"]}

@@ -25,16 +25,14 @@ SOURCES = CORE_SOURCES + ["agents", "skills", "orchestrator", "workflows", "mods
 # proves they are no longer written.
 GENERATED = ["CLAUDE.md", "AGENTS.md", ".mcp.json", ".aidw", ".claude", ".codex", ".agents"]
 # What install writes outside the root (the sandbox's homes, next to it), per scenario command.
-OUTSIDE = {"claude": ["claude-home/settings.json"], "codex": ["codex-home/agents", "agents-skills"]}
+OUTSIDE = {"claude": ["claude-home/settings.json"]}
 # The mods plugin is copied as is from mods/ (its own tests cover it): only its place in the marketplace counts.
 SKIPPED = (".aidw/marketplace/plugins/aidw-mods/",)
 UPDATE = os.environ.get("AIDW_UPDATE_GOLDEN") == "1"
 
-# name: (provider, delegation, context). Native → `install`; headless → `apply` (the executor's inputs).
+# name: (provider, delegation, context), checked with `install`.
 SCENARIOS = {
     "claude-native-contexto": ("claude", "native", "exemplo"),
-    "claude-headless-sem-contexto": ("claude", "headless", ""),
-    "codex-native-contexto": ("codex", "native", "exemplo"),
 }
 
 
@@ -149,8 +147,6 @@ def snapshot(root: Path, outside: tuple[str, ...] = ()) -> dict[str, str]:
         data["files"] = {k: "<sha>" for k in data.get("files", {}) if not k.startswith("plugins/aidw-mods/")}
         if "mods_version" in data:
             data["mods_version"] = "<version>"
-        if "codex" in data:
-            data["codex"]["files"] = {k: "<sha>" for k in data["codex"].get("files", {})}
         files[manifest] = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     version = re.compile(r"\b(\d+\.\d+\.\d+)-[0-9a-f]{10}\b")
     return {k: version.sub(r"\1-<hash>", v) for k, v in files.items()}

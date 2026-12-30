@@ -3,7 +3,7 @@
 
 import type { Elements, ThemeKey } from 'claude-code'
 
-import type { Delegation, DemandKind, Doubt, Finding, HoverProvider, PrComment, OrchestratorStep, ProviderFunction, ProviderInfo, ProviderUsage, ProviderWindows, ReviewFilter, RunningAgent, Snapshot, Usage, WorkerFailure } from '../types'
+import type { Delegation, DemandKind, Doubt, Finding, PrComment, OrchestratorStep, ReviewFilter, RunningAgent, Snapshot, Usage, WorkerFailure } from '../types'
 import { agentModel, agentsShown, agentTokens, compact } from './aidw'
 import { isFixedStatus, kindLabel } from './artifacts'
 import { t, tk } from './i18n'
@@ -23,11 +23,6 @@ export type Actions = {
   toggleFilter: (kind: keyof Omit<ReviewFilter, 'open'>, value: string) => void
   toggleFilters: () => void
   expand: (key: string) => void
-  toggleProvider: (name: string, enable: boolean) => void
-  assignProvider: (name: string, provider: string) => void
-  assignModel: (name: string, model: string) => void
-  updateProvider: (name: string) => void
-  checkUpdates: () => void
 }
 
 export type ViewState = {
@@ -47,21 +42,7 @@ export type ViewState = {
   expanded: Record<string, boolean>
 }
 
-export type View = 'general' | 'metrics' | 'decide' | 'providers'
-
-export type ProviderViewState = {
-  providers: ProviderInfo[] | null
-  functions: ProviderFunction[]
-  usage: Record<string, ProviderUsage> | null
-  claude: Usage | null
-  busy: Record<string, boolean>
-  updating: Record<string, boolean>
-  errors: Record<string, string>
-  now: number
-  surface: string
-  /** Width of the panel in columns; 0 when the surface does not say. */
-  columns: number
-}
+export type View = 'general' | 'metrics' | 'decide'
 
 /**
  * The panels (panel v4): each one is its own pane, opened by the strip button or the command, never by itself. Inside
@@ -104,16 +85,6 @@ export const VIEWS: Record<View, { title: Key; command: string; tabs: Record<Dem
       explain: [['questions', 'tab.questions']],
     },
   },
-  providers: {
-    title: 'view.providers',
-    command: 'providers',
-    tabs: {
-      development: [['providers', 'view.providers']],
-      'pr-review': [['providers', 'view.providers']],
-      survey: [['providers', 'view.providers']],
-      ...lean([['providers', 'view.providers']]),
-    },
-  },
 }
 
 /** The panel name for the demand kind: in a survey, a refinement or an explanation, the tests and review panel is the questions one. */
@@ -129,7 +100,6 @@ const TAB_ALIAS: Record<string, string> = {
   // old Portuguese ids
   geral: 'general',
   metricas: 'metrics',
-  provedores: 'providers',
   decidir: 'decide',
   revisao: 'review',
   comentarios: 'comments',
@@ -187,7 +157,7 @@ const answered = (d: Doubt) => /respondid|answered/i.test(d.group)
 /** The panel and tab of an argument (`/panel review`): a panel by name, or the panel that has the tab; otherwise General. */
 export function viewFor(kind: DemandKind, arg: string): { view: View; tab: string } {
   const id = TAB_ALIAS[arg] ?? arg
-  if (id === 'decide' || id === 'metrics' || id === 'providers') return { view: id, tab: '' }
+  if (id === 'decide' || id === 'metrics') return { view: id, tab: '' }
   const view = (Object.keys(VIEWS) as View[]).find(v => VIEWS[v].tabs[kind].some(([t]) => t === id))
   if (view) return { view, tab: id }
   // the whole tests and review panel by its old names (`review` is also a tab, matched above when the kind has it)
@@ -448,7 +418,7 @@ const level = (p: number) => (p >= HIGH ? C.red : p >= WARN ? C.amber : C.dim)
 
 /** The panel buttons in the strip; without them (panel off in the context), the strip only has the demand. */
 export type BandNav = {
-  /** False before `/aidw go` has a demand: only the usage and the providers show. */
+  /** False before `/aidw go` has a demand: only the usage shows. */
   hasDemand: boolean
   open: (view: View) => void
   /** There are tests, review or questions in this demand (the button shows). */
@@ -508,114 +478,9 @@ export type BandSpace = { columns: number; rows: number }
 /** `us-1234` → `US 1234`. */
 const idLabel = (id: string) => id.toUpperCase().replace('-', ' ')
 
-/** Time left until an ISO instant, short: `45min`, `1h33`, `4d`; empty when it has passed. */
-export const timeLeft = (iso: string, now: number) => {
-  const min = Math.ceil((new Date(iso).getTime() - now) / 60_000)
-  if (!(min > 0)) return ''
-  if (min < 60) return `${min}min`
-  return min < 24 * 60 ? `${Math.floor(min / 60)}h${two(min % 60)}` : `${Math.floor(min / (24 * 60))}d`
-}
-
-/** Barely there on both themes: in the app `subtle` is the same grey as `inactive`. */
-const GHOST = '#8f8d8799'
-
-const shortReason = (text: string) => {
-  const line = text.split(/\r?\n/)[0]?.trim() ?? ''
-  return line.length > 80 ? `${line.slice(0, 79)}…` : line
-}
-
-const windowLabel = (kind: '5h' | '7d' | '30d') => (kind === '30d' ? t('band.goMonth') : kind)
-
-const worstWindow = (windows: ProviderWindows | undefined) => {
-  let worst: { kind: '5h' | '7d' | '30d'; percent: number } | null = null
-  for (const kind of ['5h', '7d', '30d'] as const) {
-    const w = windows?.[kind]
-    if (!w || !Number.isFinite(w.percent)) continue
-    if (!worst || w.percent > worst.percent) worst = { kind, percent: w.percent }
-  }
-  return worst
-}
-
-/** Why an active provider has no quota to show (the usage error, no data, or still consulting). */
-function hoverReason(item: HoverProvider): string {
-  if (item.error) return tk(`providers.error.${item.error}`, shortReason(item.error))
-  return item.hasUsage ? t('providers.noData') : t('providers.consulting')
-}
-
-/** OpenCode's block: a line per quota window (use, bar, when it renews), then the tokens of this machine. */
-function goCard(ui: UI, block: HoverProvider, now: number, first: boolean) {
-  const { Box, Text } = ui
-  const go = block.go
-  const quota = go?.quota
-  // fixed columns: the popover is as narrow as it can be, and text without a width wraps in it
-  const cell = (width: number, text: string, color: ThemeKey | typeof GHOST, end = false) => (
-    <Box width={width} flexShrink={0} justifyContent={end ? 'flex-end' : 'flex-start'}>
-      <Text size="footnote" color={color} wrap="truncate" tabular>{text}</Text>
-    </Box>
-  )
-  return (
-    <Box key="hover-opencode" flexDirection="column" rowGap="sm" width={34} flexShrink={0}>
-      <Box justifyContent="space-between" alignItems="center">
-        <Text size="footnote" weight="medium">OpenCode Go</Text>
-        {first && quota && <Text size="footnote" color={GHOST}>{t('band.goRenews')}</Text>}
-      </Box>
-      {quota ? (
-        <Box flexDirection="column" rowGap="xs">
-          {(['5h', '7d', '30d'] as const).map(k => {
-            const { percent, resetsAt } = quota[k]
-            const p = Math.round(percent)
-            return (
-              <Box key={`go-${k}`} alignItems="center" justifyContent="space-between">
-                {cell(7, k === '30d' ? t('band.goMonth') : k, C.dim)}
-                {meter(ui, `go-${k}-m`, p, p >= WARN ? level(p) : C.bar, 72)}
-                {cell(6, `${p}%`, p >= WARN ? level(p) : C.text, true)}
-                {cell(9, timeLeft(resetsAt, now), GHOST, true)}
-              </Box>
-            )
-          })}
-        </Box>
-      ) : (
-        <Text size="footnote" color={C.dim}>{hoverReason(block)}</Text>
-      )}
-      {quota && rule(ui, 'go-rule')}
-      {go && (
-        <Box flexDirection="column" rowGap="xs">
-          {([['band.goToday', go.today], ['band.goWeek', go.week]] as const).map(([label, use]) => (
-            <Box key={label} justifyContent="space-between">
-              <Text size="footnote" color={C.dim}>{t(label)}</Text>
-              <Text size="footnote" tabular>{t('band.goTokens', { tokens: compact(use.tokens) })}</Text>
-            </Box>
-          ))}
-        </Box>
-      )}
-    </Box>
-  )
-}
-
-/** Another provider's block in the usage hover: its quota windows or the short reason it has none. */
-function providerHoverCard(ui: UI, block: HoverProvider, now: number, first: boolean) {
-  const { Box, Text } = ui
-  const windows = block.windows ?? {}
-  const keys = (['5h', '7d', '30d'] as const).filter(k => windows[k])
-  return (
-    <Box key={`hover-${block.name}`} flexDirection="column" rowGap="sm" width={34} flexShrink={0}>
-      <Box justifyContent="space-between" alignItems="center">
-        <Text size="footnote" weight="medium">{block.label || providerLabel(block.name)}</Text>
-        {first && keys.length > 0 && <Text size="footnote" color={GHOST}>{t('band.goRenews')}</Text>}
-      </Box>
-      {keys.length > 0
-        ? <Box flexDirection="column" rowGap="xs">{providerQuotaLines(ui, `hover-${block.name}`, windows, now)}</Box>
-        : <Text size="footnote" color={C.dim}>{hoverReason(block)}</Text>}
-    </Box>
-  )
-}
-
-const hoverCard = (ui: UI, block: HoverProvider, now: number, first: boolean) =>
-  (block.name === 'opencode' ? goCard(ui, block, now, first) : providerHoverCard(ui, block, now, first))
-
-/** The strip; without a demand (`/aidw go` before one is chosen) it says so and keeps the usage and the providers. */
+/** The strip; without a demand (`/aidw go` before one is chosen) it says so and keeps the usage. */
 export function Band(ui: UI, s: Snapshot | null, running: RunningAgent[], usage: Usage | null, now: number, nav?: BandNav,
-  space: BandSpace = { columns: 0, rows: 0 }, hover: HoverProvider[] = [], context?: string | null) {
+  space: BandSpace = { columns: 0, rows: 0 }, context?: string | null) {
   const { Box, Text, Button } = ui
   const parts: unknown[] = []
   // quiet while there is room: the bar is the context's, or of a window near its limit
@@ -640,18 +505,6 @@ export function Band(ui: UI, s: Snapshot | null, running: RunningAgent[], usage:
       else add(kind, kind, p, `${p}%${at ? t('band.renewsAt', { at }) : ''}`, level(p))
     }
   }
-  // active CLI providers only show here (besides Claude) when their worst window reaches WARN
-  for (const block of hover) {
-    const worst = worstWindow(block.windows)
-    if (!worst) continue
-    const p = Math.round(worst.percent)
-    if (p < WARN) continue
-    parts.push(
-      <Box key={`provider-${block.name}`} columnGap="xs" alignItems="center">
-        <Text size="footnote" color={level(p)} tabular>{`${block.label || providerLabel(block.name)} ${windowLabel(worst.kind)} ${p}%`}</Text>
-      </Box>,
-    )
-  }
   // the current step next to the id; the model when it is not development
   const where = s ? [s.kind === 'development' ? '' : kindLabel(s.kind), s.progress.current].filter(Boolean).join(' · ') : t('band.noDemand')
   // one line per agent, in the lines left by the demand, the buttons and the gaps between them
@@ -670,17 +523,6 @@ export function Band(ui: UI, s: Snapshot | null, running: RunningAgent[], usage:
         {parts.length > 0 && (
           <Box key="usage" columnGap="sm" rowGap="xs" alignItems="center" flexWrap="wrap">
             {parts as never}
-            {/* the app opens it as its own popover (what it needs: a keyed parent, no `key` and no hover `scope` here: a scope
-                on a box that changes no style of its own lights nothing); elsewhere it covers the numbers */}
-            {hover.length > 0 && (
-              <Box position="absolute" top={0} right={0} display="none" hover={{ display: 'flex' }} backgroundColor={C.line}
-                flexDirection="column" rowGap="sm">
-                {hover.flatMap((block, i) => [
-                  ...(i > 0 ? [rule(ui, `hover-rule-${block.name}`)] : []),
-                  hoverCard(ui, block, now, i === 0),
-                ])}
-              </Box>
-            )}
           </Box>
         )}
       </Box>
@@ -691,7 +533,6 @@ export function Band(ui: UI, s: Snapshot | null, running: RunningAgent[], usage:
           {nav.diff && <Button key="run-diff" label={t('band.diff')} plain dimColor onPress={nav.diff} />}
           {nav.hasDemand && <Button key="open-general" label={t('view.general')} plain dimColor onPress={() => nav.open('general')} />}
           {nav.hasMetrics && <Button key="open-metrics" label={t('view.metrics')} plain dimColor onPress={() => nav.open('metrics')} />}
-          <Button key="open-providers" label={t('view.providers')} plain dimColor onPress={() => nav.open('providers')} />
           {s && nav.canDecide && (
             <Button key="open-decide" plain dimColor={!nav.pending} onPress={() => nav.open('decide')}>
               <Text>
@@ -1429,359 +1270,6 @@ function workersCard(ui: UI, list: WorkerFailure[]) {
       })}
     </Box>,
     t('metrics.workersRight'),
-  )
-}
-
-/** A provider's quota windows: fixed columns, and the bar takes what is left of the pane. */
-function providerQuotaLines(ui: UI, key: string, windows: Record<string, { percent: number; resetsAt: string }>, now: number) {
-  const { Box, Text } = ui
-  const cell = (width: number, text: string, color: ThemeKey | typeof GHOST, end = false) => (
-    <Box width={width} flexShrink={0} justifyContent={end ? 'flex-end' : 'flex-start'}>
-      <Text size="footnote" color={color} wrap="truncate" tabular>{text}</Text>
-    </Box>
-  )
-  return (['5h', '7d', '30d'] as const)
-    .filter(k => windows[k])
-    .map(k => {
-      const { percent, resetsAt } = windows[k]!
-      const p = Math.round(percent)
-      return (
-        <Box key={`${key}-${k}`} alignItems="center">
-          {cell(7, k === '30d' ? t('band.goMonth') : k, C.dim)}
-          <Box flexGrow={1} flexShrink={1}>{bar(ui, `${key}-${k}-m`, p, p >= WARN ? level(p) : C.bar)}</Box>
-          {cell(6, `${p}%`, p >= WARN ? level(p) : C.text, true)}
-          {cell(9, timeLeft(resetsAt, now), GHOST, true)}
-        </Box>
-      )
-    })
-}
-
-/** The quotas and tokens of a provider section; only called for an enabled provider. */
-function providerQuotas(ui: UI, p: ProviderInfo, v: ProviderViewState) {
-  const { Box, Text } = ui
-  if (p.name === 'claude') {
-    const limits = v.claude?.limits ?? []
-    const windows: Record<string, { percent: number; resetsAt: string }> = {}
-    for (const l of limits) if (l.kind === '5h' || l.kind === '7d') windows[l.kind] = { percent: l.percent, resetsAt: l.resetsAt }
-    if (Object.keys(windows).length) {
-      return <Box flexDirection="column" rowGap="xs">{providerQuotaLines(ui, 'providers-claude', windows, v.now)}</Box>
-    }
-    const reason = t(v.claude ? 'providers.noData' : 'providers.noMeasurement')
-    return <Text size="footnote" color={C.dim}>{`${t('providers.quotaUnavailable')} · ${reason}`}</Text>
-  }
-  const u = v.usage?.[p.name]
-  // just turned on, or the first read: the answer is on its way
-  if (!u) return <Text size="footnote" color={C.dim}>{t('providers.consulting')}</Text>
-  const windows = u.windows ?? {}
-  const hasWindows = (['5h', '7d', '30d'] as const).some(k => windows[k])
-  const tokens = p.name === 'opencode' ? u.tokens : undefined
-  return (
-    <Box flexDirection="column" rowGap="xs">
-      {hasWindows
-        ? <Box flexDirection="column" rowGap="xs">{providerQuotaLines(ui, `providers-${p.name}`, windows, v.now)}</Box>
-        : (
-          <Text size="footnote" color={C.dim}>
-            {`${t('providers.quotaUnavailable')} · ${u.error ? tk(`providers.error.${u.error}`, shortReason(u.error)) : t('providers.noData')}`}
-          </Text>
-        )}
-      {hasWindows && tokens && rule(ui, `providers-${p.name}-rule`)}
-      {tokens && (
-        <Box flexDirection="column" rowGap="xs">
-          {([['band.goToday', tokens.today], ['band.goWeek', tokens.week]] as const).map(([label, use]) => (
-            <Box key={label} justifyContent="space-between">
-              <Text size="footnote" color={C.dim}>{t(label)}</Text>
-              <Text size="footnote" tabular>{t('band.goTokens', { tokens: compact(use.tokens) })}</Text>
-            </Box>
-          ))}
-        </Box>
-      )}
-    </Box>
-  )
-}
-
-const FUNCTION_LABEL: Record<string, Key> = {
-  explore: 'providers.fn.explore',
-  code: 'providers.fn.code',
-  docs: 'providers.fn.docs',
-  tests: 'providers.fn.tests',
-  research: 'providers.fn.research',
-  second_opinion: 'providers.fn.second_opinion',
-}
-
-const functionLabel = (name: string) => {
-  const key = FUNCTION_LABEL[name]
-  return key ? t(key) : name
-}
-
-/** The functions an active provider currently does: Claude starts with its fixed part. */
-function providerFunctionsText(p: ProviderInfo, v: ProviderViewState): string {
-  const assigned = v.functions.filter(f => f.provider === p.name).map(f => lower(functionLabel(f.name)))
-  if (p.name === 'claude') return [lower(t('providers.fn.orchestrate')), ...assigned].join(', ')
-  return assigned.length ? assigned.join(', ') : t('providers.noFunction')
-}
-
-function providerControl(ui: UI, p: ProviderInfo, v: ProviderViewState, act: Actions) {
-  const { Text, Button } = ui
-  const busy = !!v.busy[p.name]
-  if (p.name === 'claude') return null
-  if (p.state === 'blocked') return <Text size="footnote" color={C.dim}>{t('providers.blocked')}</Text>
-  if (p.state === 'not_installed' && !p.active) return <Text size="footnote" color={C.dim}>{t('providers.notInstalled')}</Text>
-  const on = p.active
-  return (
-    <Button key={`provider-${p.name}`} label={busy ? '…' : t(on ? 'providers.off' : 'providers.on')} plain dimColor
-      onPress={() => { if (!busy) act.toggleProvider(p.name, !on) }} />
-  )
-}
-
-/** The installed version, the update state and the Update button of a provider card. */
-function providerVersion(ui: UI, p: ProviderInfo, v: ProviderViewState, act: Actions) {
-  const { Box, Text, Button } = ui
-  const version = p.version
-  if (!version) return null
-  const { installed, latest } = version
-  const updating = !!v.updating[p.name]
-  let text = installed
-  let note = ''
-  let warning = ''
-  let action = false
-  switch (version.state) {
-    case 'available':
-      text = installed && latest ? `${installed} → ${latest}` : installed || latest
-      action = true
-      break
-    case 'waiting':
-      text = installed
-      note = t('providers.version.waiting')
-      break
-    case 'major':
-      text = installed && latest ? `${installed} → ${latest}` : installed || latest
-      warning = version.message || t('providers.version.major')
-      break
-    case 'error':
-      text = installed
-      note = version.message || t('providers.version.error')
-      action = true
-      break
-    case 'unknown':
-      text = installed || t('providers.version.unknown')
-      action = true
-      break
-    default:
-      text = installed
-      break
-  }
-  const right = updating
-    ? <Text key={`updating-${p.name}`} size="footnote" color={C.claude}>{t('providers.updating')}</Text>
-    : action
-      ? <Button key={`update-${p.name}`} label={t('providers.update')} plain dimColor onPress={() => act.updateProvider(p.name)} />
-      : null
-  return (
-    <Box key={`version-${p.name}`} flexDirection="column" rowGap="xs">
-      <Box justifyContent="space-between" alignItems="center" columnGap="md">
-        <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap="xs">
-          {text && <Text size="footnote" color={C.dim}>{text}</Text>}
-          {note && <Text size="footnote" color={C.dim}>{note}</Text>}
-        </Box>
-        {right as never}
-      </Box>
-      {warning && <Text size="footnote" color={C.amber}>{warning}</Text>}
-    </Box>
-  )
-}
-
-/** The models that appeared since the last check, in the discreet highlight color. */
-function providerNewModels(ui: UI, p: ProviderInfo) {
-  const { Text } = ui
-  const models = p.new_models ?? []
-  if (!models.length) return null
-  const shown = models.slice(0, 2)
-  const extra = models.length - shown.length
-  const list = `${shown.join(', ')}${extra > 0 ? ` +${extra}` : ''}`
-  return <Text key={`models-${p.name}`} size="footnote" color={C.blue}>{t('providers.newModels', { list })}</Text>
-}
-
-const hhmm = (at: string): string => {
-  if (!at) return ''
-  const d = new Date(at)
-  if (Number.isNaN(d.getTime())) return ''
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
-
-/** The local time of the most recent check among the providers. */
-function latestCheckText(providers: ProviderInfo[]): string {
-  let best = -Infinity
-  let latest = ''
-  for (const p of providers) {
-    const at = p.version?.at ?? ''
-    const time = at ? Date.parse(at) : NaN
-    if (!Number.isFinite(time)) continue
-    if (time > best) {
-      best = time
-      latest = at
-    }
-  }
-  return hhmm(latest)
-}
-
-function providerSection(ui: UI, p: ProviderInfo, v: ProviderViewState, act: Actions, cardWidth: number | string) {
-  const { Box, Text } = ui
-  const claude = p.name === 'claude'
-  const active = p.active
-  const dim = !active
-  const border = claude ? C.claude : C.line
-  const error = v.errors[p.name]
-  const reason = (p.state === 'not_installed' || p.state === 'blocked') ? p.reason : ''
-  const control = providerControl(ui, p, v, act)
-  return (
-    <Box key={`provider-section-${p.name}`} flexDirection="column" rowGap="xs" borderStyle="round" borderColor={border}
-      width={cardWidth} minWidth={32} flexGrow={1}>
-      <Box justifyContent="space-between" alignItems="center" gap={2}>
-        <Box columnGap="xs" alignItems="center">
-          <Text weight="medium" color={dim ? C.dim : undefined}>{p.label || providerLabel(p.name)}</Text>
-          {active && p.state === 'not_installed' && <Text size="footnote" color={C.dim}>{t('providers.notInstalled')}</Text>}
-        </Box>
-        {control as never}
-      </Box>
-      {providerVersion(ui, p, v, act)}
-      {providerNewModels(ui, p)}
-      {active && <Text size="footnote" color={C.dim}>{providerFunctionsText(p, v)}</Text>}
-      {reason && <Text size="footnote" color={C.dim}>{reason}</Text>}
-      {error && <Text size="footnote" color={C.red}>{error}</Text>}
-      {active && providerQuotas(ui, p, v)}
-    </Box>
-  )
-}
-
-/** The "who does what" rows: the fixed orchestration part and one selector per function. */
-function functionsSection(ui: UI, v: ProviderViewState, act: Actions) {
-  const { Box, Text, Select } = ui
-  const anyBusy = Object.values(v.busy).some(Boolean)
-  const narrow = v.columns > 0 && v.columns < 80
-  const optionLabel = (value: string) => {
-    if (value === 'none') return t('providers.none')
-    const p = v.providers?.find(x => x.name === value)
-    const label = p?.label || providerLabel(value)
-    const on = p?.active === true && p.state === 'on'
-    return on ? label : `${label}${t('providers.turnOnSuffix')}`
-  }
-  const modelControl = (f: ProviderFunction) => {
-    if (f.model === undefined || f.provider === 'none') return null
-    const provider = v.providers?.find(x => x.name === f.provider)
-    const families = provider?.families ?? []
-    const current = f.model || 'auto'
-    const known = families.some(x => x.family === current)
-    const options = [
-      { value: 'auto', label: t('providers.modelAuto') },
-      ...families.map(x => ({ value: x.family, label: x.label || x.family })),
-      ...(current !== 'auto' && !known
-        ? [{ value: current, label: `${current}${t('providers.modelUnavailable')}` }]
-        : []),
-    ]
-    if (options.length <= 1) return <Text key={`model-auto-${f.name}`} color={C.dim}>{t('providers.modelAuto')}</Text>
-    return (
-      <Select key={`model-${f.name}`} value={current} options={options}
-        onSelect={value => { if (value !== current) act.assignModel(f.name, value) }} />
-    )
-  }
-  const lines = [
-    <Box key="fn-orchestrate" justifyContent="space-between" alignItems="center" gap={2}>
-      <Text>{t('providers.fn.orchestrate')}</Text>
-      <Text color={C.dim}>Claude</Text>
-    </Box>,
-    ...v.functions.map(f => {
-      const error = v.errors[`function:${f.name}`]
-      const current = f.provider
-      const options = f.options.map(value => ({ value, label: optionLabel(value) }))
-      const picker = options.length > 0
-        ? (
-          <Select key={`function-${f.name}`} value={current} options={options}
-            onSelect={value => { if (value !== current) act.assignProvider(f.name, value) }} />
-        )
-        : <Text key={`function-${f.name}-none`} color={C.dim}>—</Text>
-      const model = modelControl(f)
-      const controls = anyBusy
-        ? [<Text key={`function-${f.name}-busy`} size="footnote" color={C.dim}>…</Text>]
-        : [picker, ...(model ? [model] : [])]
-      const row = narrow
-        ? (
-          <Box key={`fn-line-${f.name}`} flexDirection="column" rowGap="xs">
-            <Text key={`fn-name-${f.name}`}>{functionLabel(f.name)}</Text>
-            <Box key={`fn-controls-${f.name}`} flexDirection="row" flexWrap="wrap" alignItems="center" columnGap="sm" rowGap="xs">
-              {controls}
-            </Box>
-          </Box>
-        )
-        : (
-          <Box key={`fn-line-${f.name}`} flexDirection="row" justifyContent="space-between" alignItems="center" gap={2}>
-            <Text key={`fn-name-${f.name}`}>{functionLabel(f.name)}</Text>
-            <Box key={`fn-controls-${f.name}`} flexDirection="row" flexWrap="wrap" justifyContent="flex-end" alignItems="center" columnGap="sm" rowGap="xs">
-              {controls}
-            </Box>
-          </Box>
-        )
-      const family = f.model && f.model !== 'auto'
-        ? (v.providers?.find(x => x.name === f.provider)?.families ?? []).find(x => x.family === f.model)
-        : undefined
-      return (
-        <Box key={`fn-row-${f.name}`} flexDirection="column" rowGap="xs">
-          {row}
-          {family?.model_id && <Text key={`model-id-${f.name}`} size="footnote" color={C.dim}>{family.model_id}</Text>}
-          {error && <Text key={`function-${f.name}-error`} size="footnote" color={C.red}>{error}</Text>}
-        </Box>
-      )
-    }),
-  ]
-  return card(
-    ui,
-    'providers-functions',
-    t('providers.functionsTitle'),
-    <Box key="providers-functions-rows" flexDirection="column" rowGap="xs">
-      {lines.flatMap((line, i) => (i === 0 ? [line] : [rule(ui, `providers-functions-rule-${i}`), line]))}
-    </Box>,
-  )
-}
-
-/** The panel footer: the latest check time and the Check now button (only when the answer has update data). */
-function updatesFooter(ui: UI, v: ProviderViewState, act: Actions) {
-  const { Box, Text, Button } = ui
-  const time = latestCheckText(v.providers ?? [])
-  const checking = !!v.updating.check
-  return (
-    <Box key="providers-updates" justifyContent="space-between" alignItems="center" columnGap="md">
-      <Text size="footnote" color={C.dim}>{time ? t('providers.lastCheck', { time }) : ''}</Text>
-      <Button key="updates-check" label={checking ? '…' : t('providers.checkNow')} plain dimColor
-        onPress={() => { if (!checking) act.checkUpdates() }} />
-    </Box>
-  )
-}
-
-/** The Providers panel: this machine's CLI providers, functions, quotas and on/off switches (no demand needed). */
-export function Providers(ui: UI, v: ProviderViewState, act: Actions) {
-  const { Box, Text } = ui
-  const header = (
-    <Box key="hdr" justifyContent="space-between" alignItems="center" columnGap="md">
-      <Text size="title" weight="medium">{t('view.providers')}</Text>
-      <ui.Button key="refresh" label="↻" hotkey={v.surface === 'terminal' ? 'r' : undefined} plain dimColor onPress={() => act.refresh()} />
-    </Box>
-  )
-  if (!v.providers) {
-    return <Box flexDirection="column" rowGap="md">{header}<Text color={C.dim}>{t('providers.consulting')}</Text></Box>
-  }
-  if (!v.providers.length) {
-    return <Box flexDirection="column" rowGap="md">{header}<Text color={C.dim}>{t('providers.empty')}</Text></Box>
-  }
-  const cols = v.columns ?? 0
-  const two = cols >= 80
-  const cardWidth: number | string = cols > 0 ? (two ? Math.floor((cols - 3) / 2) : '100%') : '48%'
-  return (
-    <Box flexDirection="column" rowGap="md">
-      {header}
-      <Box key="providers-grid" flexDirection="row" flexWrap="wrap" columnGap="sm" rowGap="sm">
-        {v.providers.map(p => providerSection(ui, p, v, act, cardWidth))}
-      </Box>
-      {v.functions.length > 0 && functionsSection(ui, v, act)}
-      {v.providers.some(p => p.version !== undefined) && updatesFooter(ui, v, act)}
-    </Box>
   )
 }
 

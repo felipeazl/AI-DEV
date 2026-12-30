@@ -5,9 +5,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from aidw_core.config.defaults import CODEX_SUBAGENT_GUARD, GENERATED_MARK, ORCHESTRATOR
-from aidw_core.config.paths import GEN_AGENTS_DIR, MODE_SOURCES, ORCH_REF_DIR
-from aidw_core.config.base import prompt_host
+from aidw_core.config.defaults import GENERATED_MARK, ORCHESTRATOR
+from aidw_core.config.paths import MODE_SOURCES, ORCH_REF_DIR
 from aidw_core.config.context_data import (
     context_files, csv_field, orchestrator_policy_refs, policy_files, read_frontmatter,
 )
@@ -71,29 +70,15 @@ def mode_source(path: Path) -> tuple[dict[str, str], str, str]:
     return meta, (text[:m.start()] if m else text).strip(), (text[m.start():] if m else "").strip()
 
 
-def team_section(resolved: dict, cfg: dict, ns: str) -> str:
-    provider, mode = prompt_host(cfg), cfg["delegation"]["mode"]
-    if provider == "antigravity":  # the model comes from `route`; planner and reviewer are this chat's
-        rows = [f"| `{ns}{a['name']}` | {a['display']} | {role} | "
-                + ("this chat" if role in ("planner", "reviewer") else "chosen by `route`")
-                + f" | {'enabled' if a['enabled'] else 'disabled — do not delegate'} |"
-                for role, a in resolved.items() if role != ORCHESTRATOR]
-        return "\n".join(["## Team", "", "| Agent | Display name | Role | Model | Status |", "|---|---|---|---|---|",
-                          *rows])
-    first_col = {"headless": "Agent (`--agent`)", "native": "Agent"}[mode]
-    with_definition = not (provider == "claude" and mode == "native")
-    team = [f"| {first_col} | Display name | Role | Model | Default effort |"
-            + (" Definition |" if with_definition else "") + " Status |",
-            "|---|---|---|---|---|" + ("---|" if with_definition else "") + "---|"]
+def team_section(resolved: dict, ns: str) -> str:
+    team = ["| Agent | Display name | Role | Model | Default effort | Status |", "|---|---|---|---|---|---|"]
     for role, a in resolved.items():
         if role == ORCHESTRATOR:
             continue
         status = "enabled" if a["enabled"] else "disabled — do not delegate"
         eff = a["effort"] if a["model"].get("efforts") else "—"
-        definition = f"`{(GEN_AGENTS_DIR / (a['name'] + '.md')).as_posix()}`" if a["enabled"] else "—"
         team.append(f"| `{ns}{a['name']}` | {a['display']} | {role} | {a['model']['name']} "
-                    f"(`{model_tag(a['model'])}`) | {eff} |" + (f" {definition} |" if with_definition else "")
-                    + f" {status} |")
+                    f"(`{model_tag(a['model'])}`) | {eff} | {status} |")
     return "\n".join(["## Team", "", *team])
 
 
@@ -102,15 +87,11 @@ def render_orchestrator_common(resolved: dict, cfg: dict, ctx: dict | None, tpl:
     """What every orchestrator mode shares, written once in the `aidw` skill (and, without a plugin, at the end of
     `orchestrator_md`): runtime, how to delegate, skills, systems, policies and the context's own text."""
     orch = resolved[ORCHESTRATOR]
-    provider, mode = prompt_host(cfg), cfg["delegation"]["mode"]
     parts = [
-        CODEX_SUBAGENT_GUARD if provider == "codex" and mode == "native" else "",
         "\n".join(["## Runtime", "",
                    f"- You are `{orch['name']}` — {orch['display']} (role `orchestrator`), the main chat.",
-                   ("- Your model: the one selected in this chat" if provider == "antigravity" else
-                    f"- Your model: the one selected in this chat (recommended: {model_label(orch)})"
-                    if provider == "claude" else f"- Your model: {model_label(orch)}"),
-                   f"- Delegation mode: **{mode}**",
+                   f"- Your model: the one selected in this chat (recommended: {model_label(orch)})",
+                   f"- Delegation mode: **{cfg['delegation']['mode']}**",
                    *runtime_lines(cfg, ctx, orchestrator=True),
                    *([f"- This chat may be in any folder: run the AiDW commands by absolute path "
                       f"(`{aidw_command(True)} ...`)."] if ns else [])]),
@@ -134,7 +115,7 @@ verified, failed and untested criteria. Check the boundary example and preserved
 evidence. Missing evidence is unverified. A successful build alone cannot prove behavior. For a correction, pass
 the retained finding or failed step, reproduction, expected result and evidence. Recheck the fix and affected
 behavior. For another author's PR, use the PR review workflow without creating a delivery or assigning fixes.""",
-        skills_section(orch["skills"], skills, provider, ns=ns, rules_dir=rules_dir),
+        skills_section(orch["skills"], skills, ns=ns, rules_dir=rules_dir),
         systems_section(ctx, detailed=False),
         "# Policies",
         *[tpl.include(p) for p in policy_files(ctx, ORCHESTRATOR) if p not in {r["source"] for r in refs.values()}],
@@ -172,7 +153,7 @@ def render_mode(mode: str, resolved: dict, cfg: dict, ctx: dict | None, tpl: Tem
             "{{routing_rules}}", routing_rules_table(routing, ctx)).replace(
             AUTO_TRIAGE_MARKER, AUTO_TRIAGE_BLOCK if cfg.get("review", {}).get("auto_triage") == "suggestions" else ""),
         *inline,
-        team_section(resolved, cfg, ns),
+        team_section(resolved, ns),
         effort_table(resolved, routing, cfg, ns),
         "" if roles else workflows_section(ctx),
         mcp_orchestrator_section(servers, resolved),

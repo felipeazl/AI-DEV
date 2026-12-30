@@ -138,11 +138,6 @@ def slugify(text: str) -> str:
     return re.sub(r"-{2,}", "-", re.sub(r"[^a-z0-9]+", "-", s)).strip("-")
 
 
-def prompt_host(cfg: dict) -> str:
-    """Whose tools the generated prompts describe: Antigravity is a host rendered from the Claude catalog."""
-    return cfg["provider"].get("host") or cfg["provider"]["name"]
-
-
 def agent_names(role: str, agent: dict) -> tuple[str, str]:
     """(slug, display name). The configured name may have accents and spaces; the slug is the
     identifier used in commands and files."""

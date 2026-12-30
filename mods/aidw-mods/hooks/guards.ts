@@ -2,7 +2,6 @@
 // Pure (no `$`): register.tsx builds the `DelegationCheck` from runtime.json, routes.json, the demand and the conversation.
 
 import type { DemandKind } from '../types'
-import { providerName } from './aidw'
 import { t } from './i18n'
 import { TERM } from './names'
 
@@ -79,16 +78,8 @@ export function checkDelegation(check: DelegationCheck): string | null {
   if (!allowed.includes(bare)) {
     return fix(t('guard.variant', { variant: bare, agent, allowed: allowed.map(a => `\`${a}\``).join(', ') }))
   }
-  // The route says this role does not run as a subagent (chat or CLI provider): the chat does it or the CLI does.
-  // Changing the mode is the way out, not naming a model.
-  const method = check.route?.method
-  if (method === 'inline' || method === 'cli') {
-    return fix(t(method === 'cli' ? 'guard.cli' : 'guard.inline', {
-      agent,
-      role: runtime.roles[agent] ?? agent,
-      provider: providerName(check.route?.provider),
-    }))
-  }
+  // The route says this role does not run as a subagent: the chat does the step. Naming a model is not the way out.
+  if (check.route?.method === 'inline') return fix(t('guard.inline', { agent, role: runtime.roles[agent] ?? agent }))
   if (prompt.length > MAX_PROMPT) return fix(t('guard.long', { n: prompt.length }))
 
   if (runtime.routeMode && !userAskedModel) {

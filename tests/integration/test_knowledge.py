@@ -181,8 +181,9 @@ class KnowledgeTest(WorktreeSupport, unittest.TestCase):
             self.assertEqual(chk["errors"], [], "the generated index does not break the check")
 
             self.assertEqual(run_aidw(root, "apply").returncode, 0)
-            gen = (root / ".aidw" / "agents" / "coder.md").read_text(encoding="utf-8")
-            self.assertIn(f"- Knowledge: `{(kb / 'sistemas' / 'sistema-a.md').as_posix()}`", gen)
+            gen = (root / ".aidw" / "contexts" / "exemplo" / "agents" / "coder.md").read_text(encoding="utf-8")
+            system = (root / ".aidw" / "contexts" / "exemplo" / "systems" / "sistema-a.md").read_text(encoding="utf-8")
+            self.assertIn(f"- Knowledge: `{(kb / 'sistemas' / 'sistema-a.md').as_posix()}`", system)
             self.assertIn("kb show <system|note>", gen)
             self.assertIn("a fact, not a rule", gen, "the note describes; the team guide and the policies decide")
 

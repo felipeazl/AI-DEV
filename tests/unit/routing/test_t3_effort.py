@@ -80,9 +80,10 @@ class T3EffortRoutingTest(unittest.TestCase):
         manual = evaluate_route(**common, role="qa", host="t3-code", chat_provider="claude", qa_task="manual")
         self.assertEqual((manual["method"], manual["provider"], manual["model_id"]),
                          ("inline", "claude", "current-chat"))
-        native = evaluate_route(**{**common, "provider_info": codex_provider_info()}, role="coder", host="codex", chat_provider="codex")
+        native = evaluate_route(**{**common, "provider_info": codex_provider_info()}, role="coder",
+                                host="claude-code", chat_provider="claude")
         self.assertEqual((native["method"], native["provider"], native["model_id"], native["effort"]),
-                         ("native", "codex", "gpt-6.1-terra", "high"))
+                         ("native", "claude", "gpt-6.1-terra", "high"))
 
     def test_partial_context_override_keeps_unmentioned_t3_values(self) -> None:
         with patch.object(sys, "path", [str(REPO), *sys.path]):
