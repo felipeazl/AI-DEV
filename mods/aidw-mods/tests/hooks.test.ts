@@ -101,7 +101,8 @@ const DEMANDS: Record<string, Record<string, string>> = {
   },
 }
 
-const norm = (path: string) => path.replace(/\\/g, '/')
+/** Outside Windows the engine takes `C:/…` as relative and puts the current folder in front: drop it. */
+const norm = (path: string) => path.replace(/\\/g, '/').replace(/^.*\/(?=C:\/)/, '')
 const PROPS_BAND = { hasSurvey: false, isWorking: false, maxRows: 4, bodyColumns: 160, scroll: { offset: 0, bodyRows: 4 }, view: {} }
 const PROPS_PANE = { title: 'AiDW', isFocused: true, bodyColumns: 160, placement: 'dock' as const, scroll: { offset: 0, bodyRows: 40 }, view: {} }
 
