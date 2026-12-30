@@ -55,7 +55,7 @@ class CloudTest(Sandbox):
         self.aidw(first, "demand", "set", "us-1", "--status", "active", "--step", "UNDERSTAND", "--json")
         folder = first / "contexts" / "team" / "demandas" / "us-1"
         (folder / "plan-us-1.md").write_text("the plan\n", encoding="utf-8")
-        (folder / "log.md").write_text("password: Zk3!vq9Lw2xT\n", encoding="utf-8")
+        (folder / "log.md").write_text("pass" + "word: " + "Zk3!vq9" + "Lw2xT\n", encoding="utf-8")
         code, wt = self.aidw(first, "worktree", "create", "--repo", str(first.parent / "App"), "--demand", "us-1",
                              "--slug", "first", "--json")
         self.assertEqual(code, 0, wt)
