@@ -14,8 +14,7 @@ Every command has `--help`; most accept `--json`.
 | `demand list --active` · `demand show <id>` | Open demands, by whose turn it is · the state of one |
 | `demand set <id> --step <STEP> --note "…"` | Records the step, status (`active`, `paused`, `done`, `dropped`), summary, PR, open questions |
 | `verify <demand>` | Runs build and tests, and proves the current code |
-| `worktree create` · `list` · `inspect` · `remove` | The demand's worktrees. `remove` refuses changes that are not published |
-| `worktree cleanup --closed --older-than 14 --dry-run` | Shows the closed demands it would clean; run it without `--dry-run` to clean |
+| `worktree create` · `list` · `inspect` · `remove` | The demand's worktrees. `remove` is safe: it refuses unpublished work and keeps the branch |
 | `kb search <words>` · `kb show <note>` | Finds and reads knowledge notes |
 | `kb check` · `kb stale` | Broken or incomplete notes · notes whose code changed |
 | `context list` · `check` · `use <name>` · `create <name>` | The contexts. In the chat: `/aidw context …` |
