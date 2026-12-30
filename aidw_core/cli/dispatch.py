@@ -161,6 +161,14 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     p_vf.add_argument("demand", help="demand id, e.g. us-1234")
     p_vf.add_argument("--timeout", type=int, default=1800, help="maximum seconds per command (default 1800)")
     p_vf.add_argument("--json", action="store_true", help="JSON output")
+    p_cl = sub.add_parser("cloud", help="AiDW in a thread of Claude Code Projects: start, save")
+    cl = p_cl.add_subparsers(dest="cl_action", required=True)
+    c_start = cl.add_parser("start", help="prepares the thread: links the context, restores the demands and generates "
+                            "the instructions to read")
+    c_start.add_argument("--context", help="context name, when the project has more than one")
+    c_start.add_argument("--language", help='language of the answers, a BCP-47 tag ("en", "pt-BR"; default en)')
+    c_save = cl.add_parser("save", help="saves the demand's folder in the branch aidw-state of the context's repository")
+    c_save.add_argument("id", help="demand id, e.g. us-1234")
     p_ss = sub.add_parser("session", help="binds this session to orchestrator mode and to the demand: bind, unbind")
     ss = p_ss.add_subparsers(dest="ss_action", required=True)
     s_bind = ss.add_parser("bind", help="registers the session in orchestrator mode (and the demand it drives)")
@@ -294,6 +302,7 @@ from aidw_core.config.context_data import context_missing
 from aidw_core.config.store import load_config, save_config
 from aidw_core.config.context import context_command
 from aidw_core.workspace.context_selection import ContextError, select_context
+from aidw_core.workspace.cloud import cloud_command
 from aidw_core.workspace.demands import demand_command, session_command
 from aidw_core.installation.doctor import doctor, ensure_folders, ensure_tools, offer_mcp_registration, show
 from aidw_core.cli.guard_commands import guard_command
@@ -516,6 +525,8 @@ def dispatch(args):
             print("\nNext step: `python aidw.py install`, then open a new Claude Code chat and call `/aidw`.")
         return 0 if ok else 1
 
+    if command == "cloud":
+        return cloud_command(catalog, args)
     if cfg is None:
         print("aidw.config.toml not found. Run `python aidw.py setup` or `configure`.")
         return 1

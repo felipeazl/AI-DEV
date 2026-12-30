@@ -15,6 +15,7 @@ Every command has `--help`; most accept `--json`.
 | `demand set <id> --step <STEP> --note "…"` | Records the step, status (`active`, `paused`, `done`, `dropped`), summary, PR, open questions |
 | `verify <demand>` | Runs build and tests, and proves the current code |
 | `worktree create` · `list` · `inspect` · `remove` | The demand's worktrees. `remove` is safe: it refuses unpublished work and keeps the branch |
+| `cloud start` · `cloud save <id>` | Only in a cloud thread: see [Projects](projects.md) |
 | `kb search <words>` · `kb show <note>` | Finds and reads knowledge notes |
 | `kb check` · `kb stale` | Broken or incomplete notes · notes whose code changed |
 | `context list` · `check` · `use <name>` · `create <name>` | The contexts. In the chat: `/aidw context …` |

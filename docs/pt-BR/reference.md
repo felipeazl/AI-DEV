@@ -15,6 +15,7 @@ Todo comando tem `--help`; a maioria aceita `--json`.
 | `demand set <id> --step <ETAPA> --note "…"` | Registra etapa, status (`active`, `paused`, `done`, `dropped`), resumo, PR e dúvidas abertas |
 | `verify <demanda>` | Roda build e testes, e prova o código atual |
 | `worktree create` · `list` · `inspect` · `remove` | Os worktrees da demanda. O `remove` é seguro: recusa trabalho não publicado e mantém a branch |
+| `cloud start` · `cloud save <id>` | Só numa thread na nuvem: veja [Projects](projects.md) |
 | `kb search <palavras>` · `kb show <nota>` | Acha e lê notas de conhecimento |
 | `kb check` · `kb stale` | Notas quebradas ou incompletas · notas cujo código mudou |
 | `context list` · `check` · `use <nome>` · `create <nome>` | Os contextos. No chat: `/aidw context …` |

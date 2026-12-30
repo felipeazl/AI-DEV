@@ -17,7 +17,7 @@ SOURCES = ["aidw.py", "aidw_guard.py", "aidw_core", "config", "agents", "skills"
 # what the host running the tests may set and would change the routing
 HOST_VARS = ("T3_ACP_MCP_CALL", "T3_ACP_MCP_NODE", "T3_ACP_MCP_ENTRYPOINT", "T3_ACP_MCP_ENDPOINT",
              "T3_ACP_MCP_AUTHORIZATION", "T3CODE_THREAD_ID", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID",
-             "CLAUDECODE", "CODEX_THREAD_ID", "GEMINI_CLI", "GEMINI_SESSION_ID", "AIDW_GEMINI_MODELS",
+             "CLAUDECODE", "CLAUDE_CODE_REMOTE", "CODEX_THREAD_ID", "GEMINI_CLI", "GEMINI_SESSION_ID", "AIDW_GEMINI_MODELS",
              "TERM_PROGRAM", "ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID")
 
 
