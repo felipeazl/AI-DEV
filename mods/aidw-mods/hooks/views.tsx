@@ -1,4 +1,4 @@
-// The strip and panel screens (v4, docs/panel.md). They get the surface's element table (not `$`), the
+// The strip and panel screens (docs/guide.md). They get the surface's element table (not `$`), the
 // data and the navigation actions (tabs, round, filters); the panels only inform: every decision is in the chat.
 
 import type { Elements, ThemeKey } from 'claude-code'
@@ -128,7 +128,7 @@ export function viewFor(kind: DemandKind, arg: string): { view: View; tab: strin
 // Colors and common pieces
 
 /**
- * The colors (docs/panel.md › Colors): Claude theme keys, which the app paints in the light or dark theme. There is no
+ * The colors: Claude theme keys, which the app paints in the light or dark theme. There is no
  * neutral background key: the few backgrounds (a pill, a quote) are a translucent tint of the color, which fits both.
  */
 export const C = {

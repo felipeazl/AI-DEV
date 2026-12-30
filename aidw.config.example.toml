@@ -1,6 +1,6 @@
 # Example AiDW configuration (generic, no context). Each machine has its own aidw.config.toml, which is
 # NOT versioned: `setup` creates it through the wizard (or copy this file and adjust it).
-# Every other setting has its default in code (docs/configuration.md). After editing: `python aidw.py install`
+# Every other setting has its default in code (docs/reference.md). After editing: `python aidw.py install`
 # and a new chat. The active context is not here: `python aidw.py context use <name>` records it in state/.
 
 [ui]
@@ -32,6 +32,6 @@ commit_gate = true
 # [agents.reviewer]
 # name = "Code Reviewer"
 
-# Advanced (still read; set only to differ from the default — see docs/configuration.md):
+# Advanced (still read; set only to differ from the default — see docs/reference.md):
 # [worktree] root, [mcp] enabled, [policies] deny/ask, [provider] name, [delegation] mode,
 # [agents.<role>] enabled/model/effort/skills/preload.

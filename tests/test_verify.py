@@ -105,7 +105,15 @@ class VerifyTest(Sandbox):
 
         toml.write_text(original.replace('"echo broken; exit 3"', '"echo x >> app.txt"'), encoding="utf-8")
         code, data = self.aidw_json(self.root, "verify", "us-1", "--json")
-        self.assertEqual((code, data["worktrees"][0]["changed_during_run"]), (1, True), data)
+        self.assertEqual(code, 1, data)
+        self.assertIn("app.txt", data["worktrees"][0]["reason"], "the tested content is not the one left")
+
+        # a report the commands write each time does not lock the commit
+        toml.write_text(original.replace('"echo broken; exit 3"', '"date >> report.txt"'), encoding="utf-8")
+        for _ in range(2):
+            code, data = self.aidw_json(self.root, "verify", "us-1", "--json")
+            self.assertEqual((code, data["worktrees"][0]["generated"]), (0, ["report.txt"]), data)
+        self.assertEqual(self.commit_answer(path), "")
 
     def test_without_commands_nothing_blocks(self) -> None:
         self.add_commands()

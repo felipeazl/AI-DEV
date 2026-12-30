@@ -60,4 +60,4 @@ With plain text, `/aidw <what you want>` suggests the mode.
 ## Development
 
 `aidw.py` is the entry, `aidw_core/` the implementation and `aidw_guard.py` the standalone hook; standard library only.
-Run `python tests/run.py -j 4` and `claude plugin test mods/aidw-mods` before a PR.
+Run `python -m unittest discover -s tests` and `claude plugin test mods/aidw-mods` before a PR.

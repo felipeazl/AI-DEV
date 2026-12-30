@@ -67,6 +67,20 @@ def run_command(command: str, cwd: str, log: Path, timeout: int) -> tuple[int | 
     return code, round(time.monotonic() - start, 1), reason
 
 
+def changed_files(path: str, before: str, after: str) -> tuple[list[str], list[str]]:
+    """The files the commands changed: the ones git tracks, and the others (which git does not ignore)."""
+    if before == after:
+        return [], []
+
+    def git(*args: str) -> list[str]:
+        out = subprocess.run(["git", "-C", path, *args, "-z"], capture_output=True, text=True, encoding="utf-8",
+                             errors="replace", check=True).stdout
+        return [f for f in out.split("\0") if f]
+
+    changed, tracked = git("diff", "--name-only", "--no-renames", before, after), set(git("ls-files"))
+    return [f for f in changed if f in tracked], [f for f in changed if f not in tracked]
+
+
 def verify_worktree(ctx: dict | None, entry: dict, folder: Path, timeout: int, tree_id) -> dict:
     path = str(Path(entry["path"]))
     result = {"repo": entry["repo"], "path": entry["path"], "tree": None, "result": "failed", "reason": "",
@@ -98,10 +112,12 @@ def verify_worktree(ctx: dict | None, entry: dict, folder: Path, timeout: int, t
             failed[key] = f"{kind}: {reason or f'exit code {code}'}"
     result["tree"] = tree_id(path)
     reasons = list(failed.values())
-    if result["tree"] != before:
-        result["changed_during_run"] = True
-        reasons.append("the commands changed files of the worktree: run verify again")
+    edited, generated = changed_files(path, before, result["tree"])
+    if edited:
+        reasons.append(f"the commands changed {', '.join(edited[:5])}: run verify again")
     result.update(result="failed" if reasons else "passed", reason="; ".join(reasons))
+    if generated:  # e.g. a cache or a report: harmless, but it would go into the commit
+        result["generated"] = generated[:20]
     return result
 
 
@@ -117,6 +133,9 @@ def print_result(data: dict, file: Path) -> None:
                 print(f"log: {c['log']}")
         if w["reason"]:
             print(f"{w['result']}  {name}: {w['reason']}")
+        if w.get("generated"):
+            print(f"note  {name}: the commands left files git does not ignore; keep them out of the commit: "
+                  f"{', '.join(w['generated'][:5])}")
     print(f"verification {'ok' if data['ok'] else 'failed'}: {file.as_posix()}")
 
 

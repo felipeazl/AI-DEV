@@ -51,7 +51,7 @@ MARKETPLACE_NAME = "aidw-local"
 
 MODS_PLUGIN = "aidw-mods"  # Claude Code mods (function hooks): Claude only, installed with the `aidw` plugin
 
-PLUGIN_VERSION_BASE = "3.0.0"
+PLUGIN_VERSION_BASE = "6.0.0"
 
 # Global install in Codex (aidw.py install --provider codex): AiDW's own files, named `aidw-*`.
 CODEX_NS = "aidw-"

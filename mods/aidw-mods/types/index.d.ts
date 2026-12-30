@@ -2,7 +2,7 @@ export type DemandKind = 'development' | 'question' | 'planning' | 'pr-review'
 
 export type TimelineItem = { name: string; state: 'done' | 'current' | 'pending'; visits: number }
 
-/** A step of the progress bar of the demand map (docs/panel.md). */
+/** A step of the progress bar of the demand map. */
 export type ProgressStage = {
   name: string
   /** `aidw`: the AiDW works; `outside`: the team (Code review) or QA. */
