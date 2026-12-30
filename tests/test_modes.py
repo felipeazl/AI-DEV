@@ -6,7 +6,6 @@ import unittest
 from helpers import REPO, Sandbox, make_sandbox, run_aidw
 from aidw_core.config.defaults import MODE_ALIASES
 from aidw_core.config.paths import MODE_SOURCES
-from aidw_core.installation.render_skills import suggest_mode
 
 
 class ModesTest(Sandbox):
@@ -30,17 +29,6 @@ class ModesTest(Sandbox):
                 else:
                     self.assertEqual(d["mode"], mode, d)
                     self.assertTrue(any(f.endswith(f"/modes/{mode}.md") for f in d["rules"]), d)
-
-    def test_router_suggests_the_mode(self) -> None:
-        modes = (*MODE_SOURCES, "knowledge", "context", "providers")
-        cases = {
-            "survey 1234": "plan", "FIX us-1 bug 5": "go", "pr-review 77": "review", "": "go",
-            "how many points is us-1234?": "plan", "https://github.com/o/r/pull/12": "review",
-            "how does the token expire?": "ask", "us-1234": "go", "o que sabemos do sistema A": "knowledge",
-        }
-        for text, mode in cases.items():
-            self.assertEqual(suggest_mode(text, modes)[0], mode, text)
-        self.assertIn("estimate", (self.root / "aidw_core" / "installation" / "render_skills.py").read_text("utf-8"))
 
     def test_every_mode_has_its_instructions(self) -> None:
         self.install()

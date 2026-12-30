@@ -172,9 +172,6 @@ def record_accepted(args: argparse.Namespace) -> int:
     usage_path = demand / DELIVERY_USAGE_FILE
     entries = load_delivery_usage(usage_path)
     runs = delivery_runs(entries, delivery)
-    if not runs:
-        print(json.dumps({"ok": False, "error": f"no runs recorded for delivery {delivery}"}, ensure_ascii=False))
-        return 2
     accepted_at = datetime.now().isoformat(timespec="seconds")
     with usage_path.open("a", encoding="utf-8", newline="\n") as fh:
         fh.write(json.dumps({"at": accepted_at, "delivery": delivery, "accepted": True},

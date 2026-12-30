@@ -10,7 +10,6 @@ GENERATED_MODES = {
     "diff": ("[repo|exit]", "Moves the session (and the diff panel) to the demand's next repository, or the one named."),
 }
 
-TOOL_MODES = ("exit", "diff")  # they do not enter orchestrator mode (nor `session bind`)
 
 # Old mode names, accepted wherever a mode is (`kb-review` is the `knowledge` skill, not a mode)
 MODE_ALIASES = {"fix": "go", "explain": "ask", "investigate": "ask", "survey": "plan", "refine": "plan",
@@ -27,24 +26,15 @@ def mode_name(mode: str) -> str:
 # when the request names it; with nothing else, `go`.
 ID_PATTERN = r"(?:\b(?:us|bug|task|card|feat|fix|ref|exp|inv)-[\w-]+|\b\d{3,}\b|/_workitems/edit/\d+)"
 
-ROUTER_RULES: list[tuple[str, str, str]] = [
-    ("review", r"pull[-_ ]?request|/pull/\d+|\bpr\b\s*#?\d+|\b(?:review|revis\w*)\b.*\bprs?\b",
-     "someone else's PR: a link, `pr <n>` or \"review the PR\""),
-    ("knowledge", r"\b(?:what do (?:we|you) know|o que (?:a base )?(?:se )?sab\w*|knowledge base|base de conhecimento|"
-     r"knowledge)\b", "the knowledge base: what it knows about a topic, or a check of its notes"),
-    ("context", r"\b(?:contexts?|contextos?)\b", "the AiDW contexts (list, use, create)"),
-    ("providers", r"\b(?:providers?|provedores?)\b", "the T3 providers (list, turn on or off)"),
-    ("plan", r"\b(?:estimat\w*|estim[ae]\w*|survey|levantamento|story points?|how many points|quantos pontos|refine\w*|"
-     r"refinement|refinamento|refinar|sprint)\b|\b(?:create|draft|write|cri\w*|redig\w*|escrev\w*)\b.*\b(?:card|"
-     r"user story|us|technical debt|d[ií]vida t[eé]cnica|work item)\b",
-     "an estimate, a refinement, or writing a card"),
-    ("go", r"(?=.*\b(?:fix|bug|corrig\w*|ajust\w*|devolv\w*|returned)\b)(?=.*" + ID_PATTERN + ")",
-     "a demand that already has code and a bug, a fix or an adjustment"),
-    ("ask", r"\b(?:explain\w*|explica\w*|take over|assumir|entender o card|understand the card|error|erro|exception|"
-     r"exce[çc][ãa]o|stack ?trace|log|falh\w*|fail\w*|stopped working|parou|stuck|travad\w*|preso)\b|\?\s*$|"
-     r"^(?:how|what|where|who|why|which|when|does|is|are|can|como|onde|quem|qual|quais|por ?que|o que|quando|existe)\b",
-     "a question, an explanation or the cause of an error"),
-    ("go", ID_PATTERN, "a card (id or link) or a task to implement"),
+ROUTER_RULES: list[tuple[str, str]] = [
+    ("review", "someone else's PR: a link, `pr <n>` or \"review the PR\""),
+    ("knowledge", "the knowledge base: what it knows about a topic, or a check of its notes"),
+    ("context", "the AiDW contexts (list, use, create)"),
+    ("providers", "the T3 providers (list, turn on or off)"),
+    ("plan", "an estimate, a refinement, or writing a card"),
+    ("go", "a demand that already has code and a bug, a fix or an adjustment"),
+    ("ask", "a question, an explanation or the cause of an error"),
+    ("go", "a card (id or link) or a task to implement"),
 ]
 
 MARKETPLACE_NAME = "aidw-local"
@@ -52,11 +42,6 @@ MARKETPLACE_NAME = "aidw-local"
 MODS_PLUGIN = "aidw-mods"  # Claude Code mods (function hooks): Claude only, installed with the `aidw` plugin
 
 PLUGIN_VERSION_BASE = "6.0.0"
-
-# Global install in Codex (aidw.py install --provider codex): AiDW's own files, named `aidw-*`.
-CODEX_NS = "aidw-"
-
-READ_ONLY_ROLES = ("explorer", "reviewer")
 
 T3_CAPS_FILE_NAME = "t3-capabilities.json"
 
@@ -168,18 +153,10 @@ RESERVED_NAMES = {"general-purpose", "explore", "plan", "statusline-setup", "cla
 
 PLACEHOLDER_RE = re.compile(r"\{\{agent:([\w-]+)\}\}")
 
-DEFAULT_DENY = [
-    "Bash(git push --force *)",
-    "Bash(git push -f *)",
-    "Bash(git reset --hard *)",
-    "Bash(git clean -f *)",
-    "PowerShell(git push --force *)",
-    "PowerShell(git push -f *)",
-    "PowerShell(git reset --hard *)",
-    "PowerShell(git clean -f *)",
-    "Read(**/.env)",
-    "Read(**/.env.*)",
-]
+# each one also with `git -C <dir>`, in Bash and PowerShell
+_DENY_GIT = ("push *--force*", "push -f*", "push * -f*", "reset *--hard*", "clean -*f*", "clean * -*f*")
+DEFAULT_DENY = [*(f"{shell}({git} {rule})" for shell in ("Bash", "PowerShell") for git in ("git", "git -C *")
+                  for rule in _DENY_GIT), "Read(**/.env)", "Read(**/.env.*)"]
 
 T3_PROJECT_TOOLS = ("`t3_project_list` + `t3_project_create` / `t3_project_update` (Claude: "
                     "`mcp__t3-code__t3_project_list` / `mcp__t3-code__t3_project_create` / "

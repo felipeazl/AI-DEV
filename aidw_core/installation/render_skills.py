@@ -80,17 +80,9 @@ def guard_skill(text: str) -> str:
     return "\n".join([lines[0], *front, *lines[end:]]).replace("{{root}}", ROOT.as_posix())
 
 
-def entry_commands(plugin: str, provider: str) -> dict[str, str]:
-    """How the user calls AiDW in the chat: the entry and the two commands of their own (`codex`: the T3 profile)."""
-    return ({"aidw": "$aidw", "done": "$aidw-done", "list": "$aidw-list"} if provider == "codex" else
-            {"aidw": f"/{plugin}", "done": f"/{plugin}:done", "list": f"/{plugin}:list"})
-
-
-def host_commands(text: str, provider: str) -> str:
-    """The Claude command names of the sources (`/aidw go`, `/aidw:done`) in the host's form (Codex: `$aidw go`)."""
-    if provider == "claude":
-        return text
-    return re.sub(r"/aidw:(done|list)\b", r"$aidw-\1", re.sub(r"(?<![\w/])/aidw(?=[\s`])", "$aidw", text))
+def entry_commands(plugin: str) -> dict[str, str]:
+    """How the user calls AiDW in the chat: the entry and the two commands of their own."""
+    return {"aidw": f"/{plugin}", "done": f"/{plugin}:done", "list": f"/{plugin}:list"}
 
 
 def mode_rows(b: dict, cmd: str, claude: bool = True) -> list[tuple[str, str, str]]:
@@ -107,35 +99,14 @@ def mode_rows(b: dict, cmd: str, claude: bool = True) -> list[tuple[str, str, st
     return rows
 
 
-def suggest_mode(text: str, modes: tuple[str, ...] | list[str] = ()) -> tuple[str, bool]:
-    """The router of `/aidw <text>`, as the `aidw` skill describes it: (mode, direct). `direct` when the first word
-    is a mode (the request is the rest) or the text is empty (`go` resumes); otherwise the suggestion the router
-    asks the user to confirm. `modes`: every mode of this install (default: AiDW's own)."""
-    modes = list(modes or MODE_SOURCES)
-    words = text.split(maxsplit=1)
-    if not words:
-        return "go", True
-    first = mode_name(words[0])
-    if first in modes:
-        return first, True
-    low = text.lower()
-    for name in modes:  # a skill mode named in the text (e.g. a context's)
-        if name not in MODE_SOURCES and re.search(rf"\b{re.escape(name)}\b", low):
-            return name, False
-    for mode, pattern, _ in ROUTER_RULES:
-        if mode in modes and re.search(pattern, low):
-            return mode, False
-    return "go", False
-
-
 def aidw_skill(plugin: str, b: dict, skill_dir: Path) -> str:
     """The single entry `/aidw <text>`: the router, which sends to the context's package."""
-    c = entry_commands(plugin, "claude")
+    c = entry_commands(plugin)
     rows = mode_rows(b, c["aidw"])
     skills = [m for m, *_ in rows if m not in MODE_SOURCES]
     description = (f"{PLUGIN_GUARD} The AiDW entry: `{c['aidw']} <mode> <request>` starts that mode (go, ask, "
                    "plan, review…); `" + c["aidw"] + " <text>` suggests the mode and asks.")
-    rules = [f"   {i}. {why} → `{mode}`" for i, (mode, _, why) in enumerate(
+    rules = [f"   {i}. {why} → `{mode}`" for i, (mode, why) in enumerate(
         (r for r in ROUTER_RULES if r[0] in MODE_SOURCES or r[0] in skills), 2)]
     ask = "AskUserQuestion (if it is deferred, load it with ToolSearch `select:AskUserQuestion`)"
     skill_call = f"call the skill `{plugin}:<name>` with the Skill tool, the request as its `args`"
@@ -146,7 +117,7 @@ def claude_router(plugin: str, rows: list, rules: list[str], ask: str, skills: l
                   description: str, skill_dir: Path) -> str:
     """`/aidw` in Claude Code: neutral. It finds the context and the mode; the instructions come from the context's
     package, which `session bind` names."""
-    c, aidw = entry_commands(plugin, "claude"), aidw_command(True)
+    c, aidw = entry_commands(plugin), aidw_command()
     context_skill = (skill_dir.parent / "context" / "references" / "create.md").as_posix()
     return "\n".join([
         "---", "name: aidw", f"description: {json.dumps(description, ensure_ascii=False)}",
@@ -204,9 +175,9 @@ def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = 
               language: str = DEFAULT_LANGUAGE, shared: Path | None = None) -> str:
     """`modes/<mode>.md` of the `aidw` skill: what the mode adds to the shared instructions (`shared`: where these are
     when the plugin is neutral, in the context's package)."""
-    claude, codex = provider == "claude", provider == "codex"
-    c = entry_commands(plugin, provider)
-    aidw = aidw_command(True)
+    claude = provider == "claude"  # else the T3 profile
+    c = entry_commands(plugin)
+    aidw = aidw_command()
     path = skill_dir / "modes" / f"{mode}.md"
     head = f"<!-- {GENERATED_MARK} install; do not edit: change the sources and run `python aidw.py install`. -->"
     if mode == "exit":
@@ -219,7 +190,7 @@ def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = 
                "terminal, the hook does not receive the slash command). ")
             + f"Then answer normally, without the orchestrator rules, until `{c['aidw']}` is called again "
             f"(`{c['aidw']} go` resumes from the recorded step). Answer the user in {language_label(language)}.", ""])
-        return host_commands(text, provider)
+        return text
     if mode == "diff":
         return diff_mode(plugin, language)
     m = b["modes"][mode]
@@ -244,14 +215,14 @@ def mode_file(mode: str, plugin: str, b: dict, skill_dir: Path, provider: str = 
             f"terminal. `{c['aidw']} diff` switches repositories."]),
         "", m["md"].strip(), "",
     ]
-    return host_commands("\n".join(lines), provider)
+    return "\n".join(lines)
 
 
 def list_skill(plugin: str, language: str = DEFAULT_LANGUAGE) -> str:
     """`/aidw:list`: the unfinished demands of the active context, grouped, and closing the abandoned ones (dropped).
     Outside orchestrator mode: no agent, no flow; it only reads demand.json and, with the user's OK, sets a status."""
-    c = entry_commands(plugin, "claude")
-    aidw = aidw_command(True)
+    c = entry_commands(plugin)
+    aidw = aidw_command()
     go = f"{c['aidw']} go"
     done = c["done"]
     description = (f"{PLUGIN_GUARD} Lists the unfinished demands (not closed by done or "
@@ -290,7 +261,7 @@ def list_skill(plugin: str, language: str = DEFAULT_LANGUAGE) -> str:
 def diff_mode(plugin: str, language: str = DEFAULT_LANGUAGE) -> str:
     """`/aidw diff`, Claude only: the diff panel follows the session folder, and Codex has no `EnterWorktree`. It
     does not leave the chat or orchestrator mode."""
-    aidw = aidw_command(True)
+    aidw = aidw_command()
     return "\n".join([
         f"<!-- {GENERATED_MARK} install; do not edit: change the sources and run `python aidw.py install`. -->", "",
         "# Diff per demand repository", "",

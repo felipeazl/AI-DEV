@@ -61,8 +61,8 @@ def context_runtime_lines(cfg: dict, ctx: dict | None, orchestrator: bool = Fals
         f"- State dir: `{state_dir(ctx).as_posix()}`",
         f"- Context: {ctx_label}",
         *([f"- Knowledge base: `{kb_dir(ctx).as_posix()}` (index: `index.md`) — "
-           f"`{aidw_command(True)} kb show <system|note>` prints a note with its links and backlinks; "
-           f"`{aidw_command(True)} kb search <words>` finds notes"] if kb_dir(ctx) else []),
+           f"`{aidw_command()} kb show <system|note>` prints a note with its links and backlinks; "
+           f"`{aidw_command()} kb search <words>` finds notes"] if kb_dir(ctx) else []),
         *environment_lines(ctx),
         *([] if not orchestrator else
           ["- Session folders (add them to the session in the desktop app, *Workspace*): "
@@ -207,6 +207,6 @@ def skills_section(names: list[str], skills: dict[str, Path],
     return "\n".join(rows)
 
 
-def aidw_command(global_mode: bool) -> str:
-    """How to call aidw.py: relative in project mode (the chat is at the root), absolute in the plugin."""
-    return f'python "{ROOT.as_posix()}/aidw.py"' if global_mode else "python aidw.py"
+def aidw_command() -> str:
+    """How to call aidw.py from any folder."""
+    return f'python "{ROOT.as_posix()}/aidw.py"'

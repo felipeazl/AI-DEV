@@ -71,6 +71,7 @@ def _save_demand_route(demand_dir: Path, decision: dict) -> Path:
         "agent": decision["agent"],
         "delivery": decision["delivery"],
         "row": decision["row"],
+        "failures": decision.get("failures", 0),
         "tier": decision["tier"],
         "host": decision.get("host"),
         "provider": decision["provider"],

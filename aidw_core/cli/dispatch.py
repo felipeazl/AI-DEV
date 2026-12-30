@@ -341,8 +341,7 @@ def _provider_rows(ctx):
 
 
 def _functions_rows(rows, chosen, models=None) -> list[dict]:
-    active = [row["name"] for row in rows if row["name"] != "claude" and row["active"]]
-    effective = effective_functions(active, chosen)
+    effective = effective_functions(chosen)
     by_name = {row["name"]: row for row in rows}
     result = []
     for name in FUNCTION_NAMES:
@@ -427,8 +426,7 @@ def providers_command(args) -> int:
         if name not in FUNCTIONS:
             error = f"unknown function {name!r} (valid: {', '.join(FUNCTION_NAMES)})"
         else:
-            visible = [n for n in read_state()[0]["active"] if n in allowed(ctx)]
-            effective = effective_functions(visible, read_state()[0]["functions"])
+            effective = effective_functions(read_state()[0]["functions"])
             provider = (target_provider or effective.get(name) or "").strip().lower()
             if provider not in FUNCTIONS[name]["options"]:
                 error = (f"invalid provider {provider!r} for function {name!r} "

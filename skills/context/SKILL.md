@@ -9,7 +9,7 @@ aidw: admin
 
 `aidw.py` lives in `{{root}}` (the AiDW root). The user's request (may be empty): $ARGUMENTS
 
-**Language:** talk to the user in the AiDW UI language (`[ui] language`, shown by `python "{{root}}/aidw.py" show`);
+**Language:** talk to the user in the AiDW UI language (`[ui] language`, shown by `python "{{root}}/aidw.py" status --agents`);
 write a context's content in that context's language (`language` in its `context.toml`; when absent, the UI language).
 
 ## Which subcommand

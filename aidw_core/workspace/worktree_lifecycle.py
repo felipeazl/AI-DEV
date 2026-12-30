@@ -17,14 +17,14 @@ from aidw_core.workspace.demands import update_demand_file
 from aidw_core.workspace.git import (
     default_base, fetch_pr, fresh_base, git_out, git_proc, pr_ref, repo_info, write_pr_diff,
 )
-from aidw_core.workspace.registry import load_registry, save_registry
+from aidw_core.workspace.registry import load_registry, register
 from aidw_core.workspace.worktree_backup import _check_migration_removal
 from aidw_core.workspace.worktree_layout import (
     find_worktree, in_demand_folder, link_outside, make_dep_links, system_for, wt_folder,
 )
 
 
-def pr_refresh(ctx: dict | None, e: dict, reg: dict) -> dict:
+def pr_refresh(ctx: dict | None, e: dict) -> dict:
     """Same PR again: did the author update it? Moves the worktree (detached, no local changes) to the new version
     and writes the diff of what changed since the reviewed version, only in the PR's files."""
     main, path, pr = Path(e["repo"]), Path(e["path"]), e["pr"]
@@ -48,7 +48,7 @@ def pr_refresh(ctx: dict | None, e: dict, reg: dict) -> dict:
     full = write_pr_diff(ctx, e["demand"], main, f"diff-pr{pr}-{folder}.patch", [new["base"], new["head"]])
     previous = e["head"]
     e.update(new, versions=[*e.get("versions", [previous]), new["head"]])
-    save_registry(reg)
+    register(e["path"], e)
     update_demand_file(ctx, e["demand"], {k: e[k] for k in ("repo", "path", "branch", "base", "system", "pr", "head",
                                                             "source")})
     return {"ok": True, "created": False, "updated": True, "previous": previous, "round": rnd, "diff": full,
@@ -73,7 +73,7 @@ def worktree_create(cfg: dict, repo: str, demand: str, slug: str = "", base: str
     for e in reg["worktrees"]:
         if e["demand"] == demand and norm_path(e["repo"]) == norm_path(main) and Path(e["path"]).is_dir():
             if pr and e.get("pr") == pr:
-                return pr_refresh(ctx, e, reg)
+                return pr_refresh(ctx, e)
             if pr or e.get("pr"):
                 return {"ok": False, "error": f"demand {demand} already has a {main.name} worktree at {e['path']} "
                                               f"({'PR ' + e['pr'] if e.get('pr') else 'branch ' + e['branch']}); "
@@ -144,8 +144,7 @@ def worktree_create(cfg: dict, repo: str, demand: str, slug: str = "", base: str
     if pr:
         entry.update(pr=pr, head=pr_info["head"], source=pr_info["source"], versions=[pr_info["head"]])
         extra["diff"] = write_pr_diff(ctx, demand, main, f"diff-pr{pr}-{path.name}.patch", [base, pr_info["head"]])
-    reg["worktrees"].append(entry)
-    save_registry(reg)
+    register(entry["path"], entry)
     keys = ("repo", "path", "branch", "base", "system") + (("pr", "head", "source") if pr else ())
     demand_file = update_demand_file(ctx, demand, {k: entry[k] for k in keys})
     return {"ok": True, "created": True, "main_dirty": main_dirty, "warnings": warnings,
@@ -185,8 +184,12 @@ def worktree_state(e: dict) -> dict:
         failed = status if status.returncode != 0 else counts
         return {"exists": True, "error": f"could not check the worktree (git: "
                                          f"{(failed.stderr or failed.stdout).strip()[-200:] or 'unexpected output'})"}
-    # a PR worktree has no branch: what it has is the PR's, which is already on the server
-    published = bool(e.get("pr")) or bool(git_out(e["repo"], "branch", "-r", "--contains", e["branch"]))
+    # what is checked out, not the branch: a commit on a detached HEAD belongs to no branch and would be lost
+    if e.get("pr"):  # the PR's version is on the server; a review branch is kept when it has commits of its own
+        published = (git_out(path, "rev-parse", "HEAD") in (e.get("head"), *e.get("versions", [])) or
+                     bool(e.get("review")) and git_out(path, "rev-parse", "--abbrev-ref", "HEAD") == e["branch"])
+    else:
+        published = bool(git_out(path, "branch", "-r", "--contains", "HEAD"))
     return {"exists": True, "dirty": bool(status.stdout.strip()), "ahead": int(parts[1]), "behind": int(parts[0]),
             "published": published}
 
@@ -239,8 +242,8 @@ def worktree_remove(target: str, repo: str | None = None, cfg: dict | None = Non
             return {"ok": False, "error": f"{e['path']} has uncommitted changes" + (
                 " beyond the PR" if review else "") + "; commit or discard them first"}
         if st["ahead"] and not st["published"] and not migrated:
-            return {"ok": False, "error": f"branch {e['branch']} has {st['ahead']} unpublished commit(s); "
-                                          "push (or discard the branch) before removing"}
+            return {"ok": False, "error": f"{e['path']} has {st['ahead']} unpublished commit(s); "
+                                          "push (or discard) them before removing"}
         for name in e.get("links", []):  # junctions first: never delete recursively through one
             link = Path(e["path"]) / name
             if is_link(link):
@@ -261,8 +264,7 @@ def worktree_remove(target: str, repo: str | None = None, cfg: dict | None = Non
             note = f"review branch {e['branch']} deleted (no commits of its own)"
         else:
             note = f"review branch {e['branch']} was kept (it has commits of its own, or git refused)"
-    reg["worktrees"] = [x for x in reg["worktrees"] if x is not e]
-    save_registry(reg)
+    reg = register(e["path"], None)
     folder = Path(e["path"]).parent
     if in_demand_folder(e) and folder.is_dir() and not any(path_inside(x["path"], folder) for x in reg["worktrees"]):
         children = list(folder.iterdir())

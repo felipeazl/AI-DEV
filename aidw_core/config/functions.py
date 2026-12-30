@@ -22,18 +22,8 @@ def function_for_role(role: str) -> str | None:
     return next((name for name, spec in FUNCTIONS.items() if spec["role"] == role), None)
 
 
-def effective_functions(active, chosen: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The provider that performs each function: the saved choice (or its default) when it is active,
-    otherwise Claude. Pure: reads no disk."""
-    available = {str(name).strip().lower() for name in (active or ())}
-    if "gemini" in available:
-        available.add("antigravity")
-    available |= {"claude", "chat"}
-    choices = chosen if isinstance(chosen, Mapping) else {}
-    result: dict[str, str] = {}
-    for name, spec in FUNCTIONS.items():
-        picked = choices.get(name, spec["default"])
-        if picked not in spec["options"]:
-            picked = spec["default"]
-        result[name] = picked if picked in available else "claude"
-    return result
+def effective_functions(chosen: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The provider of each function: the saved choice or its default. When it is off, `route` refuses."""
+    chosen = chosen or {}
+    return {name: chosen.get(name) if chosen.get(name) in spec["options"] else spec["default"]
+            for name, spec in FUNCTIONS.items()}

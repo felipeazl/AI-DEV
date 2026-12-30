@@ -26,8 +26,8 @@ def read_state() -> tuple[dict, str]:
     by older versions are ignored with one warning."""
     empty = {"active": [], "functions": {}, "models": {}}
     path = state_path()
-    if not path.exists():
-        return empty, ""
+    if not path.exists():  # nothing chosen yet: T3 runs on OpenCode
+        return {**empty, "active": ["opencode"]}, ""
     try:
         data = {**empty, **json.loads(path.read_text(encoding="utf-8"))}
         for name in {*data["functions"], *data["models"]} - set(FUNCTION_NAMES):

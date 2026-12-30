@@ -52,7 +52,7 @@ def render_agent(role: str, a: dict, cfg: dict, ctx: dict | None, tpl: Templater
                    *([f"- **Context rules:** the project folders, the state folder, the language, the systems and the "
                       f"team's rules come at the start of your conversation (*AiDW context rules*), as text or as a "
                       f"file to read whole before anything else. They are part of this definition and win over it "
-                      f"when they are stricter. If they did not come, run `{aidw_command(True)} session rules --role "
+                      f"when they are stricter. If they did not come, run `{aidw_command()} session rules --role "
                       f"{role}` and follow what it prints.",
                       f"- AiDW root: `{ROOT.as_posix()}`"] if core else runtime_lines(cfg, ctx))]),
         skills_section(a["skills"], skills, a["preload"], ns),

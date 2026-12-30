@@ -118,7 +118,7 @@ def t3_launch_payload(cfg: dict, ctx: dict | None, data: dict, mode: str, branch
         steps.append(f"read `{entry}` and load its instructions for mode `{mode}` before taking action")
         command = f"mode {mode} for demand {demand}"
     else:
-        command = f"$aidw {mode} {demand}" if chat == "codex" else f"/{plugin_name(ctx)} {mode} {demand}"
+        command = f"/{plugin_name(ctx)} {mode} {demand}"
     if chat != "codex":
         steps.append(f"run `{aidw} session bind --demand {demand} --mode {mode}`")
     steps += [

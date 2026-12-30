@@ -67,8 +67,9 @@ def run_command(command: str, cwd: str, log: Path, timeout: int) -> tuple[int | 
     return code, round(time.monotonic() - start, 1), reason
 
 
-def changed_files(path: str, before: str, after: str) -> tuple[list[str], list[str]]:
-    """The files the commands changed: the ones git tracks, and the others (which git does not ignore)."""
+def changed_files(path: str, before: str, after: str, known: list[str]) -> tuple[list[str], list[str]]:
+    """(sources, generated): the files the commands changed, split between the ones that were already there and the
+    ones the commands create (now or, `known`, in an earlier run)."""
     if before == after:
         return [], []
 
@@ -77,11 +78,13 @@ def changed_files(path: str, before: str, after: str) -> tuple[list[str], list[s
                              errors="replace", check=True).stdout
         return [f for f in out.split("\0") if f]
 
-    changed, tracked = git("diff", "--name-only", "--no-renames", before, after), set(git("ls-files"))
-    return [f for f in changed if f in tracked], [f for f in changed if f not in tracked]
+    changed = git("diff", "--name-only", "--no-renames", before, after)
+    sources = set(git("ls-files")) | (set(git("ls-tree", "-r", "--name-only", before)) - set(known))
+    return [f for f in changed if f in sources], [f for f in changed if f not in sources]
 
 
-def verify_worktree(ctx: dict | None, entry: dict, folder: Path, timeout: int, tree_id) -> dict:
+def verify_worktree(ctx: dict | None, entry: dict, folder: Path, timeout: int, tree_id,
+                    known: list[str]) -> dict:
     path = str(Path(entry["path"]))
     result = {"repo": entry["repo"], "path": entry["path"], "tree": None, "result": "failed", "reason": "",
               "commands": []}
@@ -112,12 +115,18 @@ def verify_worktree(ctx: dict | None, entry: dict, folder: Path, timeout: int, t
             failed[key] = f"{kind}: {reason or f'exit code {code}'}"
     result["tree"] = tree_id(path)
     reasons = list(failed.values())
-    edited, generated = changed_files(path, before, result["tree"])
+    edited, generated = changed_files(path, before, result["tree"], known)
     if edited:
-        reasons.append(f"the commands changed {', '.join(edited[:5])}: run verify again")
+        reasons.append(f"the commands changed {', '.join(edited[:5])}, so what was tested is not what is there now: "
+                       "run verify again. If they rewrite it every time, make them stop or have git ignore it")
+    if entry.get("pr"):  # someone else's PR: leave its worktree as it was, or it could not be updated or removed
+        for name in generated:
+            (Path(path) / name).unlink(missing_ok=True)
+        if generated:
+            result["tree"], generated = tree_id(path), []
     result.update(result="failed" if reasons else "passed", reason="; ".join(reasons))
-    if generated:  # e.g. a cache or a report: harmless, but it would go into the commit
-        result["generated"] = generated[:20]
+    if generated or known:  # e.g. a cache or a report: harmless, but it would go into the commit
+        result["generated"] = sorted({*generated, *known})[:200]
     return result
 
 
@@ -152,10 +161,14 @@ def verify_command(cfg: dict, args: argparse.Namespace) -> int:
         return 2
     folder = demand_path(ctx, demand).parent
     tree_id = guard_module().tree_id  # the same identity the commit guard compares
-    worktrees = [verify_worktree(ctx, e, folder, args.timeout, tree_id) for e in entries]
+    file = folder / "verification.json"
+    try:
+        known = {w["path"]: w.get("generated", []) for w in json.loads(file.read_text(encoding="utf-8"))["worktrees"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        known = {}
+    worktrees = [verify_worktree(ctx, e, folder, args.timeout, tree_id, known.get(e["path"], [])) for e in entries]
     data = {"at": datetime.now().isoformat(timespec="seconds"),
             "ok": not any(w["result"] == "failed" for w in worktrees), "worktrees": worktrees}
-    file = folder / "verification.json"
     write_json_atomic(file, data)
     if args.json:
         print(json.dumps(data, ensure_ascii=False, indent=2))

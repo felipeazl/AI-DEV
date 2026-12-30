@@ -8,4 +8,4 @@
 4. Finish with the possible next step: `/aidw context use <name>` to switch, `/aidw context create` for a new one.
 
 Change nothing: this skill only reads. Talk to the user in the AiDW UI language (`[ui] language`, shown by
-`python "{{root}}/aidw.py" show`).
+`python "{{root}}/aidw.py" status --agents`).

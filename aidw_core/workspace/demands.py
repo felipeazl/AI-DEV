@@ -500,8 +500,9 @@ def update_demand_file(ctx: dict | None, demand: str, repo_entry: dict) -> Path:
     with file_lock(path):
         data, _, _ = load_demand(ctx, demand)
         data = data or {"id": demand, "context": ctx["name"] if ctx else None, "status": "active", "repos": []}
-        data["repos"] = [r for r in data.get("repos", []) if norm_path(r["repo"]) != norm_path(repo_entry["repo"])]
-        data["repos"].append(repo_entry)
+        same = [r for r in data.get("repos", []) if norm_path(r["repo"]) == norm_path(repo_entry["repo"])]
+        data["repos"] = [r for r in data.get("repos", []) if r not in same]
+        data["repos"].append({**(same[-1] if same else {}), **repo_entry})  # keeps what this call does not know (`pr`)
         data["updated"] = datetime.now().isoformat(timespec="seconds")
         write_json_atomic(path, data)
     return path

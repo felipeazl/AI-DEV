@@ -67,7 +67,7 @@ def render_orchestrator_common(resolved: dict, cfg: dict, ctx: dict | None, tpl:
                    f"- You are `{orch['name']}` ({orch['display']}), the main chat.",
                    *runtime_lines(cfg, ctx, orchestrator=True),
                    *([f"- This chat may be in any folder: run the AiDW commands by absolute path "
-                      f"(`{aidw_command(True)} ...`)."] if ns else [])]),
+                      f"(`{aidw_command()} ...`)."] if ns else [])]),
         delegation_section(resolved, ns),
         external_steps_section(ctx),
         skills_section(orch["skills"], skills, ns=ns, rules_dir=rules_dir),

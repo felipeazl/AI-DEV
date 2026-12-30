@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -116,6 +117,45 @@ class WorktreeTest(Sandbox):
             self.assertIn("feature/2", git(repo, "branch"), "a gone folder is forgotten, its branch stays")
             code, listed = self.aidw_json(root, "worktree", "list", "--json")
             self.assertEqual(listed["worktrees"], [])
+
+    def test_nothing_is_lost_in_parallel_or_on_a_detached_head(self) -> None:
+        tmp = self.temp()
+        root = make_sandbox(tmp)
+        repos = [tmp / "repos" / name for name in ("a", "b", "c", "d")]
+        for repo in repos:
+            repo.mkdir(parents=True)
+            git(repo, "init", "-q", "-b", "main")
+            git(repo, "commit", "-q", "--allow-empty", "-m", "initial")
+        with ThreadPoolExecutor() as pool:
+            made = list(pool.map(lambda r: self.aidw_json(root, "worktree", "create", "--repo", str(r), "--demand",
+                                                          "us-1", "--json"), repos))
+        self.assertEqual([code for code, _ in made], [0] * 4, made)
+        _, listed = self.aidw_json(root, "worktree", "list", "--json")
+        self.assertEqual(len(listed["worktrees"]), 4, "each process keeps what the others registered")
+
+        remote = tmp / "remote.git"
+        git(repos[0], "init", "-q", "--bare", str(remote))
+        git(repos[0], "remote", "add", "origin", str(remote))
+        path = Path(made[0][1]["path"])
+        git(path, "push", "-q", "origin", "HEAD")
+        git(path, "checkout", "-q", "--detach")
+        git(path, "commit", "-q", "--allow-empty", "-m", "on no branch")
+        code, err = self.aidw_json(root, "worktree", "remove", str(path), "--json")
+        self.assertEqual(code, 1, "the branch is published, this commit is not")
+        self.assertIn("unpublished", err["error"])
+        git(path, "checkout", "-q", "-")
+
+        self.aidw_json(root, "demand", "set", "us-1", "--pr", "a=77")
+        self.assertEqual(self.aidw_json(root, "worktree", "remove", str(path), "--json")[0], 0)
+        self.assertEqual(self.aidw_json(root, "worktree", "create", "--repo", str(repos[0]), "--demand", "us-1",
+                                        "--json")[0], 0)
+        _, demand = self.aidw_json(root, "demand", "show", "us-1", "--json")
+        self.assertEqual([str(r["pr"]) for r in demand["repos"] if r.get("pr")], ["77"], "the PR number stays")
+
+        registry = root / "state" / "worktrees.json"
+        registry.write_text("{broken", encoding="utf-8")
+        self.assertNotEqual(self.aidw_json(root, "worktree", "list", "--json")[0], 0)
+        self.assertEqual(registry.read_text(encoding="utf-8"), "{broken", "never read as empty and overwritten")
 
     def test_worktree_dep_links_excluded_outside_windows(self) -> None:
         """Outside Windows the dependency links go into the worktree's info/exclude (shared by the main working copy
@@ -374,7 +414,7 @@ class WorktreeTest(Sandbox):
                 "repositories": [{"path": os.path.normpath(str(repo))}, {"path": os.path.normpath(str(front))}]})
             self.assertNotIn("modelSelection", launch, "the model is inherited")
             self.assertIn(f'1) run `python "{aidw_abs}" worktree adopt --demand us-12`', launch["message"])
-            self.assertIn("2) continue `$aidw go us-12`", launch["message"])
+            self.assertIn("2) continue `/aidw go us-12`", launch["message"])
             self.assertEqual([r["repoint"] for r in res["repos"]], [False, True])
             self.assertFalse(res["already_here"])
 

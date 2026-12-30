@@ -53,11 +53,13 @@ CODEX_SKILLS = Path(os.environ.get("AIDW_CODEX_SKILLS_DIR") or Path.home() / ".a
 LEAVE_RE = re.compile(r"^\s*(?:/aidw[\w-]*(?::aidw)?\s+exit|/aidw[\w-]*:(?:exit|done)|\$aidw(?:\s+exit|-exit|-done))"
                       r"(?![\w-])", re.I)
 PATCH_FILE_RE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.M)
-# `git [-C <dir>] [-c k=v] commit`; group 1 holds the options before the subcommand
-GIT_COMMIT_RE = re.compile(r"\bgit((?:\s+-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+))*)\s+commit\b")
-GIT_DIR_RE = re.compile(r"-C\s+(\"[^\"]*\"|'[^']*'|\S+)")
-# `git [-C <dir>] commit|push`: refused on a T3 review branch (`review/pr-<n>`), which only holds someone else's PR
-GIT_WRITE_RE = re.compile(r"\bgit((?:\s+-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+))*)\s+(?:commit|push)\b")
+# `git [options] commit|push`, with any global option (`-C <dir>`, `-c k=v`, `--no-pager`) or as `git.exe`
+QUOTED = r"(?:\"[^\"]*\"|'[^']*'|[^\s;&|)]+)"
+GIT_WRITE_RE = re.compile(rf"\bgit(?:\.exe)?[\"']?((?:\s+(?:-[Cc]\s+{QUOTED}|--?[\w-]+(?:={QUOTED})?))*)\s+(commit|push)\b")
+GIT_DIR_RE = re.compile(rf"-C\s+({QUOTED})")
+# a folder change earlier in the same command: `cd <dir> && git commit`
+CD_RE = re.compile(rf"(?:^|[;&|(\n{{])\s*(?:cd|chdir|pushd|sl|Set-Location|Push-Location)\s+"
+                   rf"(?:(?:-LiteralPath|-Path|/d|--)\s+)?({QUOTED})", re.I)
 REVIEW_PREFIX = "review/"
 # mark of the temporary test adjustments (coder, test-adjust mode); a fixed-string grep for it also matches the
 # old mark `AIDW-TESTE`, so worktrees adjusted before the rename are still caught
@@ -109,12 +111,24 @@ def deny(reason: str) -> dict:
                                    "permissionDecisionReason": reason}}
 
 
-def command_dir(opts: str, cwd: str | None) -> str | None:
-    dirs = GIT_DIR_RE.findall(opts)
-    repo = dirs[-1].strip("\"'") if dirs else cwd
-    if repo and not os.path.isabs(repo) and cwd:
-        repo = os.path.join(cwd, repo)
-    return repo
+def git_writes(cmd: str, cwd: str | None) -> list[tuple[str, str | None]]:
+    """(subcommand, folder) of each `git commit`/`git push` in the command; None when the folder is only known at run
+    time (a variable)."""
+    out = []
+    for m in GIT_WRITE_RE.finditer(cmd):
+        folder = cwd or ""
+        for step in [*CD_RE.findall(cmd[:m.start()]), *GIT_DIR_RE.findall(m.group(1))]:
+            step = step.strip("\"'")
+            if folder is None and not os.path.isabs(step):
+                continue
+            if step == "-" or re.search(r"[$`%]", step):
+                folder = None
+                continue
+            if os.name == "nt":
+                step = re.sub(r"^/([A-Za-z])(?=/|$)", r"\1:/", step)  # Git Bash: /c/wt
+            folder = os.path.join(folder or "", os.path.expanduser(step))
+        out.append((m.group(2), folder))
+    return out
 
 
 def review_guard(cmd: str, data: dict) -> dict | None:
@@ -123,8 +137,7 @@ def review_guard(cmd: str, data: dict) -> dict | None:
     if re.search(r"\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*" + re.escape(REVIEW_PREFIX), cmd):
         return deny("AiDW: review/* branches only hold someone else's PR for review; never push them.")
     entries = read_json(REGISTRY, {}).get("worktrees", [])
-    for m in GIT_WRITE_RE.finditer(cmd):
-        repo = command_dir(m.group(1), data.get("cwd"))
+    for _, repo in git_writes(cmd, data.get("cwd")):
         if not repo:
             continue
         e = next((e for e in entries if e.get("status") == "active" and inside(repo, e["path"])), None)
@@ -200,13 +213,12 @@ def commit_guard(data: dict) -> dict | None:
     if "commit" not in cmd:
         return None
     active = [e for e in read_json(REGISTRY, {}).get("worktrees", []) if e.get("status") == "active"]
-    for m in GIT_COMMIT_RE.finditer(cmd) if active else ():
-        dirs = GIT_DIR_RE.findall(m.group(1))
-        repo = dirs[-1].strip("\"'") if dirs else data.get("cwd")
-        if not repo:
+    for sub, repo in git_writes(cmd, data.get("cwd")) if active else ():
+        if sub != "commit" or repo == "":
             continue
-        if not os.path.isabs(repo) and data.get("cwd"):
-            repo = os.path.join(data["cwd"], repo)
+        if repo is None:
+            return deny("AiDW: cannot tell which folder this commit is for. Write the path in full: "
+                        "`git -C <folder> commit`, without variables.")
         e = next((e for e in active if inside(repo, e["path"])), None)
         if not e:
             continue

@@ -202,11 +202,6 @@ def required_folders(cfg: dict, ctx: dict | None) -> list[tuple[Path, str]]:
             (worktree_root(cfg), "demand worktrees")]
 
 
-def code_dirs(cfg: dict, ctx: dict | None) -> list[str]:
-    """Where the agents touch code: the project folders and the root of the demands' worktrees."""
-    return list(dict.fromkeys([*project_dirs(cfg, ctx), worktree_root(cfg).as_posix()]))
-
-
 def project_dirs(cfg: dict, ctx: dict | None) -> list[str]:
     """Allowed folders: the workspace's (machine) + the context's, without repetition."""
     dirs = [*cfg["workspace"]["project_dirs"], *(ctx.get("additional_dirs", []) if ctx else [])]

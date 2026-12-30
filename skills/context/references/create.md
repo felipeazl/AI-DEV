@@ -17,7 +17,7 @@ File and folder names stay in English.
 ## 1. Scope (before analyzing)
 
 Ask, in a single question: the context's name (lowercase, digits, hyphen), the description (company — squad), the
-**language** of the context (default: the AiDW UI language, `[ui] language`, shown by `python "{{root}}/aidw.py" show`)
+**language** of the context (default: the AiDW UI language, `[ui] language`, shown by `python "{{root}}/aidw.py" status --agents`)
 and **which repositories** go in (local paths). Check that each path exists and is a Git repository
 (`python "{{root}}/aidw.py" project detect --path <repo> --json`).
 

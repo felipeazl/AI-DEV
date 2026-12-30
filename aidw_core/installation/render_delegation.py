@@ -9,7 +9,7 @@ from aidw_core.installation.t3_state import T3_PROFILE_DIR
 
 def delegation_section(resolved: dict, ns: str = "") -> str:
     """The rules common to every mode: `route` first, the call, the record and what differs on T3 Code."""
-    aidw = aidw_command(bool(ns))
+    aidw = aidw_command()
     agents = [f"`{ns}{a['name']}`" + ("" if a["enabled"] else " (disabled: do not call)")
               for role, a in resolved.items() if role != ORCHESTRATOR]
     return "\n".join([

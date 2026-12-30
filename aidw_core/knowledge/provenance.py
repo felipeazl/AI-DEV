@@ -90,11 +90,6 @@ def base_ref(repo: Path | str, declared: str = "") -> str:
     return head or _git_out(repo, "rev-parse", "--abbrev-ref", "HEAD") or "HEAD"
 
 
-def blob_of(repo: Path | str, ref: str, path: str) -> str:
-    """`git rev-parse <ref>:<path>`; empty when the ref or the path does not exist."""
-    return _git_out(repo, "rev-parse", "--verify", "-q", f"{ref}:{path}") or ""
-
-
 def _batch_blobs(repo: Path, ref: str, paths: list[str]) -> dict[str, str] | None:
     """Resolves all `paths` of one repository in a single `git cat-file --batch-check` process."""
     unique = list(dict.fromkeys(paths))
@@ -178,10 +173,6 @@ def check_notes(ctx: dict, notes: list[dict], today: date | datetime | str) -> l
             rows.append({"ref": raw, "status": status, "current": current})
         result.append(rows)
     return result
-
-
-def check_note(ctx: dict, note: dict, today: date | datetime | str) -> list[dict]:
-    return check_notes(ctx, [note], today)[0]
 
 
 def _note_file(ctx: dict, path: str | Path) -> Path:

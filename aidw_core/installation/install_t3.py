@@ -50,7 +50,9 @@ worktrees; this profile is instructions, not a repository checkout.
    details to the T3 task.
 4. A skill named by an instruction is at `{root}/skills/<skill-name>/SKILL.md`.
    Read it completely, then resolve any files it names under that same skill folder.
-5. References named by the mode or common instructions are at
+5. In this chat the user may write `/aidw:done`, or just ask to finish: then follow
+   `{root}/skills/done/SKILL.md`. `/aidw exit` means stop following this profile.
+6. References named by the mode or common instructions are at
    `{root}/reference/<name>.md`.  Read them only when their stated moment arrives.
 
 Do not look for native Claude, Codex, or Gemini profiles.  This portable profile is
@@ -82,7 +84,7 @@ def build_t3_install(cfg: dict, catalog: dict, rep: Report) -> dict | None:
     # T3 starts only the demand threads that have worktrees.
     for name in ("go", "review"):
         files[T3_PROFILE_DIR / "modes" / f"{name}.md"] = mode_file(
-            name, plugin_name(b["ctx"]), b, T3_PROFILE_DIR, provider="codex").encode("utf-8")
+            name, plugin_name(b["ctx"]), b, T3_PROFILE_DIR, provider="t3").encode("utf-8")
     for role, rendered in b["agents"].items():
         agent = b["resolved"][role]
         files[T3_PROFILE_DIR / "agents" / f"{agent['name']}.md"] = rendered["prompt"].encode("utf-8")

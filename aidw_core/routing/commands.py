@@ -17,7 +17,7 @@ from aidw_core.config.paths import (
 )
 from aidw_core.config.defaults import T3_CAPS_FILE_NAME
 from aidw_core.infra.report import Report, heading
-from aidw_core.installation.provider_state import allowed, read_state, state_path
+from aidw_core.installation.provider_state import allowed, read_state
 from aidw_core.routing.state import resolve_demand_dir
 from aidw_core.routing.host import detect_host
 from aidw_core.routing.policy import compute_route
@@ -118,8 +118,6 @@ def route_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         print(json.dumps({"ok": False, "error": state_error}) if args.json else f"[error] {state_error}")
         return 1
     if host_now == "t3-code":
-        if not state_path().is_file():
-            choices["active"] = ["opencode"]  # T3 has always run on OpenCode before any choice was saved
         choices["active"] = [n for n in choices["active"] if n in allowed(ctx)]
     caps_path = args.capabilities or (ensure_t3_capabilities(ctx)[0] if host_now == "t3-code" else None)
     caps = load_capabilities(caps_path)

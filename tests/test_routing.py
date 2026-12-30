@@ -71,6 +71,9 @@ class RoutingTest(Sandbox):
                          (0, "opencode", "opencode-go/deepseek-v4-flash", "high"), d)
         code, d = self.route("--role", "reviewer", *caps, host="t3")
         self.assertEqual((code, d["method"]), (0, "inline"), d)
+        self.providers("assign", "review", "codex")
+        code, d = self.route("--role", "coder", *caps, host="t3")
+        self.assertEqual((code, d["provider"]), (0, "opencode"), "choosing one provider leaves the default on")
         self.providers("assign", "code", "codex")
         code, d = self.route("--role", "coder", "--failures", "3", "--risk", "auth", *caps, host="t3")
         self.assertEqual((d["provider"], d["model_id"], d["effort"]), ("codex", "gpt-6.2-terra", "medium"),

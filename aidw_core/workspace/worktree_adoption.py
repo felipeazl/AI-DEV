@@ -13,7 +13,7 @@ from aidw_core.infra.filesystem import norm_path, write_json_atomic
 from aidw_core.infra.report import Report
 from aidw_core.workspace.demands import demand_path, load_demand, update_demand_file
 from aidw_core.workspace.git import default_base, fetch_pr, git_out, git_proc, pr_ref, repo_info
-from aidw_core.workspace.registry import load_registry, save_registry
+from aidw_core.workspace.registry import load_registry, register
 from aidw_core.workspace.t3 import t3_repo_worktrees, t3_task_root, t3_thread_link
 from aidw_core.workspace.worktree_backup import _check_migration_removal, migration_restore
 from aidw_core.workspace.worktree_layout import link_outside, make_dep_links, system_for
@@ -134,8 +134,7 @@ def worktree_adopt(cfg: dict, demand: str, pr: str = "", path: str = "") -> dict
                  "task_root": task.as_posix(),
                  "created_at": (old or {}).get("created_at") or datetime.now().isoformat(timespec="seconds"),
                  **entry_pr, **({"review": True} if entry_pr else {})}
-        reg["worktrees"] = [x for x in reg["worktrees"] if x is not old] + [entry]
-        save_registry(reg)
+        register(entry["path"], entry)
         keys = ("repo", "path", "branch", "base", "system") + (("pr", "head", "source") if entry_pr else ())
         update_demand_file(ctx, demand, {k: entry[k] for k in keys})
         adopted.append(entry)

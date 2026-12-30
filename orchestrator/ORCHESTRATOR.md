@@ -43,7 +43,8 @@ new chat resumes from.
    ask for go through steps 4 and 5 again, only for those changes. On approval, for each delivery:
    `python "{{root}}/aidw.py" record --accepted --delivery <E1> --demand <demand dir>`.
 7. **`PR`** — write `pr-<id>.md` with the title, what changed, why and how it was checked. Show it with the commit
-   message and the exact commands; with one OK, commit, push and open the PR the way the context says. Then
+   message and the exact commands. Commit every file `verify` covered: `git status` may leave out only the ones it
+   listed as generated. With one OK, commit, push and open the PR the way the context says. Then
    `demand set <id> --step CODE_REVIEW --pr <repo>=<n>`.
 8. **`DONE`** — only through `/aidw:done`, which the user calls and which saves what was learned.
 

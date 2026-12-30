@@ -115,6 +115,31 @@ class VerifyTest(Sandbox):
             self.assertEqual((code, data["worktrees"][0]["generated"]), (0, ["report.txt"]), data)
         self.assertEqual(self.commit_answer(path), "")
 
+    def test_gate_finds_the_folder_of_the_commit(self) -> None:
+        self.add_commands(test="echo ok")
+        path = self.worktree()
+
+        def answer(command: str) -> str:
+            return self.guard(self.root, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(self.tmp),
+                                          "tool_input": {"command": command}})
+
+        for command in (f'cd "{path}" && git commit -m x', f"Set-Location '{path}'; git commit -m x",
+                        f"cd '{path.parent}' && cd '{path.name}' && git commit -m x",
+                        f'git --no-pager -C "{path}" commit -m x', f'git.exe -C "{path}" commit -m x'):
+            self.assertIn("verify us-1", answer(command), command)
+        self.assertIn("in full", answer(f'W="{path}"; git -C "$W" commit -m x'))
+        for command in ("git commit -m x", f'cd "{path}" && cd "{self.repo}" && git commit -m x',
+                        f'cd "{path}" && git log --grep commit'):
+            self.assertEqual(answer(command), "", command)
+
+    def test_a_new_file_changed_during_the_run_is_not_proven(self) -> None:
+        self.add_commands(test="echo bad > new.txt")
+        path = self.worktree()
+        (path / "new.txt").write_text("good\n", encoding="utf-8")  # the coder's, not added to git yet
+        code, data = self.aidw_json(self.root, "verify", "us-1", "--json")
+        self.assertEqual(code, 1, data)
+        self.assertIn("new.txt", data["worktrees"][0]["reason"])
+
     def test_without_commands_nothing_blocks(self) -> None:
         self.add_commands()
         path = self.worktree()

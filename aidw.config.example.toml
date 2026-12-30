@@ -12,12 +12,6 @@ language = "en"
 # Your project folders. Open to the orchestrator and every agent.
 project_dirs = []
 
-[review]
-# Automated triage of review findings. "off" (default): every finding goes to the user.
-# "suggestions": a SUGESTAO the reviewer and the orchestrator agree on is decided without asking, recorded in
-# triage-<id>-r<N>.md (`Decided by: auto`) and listed in USER_REVIEW for the user to reverse.
-auto_triage = "off"
-
 [verify]
 # A `git commit` in a demand's worktree needs a passing `python aidw.py verify <demand>` of the current content, when
 # the system has build/test/verify commands. false turns this off. Takes effect after `python aidw.py apply`.
@@ -27,11 +21,11 @@ commit_gate = true
 # [models.codex]
 # top = "sol"
 
-# Optional: your own agent names (accents and spaces allowed). Roles: planner, explorer, researcher, coder, reviewer,
-# qa, documenter (and orchestrator).
+# Optional: your own agent names (accents and spaces allowed). Roles: explorer, coder, reviewer
+# (and orchestrator).
 # [agents.reviewer]
 # name = "Code Reviewer"
 
 # Advanced (still read; set only to differ from the default — see docs/reference.md):
-# [worktree] root, [mcp] enabled, [policies] deny/ask, [provider] name, [delegation] mode,
+# [worktree] root, [mcp] enabled, [policies] deny/ask,
 # [agents.<role>] enabled/model/effort/skills/preload.
