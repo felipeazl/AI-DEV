@@ -5,29 +5,21 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 
+# `chat` (review only): the T3 chat reviews by itself
 FUNCTIONS: dict[str, dict] = {
     "explore": {"role": "explorer", "default": "opencode",
                 "options": ("claude", "opencode", "codex", "antigravity")},
     "code": {"role": "coder", "default": "opencode",
              "options": ("claude", "opencode", "codex")},
-    "docs": {"role": "documenter", "default": "opencode",
-             "options": ("claude", "opencode", "codex")},
-    "tests": {"role": "qa", "default": "opencode",
-              "options": ("claude", "opencode", "codex")},
-    "research": {"role": "researcher", "default": "antigravity",
-                 "options": ("claude", "antigravity")},
+    "review": {"role": "reviewer", "default": "chat",
+               "options": ("chat", "claude", "codex", "antigravity", "opencode")},
 }
 FUNCTION_NAMES = tuple(FUNCTIONS)
 
 
-def function_for_role(role: str, qa_task: str = "plan") -> str | None:
-    """The function a route role performs, or None for the roles the chat keeps inline."""
-    if role == "qa":
-        return "tests" if qa_task in ("data", "automated") else None
-    for name, spec in FUNCTIONS.items():
-        if spec["role"] == role:
-            return name
-    return None
+def function_for_role(role: str) -> str | None:
+    """The function a route role performs."""
+    return next((name for name, spec in FUNCTIONS.items() if spec["role"] == role), None)
 
 
 def effective_functions(active, chosen: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -36,7 +28,7 @@ def effective_functions(active, chosen: Mapping[str, str] | None = None) -> dict
     available = {str(name).strip().lower() for name in (active or ())}
     if "gemini" in available:
         available.add("antigravity")
-    available.add("claude")
+    available |= {"claude", "chat"}
     choices = chosen if isinstance(chosen, Mapping) else {}
     result: dict[str, str] = {}
     for name, spec in FUNCTIONS.items():

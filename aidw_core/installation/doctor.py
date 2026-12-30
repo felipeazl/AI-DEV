@@ -13,7 +13,7 @@ import contextlib
 from pathlib import Path
 
 from aidw_core.config.agents import resolve
-from aidw_core.config.base import context_language, execution_providers, language_label, ui_language
+from aidw_core.config.base import context_language, language_label, ui_language
 from aidw_core.config.context_data import (
     available_skills, load_context, project_dirs, required_folders, state_dir, worktree_root,
 )
@@ -232,8 +232,7 @@ def doctor(cfg: dict, catalog: dict) -> bool:
 
     heading("Configuration and run-time state (.aidw)")
     h = host_info(cfg)
-    rep.info(f"host {h['host']} (provider {h['provider']}) · execution profile {cfg['execution']['profile']} · "
-             f"providers {', '.join(execution_providers(cfg))}")
+    rep.info(f"host {h['host']} (provider {h['provider']})")
     for hint in config_hints(catalog):
         rep.info(f"config: {hint}")
     pending = pending_apply(cfg, catalog)
@@ -340,7 +339,6 @@ def show(cfg: dict, catalog: dict) -> None:
         status = "" if a["enabled"] else "  (disabled)"
         print(f"  {a['name']:<16} {a['display']:<16} {role:<13} {a['model']['model_id']:<26} "
               f"{a['effort'] or '—':<8} {kind}{status}")
-    print(f"\n  Execution profile: {cfg['execution']['profile']} · providers: {', '.join(execution_providers(cfg))}")
     print(f"  State: {state_dir(ctx).as_posix()}")
     inherited = bool(ctx) and not (ctx.get("language") or "").strip()
     print(f"  Language: UI {language_label(ui_language(cfg))}; demand artifacts "

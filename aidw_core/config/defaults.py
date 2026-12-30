@@ -6,13 +6,21 @@ import re
 
 # usage and summary of the modes written here
 GENERATED_MODES = {
-    "pr-review": ("<PR link or number>", "Reviews someone else's PR (`go`'s workflow `pr-review`): no plan or "
-                  "implementation."),
     "exit": ("", "Leaves orchestrator mode, recording where the demand stopped."),
     "diff": ("[repo|exit]", "Moves the session (and the diff panel) to the demand's next repository, or the one named."),
 }
 
 TOOL_MODES = ("exit", "diff")  # they do not enter orchestrator mode (nor `session bind`)
+
+# Old mode names, accepted wherever a mode is (`kb-review` is the `knowledge` skill, not a mode)
+MODE_ALIASES = {"fix": "go", "explain": "ask", "investigate": "ask", "survey": "plan", "refine": "plan",
+                "card": "plan", "pr-review": "review", "kb-review": "knowledge"}
+
+
+def mode_name(mode: str) -> str:
+    mode = (mode or "").strip().lower()
+    return MODE_ALIASES.get(mode, mode)
+
 
 # The router's suggestion when the first word is not a mode: the first rule whose pattern the request matches
 # (lowercase); the third column is how the router table explains it. A skill mode (e.g. a context's) is suggested
@@ -20,27 +28,22 @@ TOOL_MODES = ("exit", "diff")  # they do not enter orchestrator mode (nor `sessi
 ID_PATTERN = r"(?:\b(?:us|bug|task|card|feat|fix|ref|exp|inv)-[\w-]+|\b\d{3,}\b|/_workitems/edit/\d+)"
 
 ROUTER_RULES: list[tuple[str, str, str]] = [
-    ("pr-review", r"pull[-_ ]?request|/pull/\d+|\bpr\b\s*#?\d+|\b(?:review|revis\w*)\b.*\bprs?\b",
-     "a PR link, `pr <n>` or \"review the PR\""),
-    ("survey", r"\b(?:estimat\w*|estim[ae]\w*|survey|levantamento|story points?|how many points|quantos pontos)\b",
-     "an estimate: \"estimate\", story points, a survey"),
-    ("refine", r"\b(?:refine\w*|refinement|refinamento|refinar|sprint)\b", "a refinement or a sprint"),
-    ("explain", r"\b(?:explain\w*|explica\w*|take over|assumir|entender o card|understand the card)\b",
-     "\"explain\", \"take over\" a card or a flow"),
-    ("card", r"\b(?:create|draft|write|cri\w*|redig\w*|escrev\w*)\b.*\b(?:card|user story|us|technical debt|"
-     r"d[ií]vida t[eé]cnica|work item)\b", "create or draft a User Story or a technical debt"),
-    ("kb-review", r"\b(?:review|revis\w*|check|confer\w*)\b.*\b(?:knowledge base|base de conhecimento|kb|notes|notas)\b",
-     "review the knowledge base or its notes"),
+    ("review", r"pull[-_ ]?request|/pull/\d+|\bpr\b\s*#?\d+|\b(?:review|revis\w*)\b.*\bprs?\b",
+     "someone else's PR: a link, `pr <n>` or \"review the PR\""),
     ("knowledge", r"\b(?:what do (?:we|you) know|o que (?:a base )?(?:se )?sab\w*|knowledge base|base de conhecimento|"
-     r"knowledge)\b", "what the knowledge base knows about a topic"),
+     r"knowledge)\b", "the knowledge base: what it knows about a topic, or a check of its notes"),
     ("context", r"\b(?:contexts?|contextos?)\b", "the AiDW contexts (list, use, create)"),
     ("providers", r"\b(?:providers?|provedores?)\b", "the T3 providers (list, turn on or off)"),
-    ("fix", r"(?=.*\b(?:fix|bug|corrig\w*|ajust\w*|devolv\w*|returned)\b)(?=.*" + ID_PATTERN + ")",
+    ("plan", r"\b(?:estimat\w*|estim[ae]\w*|survey|levantamento|story points?|how many points|quantos pontos|refine\w*|"
+     r"refinement|refinamento|refinar|sprint)\b|\b(?:create|draft|write|cri\w*|redig\w*|escrev\w*)\b.*\b(?:card|"
+     r"user story|us|technical debt|d[ií]vida t[eé]cnica|work item)\b",
+     "an estimate, a refinement, or writing a card"),
+    ("go", r"(?=.*\b(?:fix|bug|corrig\w*|ajust\w*|devolv\w*|returned)\b)(?=.*" + ID_PATTERN + ")",
      "a demand that already has code and a bug, a fix or an adjustment"),
-    ("investigate", r"\b(?:error|erro|exception|exce[çc][ãa]o|stack ?trace|log|falh\w*|fail\w*|stopped working|"
-     r"parou|stuck|travad\w*|preso)\b", "an error, a log, a stack trace or a stuck record"),
-    ("ask", r"\?\s*$|^(?:how|what|where|who|why|which|when|does|is|are|can|como|onde|quem|qual|quais|por ?que|"
-     r"o que|quando|existe)\b", "a question"),
+    ("ask", r"\b(?:explain\w*|explica\w*|take over|assumir|entender o card|understand the card|error|erro|exception|"
+     r"exce[çc][ãa]o|stack ?trace|log|falh\w*|fail\w*|stopped working|parou|stuck|travad\w*|preso)\b|\?\s*$|"
+     r"^(?:how|what|where|who|why|which|when|does|is|are|can|como|onde|quem|qual|quais|por ?que|o que|quando|existe)\b",
+     "a question, an explanation or the cause of an error"),
     ("go", ID_PATTERN, "a card (id or link) or a task to implement"),
 ]
 
@@ -53,11 +56,10 @@ PLUGIN_VERSION_BASE = "3.0.0"
 # Global install in Codex (aidw.py install --provider codex): AiDW's own files, named `aidw-*`.
 CODEX_NS = "aidw-"
 
-READ_ONLY_ROLES = ("planner", "explorer", "researcher", "reviewer", "qa", "documenter")
+READ_ONLY_ROLES = ("explorer", "reviewer")
 
 T3_CAPS_FILE_NAME = "t3-capabilities.json"
 
-WORKER_RUNS_FILE_NAME = "worker-runs.jsonl"  # T3 worker runs of a demand (escalation Flash High → Max)
 
 GUARD_SNAPSHOT_FILE = "guard-snapshot.json"
 
@@ -76,36 +78,23 @@ GENERATED_MARK = "Generated by aidw.py"
 # Every mark a generated file may carry (the old Portuguese one too): cleanup recognizes them all.
 GENERATED_MARKS = (GENERATED_MARK, "Gerado por aidw.py")
 
-# [execution] of the local config: the profile and the providers this machine may use.
-DEFAULT_EXECUTION_PROFILE = "native"
-
-EXECUTION_PROFILES = ("native", "work", "personal", "custom")
-
+# [execution] providers of the local config
 EXECUTION_PROVIDERS = ("claude", "codex", "gemini")
 
-DELEGATED_ROLES = ("planner", "explorer", "researcher", "coder", "reviewer", "qa", "documenter")
+DELEGATED_ROLES = ("explorer", "coder", "reviewer")
+
+# v5 roles and core skills: a config or a context that still names one is warned and ignored
+REMOVED_ROLES = ("planner", "researcher", "qa", "documenter", "api-db", "bug-hunter", "security")
+REMOVED_SKILLS = ("code-review", "to-spec", "verify-premise", "preparar-worktree")
 
 TIERS = ("fast", "mid", "top")
 
-COMPLEXITY_LEVELS = ("light", "standard", "complex")
-
-COMPLEXITY_ORDER = {"light": 0, "standard": 1, "complex": 2}
-
-LEVEL_ALIASES = {
-    "light": "light", "leve": "light", "simples": "light", "trivial": "light",
-    "standard": "standard", "padrao": "standard", "padrão": "standard", "normal": "standard",
-    "media": "standard", "média": "standard",
-    "complex": "complex", "complexa": "complex", "complexo": "complex",
-    "critica": "complex", "crítica": "complex", "alta": "complex",
-}
+# A delivery's `Risk:` line (or --risk) naming one of these moves the reviewer to the `risk` row of the matrix
+RISKS = ("contract", "migration", "sql_write", "concurrency", "auth")
 
 ROUTES_FILE_NAME = "routes.json"
 
 ORCHESTRATOR = "orchestrator"
-
-PLANNER = "planner"
-
-EXPLORER = "explorer"
 
 PROVIDERS = ("claude",)
 
@@ -115,10 +104,28 @@ PROVIDER_LABEL = {"claude": "Claude (Claude Code)", "codex": "Codex (Codex CLI)"
 # native = Claude's native subagents (the Agent tool)
 DELEGATION_MODES = ("native",)
 
-ACTIONS = {"EXPLORE", "PLAN", "PLAN_APPROVAL", "PLAN_FIX", "IMPLEMENT", "TEST_PLAN", "REVIEW", "TRIAGE", "CODER_FIX",
-           "USER_REVIEW", "TEST", "TEST_ADJUST", "MANUAL_TEST", "PR", "ESTIMATE", "FINAL_REVIEW", "DONE",
-           "HUMAN_APPROVAL", "RETURN", "CODE_REVIEW", "QA_TEST",
-           "ANSWER"}  # the lean modes (ask, investigate, card, kb-review, refine, explain): the answer is with the user
+# A demand's steps; the outside ones below and the context's own come on top
+STEPS = ("UNDERSTAND", "PLAN", "PLAN_APPROVAL", "IMPLEMENT", "REVIEW", "USER_REVIEW", "PR", "ANSWER", "DONE",
+         "CODE_REVIEW", "QA_TEST")
+
+ACTIONS = (*STEPS, "ASK_USER", "RETURN")  # what a rule of routing.toml may answer
+
+# v5 steps, read and accepted as the v6 ones (history is never rewritten)
+STEP_ALIASES = {"EXPLORE": "UNDERSTAND", "PLAN_FIX": "PLAN", "TEST_PLAN": "IMPLEMENT", "TEST_ADJUST": "IMPLEMENT",
+                "CODER_FIX": "IMPLEMENT", "TRIAGE": "REVIEW", "TEST": "USER_REVIEW", "MANUAL_TEST": "USER_REVIEW",
+                "FINAL_REVIEW": "USER_REVIEW", "ESTIMATE": "ANSWER"}
+
+
+def step_name(step: str | None, history: list | None = None) -> str | None:
+    """The v6 name of a step. v5 HUMAN_APPROVAL was a pause: it reads as the last other step of the history."""
+    if step != "HUMAN_APPROVAL":
+        return STEP_ALIASES.get(step, step) if step else step
+    for item in reversed(history or []):
+        previous = item.get("step") if isinstance(item, dict) else None
+        if previous and previous != "HUMAN_APPROVAL":
+            return STEP_ALIASES.get(previous, previous)
+    return "USER_REVIEW"
+
 
 # Steps outside AiDW (the team reviews the PR, QA tests): recorded when the user says so; the panel shows them apart.
 # The context may declare others ([[workflows.external_steps]]), each one before one of these.
@@ -132,16 +139,7 @@ EXTERNAL_STEP_RE = re.compile(r"^[A-Z][A-Z0-9_]*[A-Z0-9]$")
 
 DEFAULT_MCP = ["playwright", "chrome-devtools", "figma", "context7"]
 
-DEFAULT_NAMES = {
-    "orchestrator": "orchestrator",
-    "planner": "planner",
-    "explorer": "explorer",
-    "researcher": "researcher",
-    "coder": "coder",
-    "reviewer": "reviewer",
-    "qa": "qa",
-    "documenter": "documenter",
-}
+DEFAULT_NAMES = {role: role for role in ("orchestrator", "explorer", "coder", "reviewer")}
 
 # Demand artifact file-name prefixes (longest first: `plan-review-` and `test-plan-` before `plan-`).
 ARTIFACT_PREFIXES = ("plan-review-", "test-plan-", "test-script-", "test-env-", "summary-", "plan-", "exploration-",
@@ -151,70 +149,16 @@ def artifact_kind(file_name: str) -> str | None:
     """The prefix of a demand artifact file name (`summary-x.md` → `summary-`), or None."""
     return next((p for p in ARTIFACT_PREFIXES if file_name.startswith(p)), None)
 
-# ---------------------------------------------------------------------------
-# Old names (Portuguese, before flow v3) → current ones. Read ONLY by `aidw.py migrate`, the one-shot migration
-# (F1, 2026-12): nothing else accepts an old name any more. Each table: old → new.
-# ---------------------------------------------------------------------------
-MIGRATE_ARTIFACTS = (  # demand artifact file-name prefixes (longest first: `plano-testes-` before `plano-`)
-    ("revisao-plano-", "plan-review-"), ("plano-testes-", "test-plan-"), ("roteiro-testes-", "test-script-"),
-    ("ambiente-teste-", "test-env-"), ("resumo-", "summary-"), ("triagem-plano-", "triage-plan-"),
-    ("triage-plano-", "triage-plan-"), ("plano-", "plan-"), ("exploracao-", "exploration-"), ("tarefa-", "task-"),
-    ("triagem-", "triage-"), ("aprendizados-", "learnings-"), ("levantamento-", "survey-"),
-    ("cobertura-", "coverage-"), ("auditoria-seguranca-", "security-"), ("seguranca-", "security-"),
-    ("pontos-", "points-"), ("bug-hunt-", "bugs-"), ("teste-orquestrador-", "qa-"), ("orchestrator-test-", "qa-"),
-    ("resultado-e2e", "e2e-result"),
-)
-
-MIGRATE_FILES = {"estado.md": "state.md", "metricas.md": "metrics.md",
-                 "metricas-orquestrador.md": "orchestrator-metrics.md"}
-
-MIGRATE_DIRS = {"prints-ux": "ux-screenshots"}
-
-MIGRATE_WORKFLOWS = {"desenvolvimento": "development", "levantamento": "survey"}
-
-MIGRATE_SKILLS = {"preparar-worktree": "prepare-worktree", "verificar-premissa": "verify-premise"}
-
-# Steps of the old flow → the step of flow v3 in the same phase.
-MIGRATE_STEPS = {"SPEC": "PLAN", "PLAN_REVIEW": "PLAN", "TICKETS": "PLAN_APPROVAL", "PREPARE_REVIEW": "REVIEW",
-                 "ORCHESTRATOR_TEST": "TEST", "DOCS": "PR"}
-
-# Roles removed in flow v3 (the explorer and qa absorbed api; the reviewer, the bugs and security ones), and roles
-# added after the first configs (a config without them gets them with the default).
-MIGRATE_REMOVED_ROLES = ("api-db", "bug-hunter", "security")
-
-MIGRATE_LATE_ROLES = (PLANNER, EXPLORER)
-
-METRICS_LEVEL_RE = re.compile(r"^\|\s*(?:Date|Data)\s*\|[^|\n]*\|\s*(?:Level|N[ií]vel)\s*\|", re.M | re.I)
-
 def is_generated(text: str) -> bool:
     return any(m in text for m in GENERATED_MARKS)
 
-# Model and effort of each role (flow v3, no levels; decision, 2026-10-23): Opus for the orchestrator; Sonnet high
-# for the planner, coder and reviewer; Sonnet medium for qa; Haiku for the explorer and the documenter. The allowed
-# exceptions (go down on a re-review, go up when the result made no sense) live in [effort.variants] of
-# routing.toml. On Codex the tier picks the equivalent (config/models.toml).
-# skills  = available to the agent (listed in the prompt; it calls them with the Skill tool when needed)
-# preload = subset injected whole at the start of every run — only what it always uses.
+# Model and effort of each role; the exceptions (retries, risk) live in [routing.matrix] of routing.toml.
+# skills = available to the agent (listed in the prompt; it calls them with the Skill tool when needed)
 DEFAULT_AGENTS: dict[str, dict] = {
-    "orchestrator": {"enabled": True, "tier": "top", "effort": "medium",
-                     "skills": ["to-spec", "verify-premise", "prepare-worktree"]},
-    # Planner: the plan, its fix and the tickets, in a fresh context (the orchestrator's stays lean).
-    "planner": {"enabled": True, "tier": "mid", "effort": "high",
-                "skills": ["to-spec", "verify-premise"], "preload": ["to-spec"]},
-    # Explorer: cheap code reading, with `file:line`, and the queries (ids, contracts, SELECT through the
-    # context's validator) that belonged to api, in a report the plan and the code reuse.
-    "explorer": {"enabled": True, "tier": "fast", "effort": "low", "skills": ["database-safe"]},
-    # Researcher: optional auxiliary to explorer when code/KB lack high confidence (docs, web, GitHub, videos).
-    "researcher": {"enabled": True, "tier": "mid", "effort": "medium", "skills": []},
-    "coder": {"enabled": True, "tier": "mid", "effort": "high", "skills": ["prepare-worktree"]},
-    # Reviewer: quality, bugs and security in a single pass (the code-review skill covers all three).
-    "reviewer": {"enabled": True, "tier": "mid", "effort": "high",
-                 "skills": ["code-review", "verify-premise"], "preload": ["code-review"]},
-    # QA: test script and test data in parallel with the coder; after the user's review, the test (API and browser
-    # on its own, the rest assisted by the user).
-    "qa": {"enabled": True, "tier": "mid", "effort": "medium", "skills": ["database-safe"]},
-    # Documenter: the Tasks on the board and the PR text.
-    "documenter": {"enabled": True, "tier": "fast", "effort": "medium", "skills": []},
+    "orchestrator": {"enabled": True, "tier": "top", "effort": "medium", "skills": ["prepare-worktree"]},
+    "explorer": {"enabled": True, "tier": "fast", "effort": "medium", "skills": ["database-safe"]},
+    "coder": {"enabled": True, "tier": "mid", "effort": "medium", "skills": []},
+    "reviewer": {"enabled": True, "tier": "mid", "effort": "medium", "skills": []},
 }
 
 SLUG_RE = re.compile(r"^[a-z][a-z0-9-]*$")
@@ -244,8 +188,6 @@ T3_PROJECT_TOOLS = ("`t3_project_list` + `t3_project_create` / `t3_project_updat
 T3_LAUNCH_TOOL = "`t3_thread_launch` (Claude: `mcp__t3-code__t3_thread_launch`; ACP: via `tool_call`)"
 
 T3_REVIEW_PREFIX = "review/"
-
-BUILD_PRUNE_DIRS = ("bin", "obj")
 
 DEMAND_STATUS = ("active", "paused", "done", "dropped")
 

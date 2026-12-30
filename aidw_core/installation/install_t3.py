@@ -16,7 +16,7 @@ from aidw_core.infra.report import Report, heading
 from aidw_core.installation.render import build
 from aidw_core.installation.render_skills import mode_file, shipped_skills
 from aidw_core.installation.t3_state import (
-    T3_PROFILE_DIR, T3_PROFILE_MANIFEST, profile_path, safe_profile_dir, t3_installed, t3_manifest, t3_present,
+    T3_PROFILE_DIR, T3_PROFILE_MANIFEST, profile_path, safe_profile_dir, t3_manifest,
 )
 
 
@@ -43,8 +43,7 @@ worktrees; this profile is instructions, not a repository checkout.
    Follow workspace.action for the current session. Reuse an existing thread, adopt assigned T3 worktrees,
    and obtain approval before migrating native worktrees. Never create a parallel checkout.
 2. The launch message selects one code mode: read exactly one of
-   `{root}/modes/go.md`, `{root}/modes/fix.md`, or `{root}/modes/pr-review.md`.
-   For `fix`, read its referenced `go.md` too.  The selected mode and common rules
+   `{root}/modes/go.md` or `{root}/modes/review.md`.  The selected mode and common rules
    are the orchestrator instructions for this thread.
 3. Before delegating, read `{root}/agents/<agent-name>.md`.  The file is the full
    task contract for that role; pass its absolute path and the approved delivery
@@ -80,18 +79,10 @@ def build_t3_install(cfg: dict, catalog: dict, rep: Report) -> dict | None:
         T3_PROFILE_DIR / "SKILL.md": _profile_skill().encode("utf-8"),
         T3_PROFILE_DIR / "common.md": b["common_md"].encode("utf-8"),
     }
-    # T3 starts only code-bearing demand threads.  `mode_file` also expands the
-    # `fix -> go` inheritance into a portable absolute-path instruction.
-    for name in ("go", "fix"):
+    # T3 starts only the demand threads that have worktrees.
+    for name in ("go", "review"):
         files[T3_PROFILE_DIR / "modes" / f"{name}.md"] = mode_file(
             name, plugin_name(b["ctx"]), b, T3_PROFILE_DIR, provider="codex").encode("utf-8")
-    files[T3_PROFILE_DIR / "modes" / "pr-review.md"] = (
-        "<!-- AiDW generated T3 profile; do not edit. -->\n\n"
-        "# AiDW PR review\n\n"
-        "This code mode is `go` for a review of another author's pull request. Read "
-        f"`{(T3_PROFILE_DIR / 'modes' / 'go.md').as_posix()}` now and follow it with the request "
-        "`pr <request>`: use the PR-review workflow, do not create a delivery or delegate fixes.\n"
-    ).encode("utf-8")
     for role, rendered in b["agents"].items():
         agent = b["resolved"][role]
         files[T3_PROFILE_DIR / "agents" / f"{agent['name']}.md"] = rendered["prompt"].encode("utf-8")

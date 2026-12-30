@@ -1,4 +1,4 @@
-"""Coordinate in-memory builds, plugin assembly and runtime updates. Preserve existing imports."""
+"""Coordinate in-memory builds, plugin assembly and runtime updates."""
 
 from __future__ import annotations
 
@@ -9,44 +9,23 @@ from aidw_core.config.defaults import (
     MARKETPLACE_NAME, MODS_PLUGIN, ORCHESTRATOR, PLUGIN_GUARD, PLUGIN_VERSION_BASE,
 )
 from aidw_core.config.paths import CONFIG_STATE_FILE, GUARD_SCRIPT, MARKETPLACE_DIR, MODE_SOURCES, MODS_DIR, ROOT
-from aidw_core.config.agents import attach_variants, resolve
-from aidw_core.config.base import check_execution, check_review, check_verify, ui_language
+from aidw_core.config.agents import resolve
+from aidw_core.config.base import check_execution, check_verify, ui_language
 from aidw_core.config.context_data import available_skills, load_context, plugin_name, systems_mode
 from aidw_core.config.store import config_hints, save_config_state, state_active_context
 from aidw_core.routing.config import load_routing
 from aidw_core.infra.report import Report, heading, rel
-from aidw_core.installation.render_agents import (
-    agent_tool_policy, claude_agent_entry, final_message_reminder, render_agent, render_agent_context,
-    render_claude_subagent,
-)
+from aidw_core.installation.render_agents import render_agent, render_agent_context, render_claude_subagent
 from aidw_core.installation.context_rules import (
     context_folder, context_rules, for_context, installed_contexts, neutral_tools, sync_context_rules,
 )
-from aidw_core.installation.render_delegation import (
-    delegation_section, effort_table, explore_line, record_hint, t3_delegation_section, t3_demand_steps,
-    variant_cells,
-)
-from aidw_core.installation.render_mcp import (
-    mcp_agent_section, mcp_for_role, mcp_orchestrator_section, resolve_mcp,
-)
+from aidw_core.installation.render_mcp import resolve_mcp
 from aidw_core.installation.render_orchestrator import (
-    mode_source, orchestrator_reference_section, orchestrator_references, render_mode,
-    render_orchestrator_common, team_section,
+    mode_source, orchestrator_references, render_mode, render_orchestrator_common,
 )
-from aidw_core.installation.render_runtime import (
-    expand_git_ask, merge_list, previous_runtime, remove_generated, remove_mcp_json_entries,
-    remove_project_mode, sync_claude_settings, runtime_data, sync_generated_dir, sync_skill_links, write_if_changed,
-    write_runtime,
-)
-from aidw_core.installation.render_sections import (
-    GEN_REF_DIR, Templater, aidw_command, check_external_steps, check_votes, check_workflows,
-    language_lines, reference_section, runtime_lines, skills_section, systems_section, workflow_files,
-    workflows_section,
-)
-from aidw_core.installation.render_skills import (
-    aidw_skill, diff_mode, entry_commands, guard_skill, host_commands, is_admin_skill, list_skill,
-    mode_file, mode_rows, sha, shipped_skills, skill_modes, suggest_mode,
-)
+from aidw_core.installation.render_runtime import previous_runtime, remove_project_mode, runtime_data, write_runtime
+from aidw_core.installation.render_sections import GEN_REF_DIR, Templater, check_external_steps, check_votes
+from aidw_core.installation.render_skills import aidw_skill, guard_skill, list_skill, mode_file, sha, shipped_skills
 
 
 def build(cfg: dict, catalog: dict, rep: Report, ns: str = "", ref_dir: Path = GEN_REF_DIR, rules_dir: Path | None = None,
@@ -58,12 +37,11 @@ def build(cfg: dict, catalog: dict, rep: Report, ns: str = "", ref_dir: Path = G
     resolved = resolve(cfg, catalog, ctx, skills, rep)
     routing = load_routing(rep, ctx)
     check_execution(cfg, rep)
-    check_review(cfg, rep)
     check_verify(cfg, rep)
     if not resolved:
         return None
-    attach_variants(resolved, routing, catalog, rep)
-    check_workflows(resolved, skills, ctx, rep)
+    check_external_steps(ctx, rep)
+    check_votes(ctx, rep)
     servers = resolve_mcp(cfg, rep)
     if rep.errors:
         return None
@@ -71,7 +49,7 @@ def build(cfg: dict, catalog: dict, rep: Report, ns: str = "", ref_dir: Path = G
     agents = {}
     for role, a in resolved.items():
         if role != ORCHESTRATOR and a["enabled"]:
-            meta, prompt = render_agent(role, a, cfg, ctx, tpl, servers, skills, routing, ns, part)
+            meta, prompt = render_agent(role, a, cfg, ctx, tpl, servers, skills, ns, part)
             agents[role] = {"meta": meta, "prompt": prompt}
             if rules_dir:
                 agents[role] |= {"systems": systems_mode(ctx, role) if ctx else "none",
@@ -83,8 +61,7 @@ def build(cfg: dict, catalog: dict, rep: Report, ns: str = "", ref_dir: Path = G
         if path is not None:
             meta, intro, _ = mode_source(path)
             modes[m] = {**meta, "intro": tpl.render(intro, path),
-                        "md": "" if meta.get("base") else
-                        render_mode(m, resolved, cfg, ctx, tpl, servers, routing, refs, ns, ref_dir)}
+                        "md": render_mode(m, resolved, cfg, ctx, tpl, servers, routing, refs, ns, ref_dir)}
     if rep.errors:
         return None
     # `orchestrator_md`: all that `go` gets (its mode and the shared part), in one text
@@ -122,8 +99,8 @@ def sync_runtime(cfg: dict, catalog: dict, dry: bool, rep: Report) -> bool:
     if b is None:
         return False
     ctx = b["ctx"]
-    rep.ok(f"valid configuration · provider {cfg['provider']['name']} · delegation {cfg['delegation']['mode']} · "
-           f"profile {cfg['execution']['profile']}" + (f" · context {ctx['name']}" if ctx else ""))
+    rep.ok(f"valid configuration · provider {cfg['provider']['name']} · delegation {cfg['delegation']['mode']} "
+           + (f" · context {ctx['name']}" if ctx else ""))
     packages = build_context_rules(cfg, catalog, rep)
     if packages is None:
         return False
@@ -177,8 +154,8 @@ def build_plugin(cfg: dict, catalog: dict, rep: Report) -> dict | None:
     for role, g in b["agents"].items():
         a = resolved[role]
         put(f"{base}/agents/{a['name']}.md",
-            render_claude_subagent(role, a, g["meta"], g["prompt"], a["effort"], a["name"], tools, b["servers"],
-                                   a["model"], ns=f"{plugin}:", guard=PLUGIN_GUARD))
+            render_claude_subagent(role, a, g["meta"], g["prompt"], tools, b["servers"], ns=f"{plugin}:",
+                                   guard=PLUGIN_GUARD))
     for name, src in shipped_skills(b).items():
         for f in sorted(src.rglob("*")):
             if f.is_file():

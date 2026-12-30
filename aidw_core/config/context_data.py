@@ -6,13 +6,14 @@ import os
 from pathlib import Path
 
 from aidw_core.config.base import load_toml
+from aidw_core.config.defaults import REMOVED_ROLES
 from aidw_core.config.paths import (
     CONTEXTS_DIR, POLICIES_DIR, ROOT, SKILLS_DIR,
 )
 from aidw_core.infra.report import Report, rel, win
 
 
-SYSTEMS_BY_ROLE = {"explorer": "full", "planner": "full", "coder": "full"}
+SYSTEMS_BY_ROLE = {"explorer": "full", "coder": "full"}
 
 
 def list_contexts() -> list[str]:
@@ -54,6 +55,11 @@ def load_context(cfg: dict, rep: Report) -> dict | None:
     ctx["name"] = name
     ctx["dir"] = path.parent
     ctx.setdefault("description", name)
+    if old := sorted(set(ctx.get("workflows") or {}) - {"external_steps"}):
+        rep.warn(f"context {ctx['name']}: [workflows] {', '.join(old)} are no longer used and are ignored")
+    for role in [r for r in ctx.get("agents", {}) if r in REMOVED_ROLES]:
+        rep.warn(f"context {name}: [agents.{role}] is for a removed role and is ignored")
+        del ctx["agents"][role]
     for agent, spec in ctx.get("agents", {}).items():
         for inc in spec.get("include", []):
             if not (ctx["dir"] / inc).is_file():

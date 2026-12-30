@@ -11,13 +11,10 @@ from aidw_core.config.paths import (
     AGENTS_MD, CLAUDE_AGENTS_JSON, CLAUDE_MD, CLAUDE_SETTINGS, CLAUDE_SKILLS, CLAUDE_SUBAGENTS,
     CODEX_CONFIG, CODEX_RULES, CODEX_SKILLS, CODEX_SUBAGENTS, GEN_AGENTS_DIR, MCP_JSON, ROOT, RUNTIME_FILE,
 )
-from aidw_core.config.base import execution_providers
 from aidw_core.config.context_data import context_external_steps, state_dir
-from aidw_core.routing.config import routing_matrix
 from aidw_core.infra.filesystem import is_link, make_link, remove_link
 from aidw_core.infra.report import Report, rel
 from aidw_core.installation.render_agents import agent_tool_policy
-from aidw_core.installation.render_delegation import variant_cells
 from aidw_core.installation.render_sections import GEN_REF_DIR
 
 
@@ -177,10 +174,8 @@ def runtime_data(cfg: dict, b: dict) -> dict:
         # read by the guard; written only when turned off (absent = on)
         **({} if cfg.get("verify", {}).get("commit_gate", True) else {"commit_gate": False}),
         # for the Claude mods (delegation locks): the base agents and the route-based validation
-        "variants": variant_cells(resolved),
+        "variants": {a["name"]: [a["name"]] for r, a in resolved.items() if r != "orchestrator" and a["enabled"]},
         "route_mode": True,
-        "execution": {"profile": cfg["execution"]["profile"], "providers": execution_providers(cfg)},
-        "routing_matrix": routing_matrix(b["routing"]),
         # the mods' side panel: on, unless the context turns it off ([mods] panel = false)
         "panel": bool(ctx.get("mods", {}).get("panel", True)) if ctx else True,
         "external_steps": [{k: s.get(k, "") for k in ("step", "name", "before", "who")}

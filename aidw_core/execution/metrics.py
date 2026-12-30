@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 import re
 import json
 from datetime import datetime
@@ -10,37 +9,31 @@ import argparse
 from pathlib import Path
 from datetime import date
 
-from aidw_core.config.agents import attach_variants, resolve
+from aidw_core.config.agents import resolve
 from aidw_core.config.base import slugify
 from aidw_core.config.context_data import available_skills, load_context
-from aidw_core.routing.config import escalate_after, load_routing
+from aidw_core.routing.config import load_routing
 from aidw_core.routing.models import EFFORTS
-from aidw_core.execution.contracts import ROLE_STATES
 from aidw_core.config.defaults import (
     ORCHESTRATOR,
 )
 from aidw_core.infra.report import Report, header
-from aidw_core.routing.state import load_demand_routes, record_worker_run, route_for
+from aidw_core.routing.state import load_demand_routes, route_for
 
 
 def append_metrics(demand: Path, row: dict) -> None:
     f = demand / "metrics.md"
     head = ("| Date | Agent | Model | Effort | Label | State | Turns or tools | Duration | Input tokens "
-            "(with cache) | Output tokens | Cost (USD) | Plan limits | Level | Signals |\n"
-            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+            "(with cache) | Output tokens | Cost (USD) | Plan limits |\n"
+            "|---|---|---|---|---|---|---|---|---|---|---|---|\n")
     cost = f"{row['cost_usd']:.4f}" if row["cost_usd"] is not None else "—"
-    level = row.get("level") or "—"
-    signals = row.get("signals") or "—"
-    if isinstance(signals, list):
-        signals = ", ".join(signals) or "—"
 
     def num(v) -> str:
         return f"{v:,}" if isinstance(v, int) else "—"
 
     line = (f"| {row['date']} | {row['agent']} | {row['model']} | {row['effort'] or '—'} | "
             f"{row['label']} | {row['state']} | {num(row['turns'])} | {row['duration_s']}s | "
-            f"{num(row['tokens_in'])} | {num(row['tokens_out'])} | {cost} | {row['limits']} | "
-            f"{level} | {signals} |\n")
+            f"{num(row['tokens_in'])} | {num(row['tokens_out'])} | {cost} | {row['limits']} |\n")
     if not f.exists():
         f.write_text("# Demand metrics\n\nReal usage of each delegation (recorded by "
                      "`aidw.py record`). For Claude's native subagent, the input "
@@ -337,21 +330,9 @@ def record(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     resolved = resolve(cfg, catalog, ctx, available_skills(ctx, rep), rep)
     routing = load_routing(rep, ctx)
     provider = cfg["provider"]["name"]
-    attach_variants(resolved, routing, catalog, rep)
     wanted = slugify(args.agent.rsplit(":", 1)[-1])
-    role, effort, model = None, args.effort or "", None
-    for r, a in resolved.items():
-        if r == ORCHESTRATOR:
-            continue
-        if wanted in (r, a["name"]):
-            role = r
-            break
-        for name, v in a["variants"].items():
-            if wanted == name:
-                role, effort, model = r, effort or v["effort"], v["model"]
-                break
-        if role:
-            break
+    effort, model = args.effort or "", None
+    role = next((r for r, a in resolved.items() if r != ORCHESTRATOR and wanted in (r, a["name"])), None)
     if role is None:
         print(json.dumps({"error": f"unknown agent {args.agent!r}"}, ensure_ascii=False))
         return 2
@@ -386,14 +367,11 @@ def record(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         effort = ""
     requested_model = model["model_id"] if getattr(args, "model", None) else active_route.get("model_id") or ""
     requested_effort = args.effort or active_route.get("effort") or ""
-    level = getattr(args, "level", None) or active_route.get("level") or ""
-    raw_signals = getattr(args, "signals", None)
-    signals = raw_signals if raw_signals is not None else active_route.get("signals") or []
     row = {"date": date.today().isoformat(), "agent": a["name"], "model": model["model_id"],
            "effort": effort, "label": args.label, "state": args.state or "missing_state", "turns": None,
            "duration_s": round((args.duration_ms or 0) / 1000), "tokens_in": args.tokens,
-           "tokens_out": None, "cost_usd": None, "limits": "—", "level": level, "signals": signals,
-           "delivery": delivery, "kind": active_route.get("kind") or "default"}
+           "tokens_out": None, "cost_usd": None, "limits": "—", "delivery": delivery,
+           "kind": "fix" if active_route.get("failures") else "default"}
     if args.tool_uses is not None:
         row["turns"] = args.tool_uses  # in the Claude subagent, the column holds the tool calls
     if args.usage_model:  # the mod added up the usage of each subagent response: the equivalent cost at API price
@@ -406,14 +384,6 @@ def record(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
         rep.warn("the aidw-mods mod already recorded this delegation: nothing was written")
     else:
         append_metrics(demand, row)
-        if is_t3 and rec_provider in ("opencode", "codex", "gemini", "antigravity", "claude"):
-            state = row["state"]
-            record_worker_run(demand, {
-                "role": role, "agent": a["display"], "delivery": delivery,
-                "kind": row["kind"], "provider": rec_provider, "model_id": model["model_id"],
-                "label": args.label, "state": state,
-                "ok": state in ROLE_STATES.get(role, ()) and state != "implementation_failed",
-            }, escalate_after(routing))
     observed_model = getattr(args, "executed_model", None) or ""
     observed_effort = getattr(args, "executed_effort", None) or ""
     source = "explicit" if observed_model or observed_effort else "unknown"

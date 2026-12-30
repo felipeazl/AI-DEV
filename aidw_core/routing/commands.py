@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import os
 import json
 import argparse
@@ -16,13 +15,11 @@ from aidw_core.routing.models import load_capabilities
 from aidw_core.config.paths import (
     ROOT,
 )
-from aidw_core.config.defaults import (
-    DELEGATED_ROLES,
-    T3_CAPS_FILE_NAME,
-)
+from aidw_core.config.defaults import T3_CAPS_FILE_NAME
 from aidw_core.infra.report import Report, heading
-from aidw_core.routing.state import load_demand_routes, resolve_demand_dir
-from aidw_core.routing.complexity import detect_host
+from aidw_core.installation.provider_state import allowed, read_state, state_path
+from aidw_core.routing.state import resolve_demand_dir
+from aidw_core.routing.host import detect_host
 from aidw_core.routing.policy import compute_route
 from aidw_core.workspace.t3 import t3_mcp_call
 
@@ -83,11 +80,6 @@ def models_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     caps = load_capabilities(caps_path)
     providers = ["claude", "codex", "gemini"]
     data = {p: resolve_provider_models(p, cfg, catalog, caps, chat) for p in providers}
-    if caps and "opencode" in caps:
-        from aidw_core.routing.models import resolve_t3_flash_capability
-        data["opencode"] = {"label": "OpenCode Go", "ruler": {"fast": "deepseek-flash"}, "source": "capabilities", "tiers": {},
-                            "chat_only": {"families": [], "models": []}, "unknown_families": {},
-                            **resolve_t3_flash_capability(caps)}
     if getattr(args, "json", False):
         print(json.dumps({"chat_provider": chat, "providers": data}, ensure_ascii=False, indent=2))
         return 0
@@ -110,190 +102,32 @@ def models_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     return 0
 
 
-def route_report_data(cfg: dict, ctx: dict | None) -> dict:
-    """Calibration report across demands: level × provider × role × delegations × kept findings × review rounds × cost."""
-    sdir = state_dir(ctx)
-    buckets: dict[tuple[str, str, str], dict] = {}
-    triage_kept_re = re.compile(r"\b(?:keep|kept|fix|fixed|corrigir|corrigido|manter|mantido|publicar|sim)\b", re.I)
-    triage_disc_re = re.compile(r"\b(?:discard|drop|rejected|descartar|descartado|recusado|n[aã]o publicar)\b", re.I)
-
-    def infer_provider(model_id: str) -> str:
-        m = (model_id or "").lower()
-        if any(k in m for k in ("claude", "opus", "sonnet", "haiku", "fable")):
-            return "claude"
-        if any(k in m for k in ("gpt", "sol", "terra", "luna", "astra", "codex")):
-            return "codex"
-        if any(k in m for k in ("gemini", "carbon", "neon", "hydrogen")):
-            return "gemini"
-        return "other"
-
-    if sdir.is_dir():
-        for folder in sorted(p for p in sdir.iterdir() if p.is_dir()):
-            metrics = folder / "metrics.md"
-            if not metrics.is_file():
-                continue
-            routes = load_demand_routes(folder)
-            hist = routes.get("history") if isinstance(routes.get("history"), list) else []
-            kept = discarded = 0
-            review_rounds = len(list(folder.glob("review-*-r*.md")))
-            for tf in folder.glob("triage-*.md"):
-                for line in tf.read_text(encoding="utf-8", errors="replace").splitlines():
-                    if not line.startswith("|") or line.startswith("|---"):
-                        continue
-                    cols = [c.strip() for c in line.strip().strip("|").split("|")]
-                    if len(cols) >= 2 and re.match(r"^[A-Z]\d+-", cols[0]):
-                        decision = cols[1] if len(cols) == 2 else " ".join(cols[1:3])
-                        if triage_disc_re.search(decision):
-                            discarded += 1
-                        elif triage_kept_re.search(decision):
-                            kept += 1
-            demand_counted: set[tuple[str, str, str]] = set()
-            for line in metrics.read_text(encoding="utf-8", errors="replace").splitlines():
-                if not line.startswith("| 2"):
-                    continue
-                c = [x.strip() for x in line.strip().strip("|").split("|")]
-                if len(c) < 12:
-                    continue
-                agent, model_id, cost_s = c[1], c[2], c[10]
-                level = c[12] if len(c) >= 13 and c[12] not in ("", "—") else "unrecorded"
-                provider = infer_provider(model_id)
-                for h in hist:
-                    if h.get("agent") == agent and h.get("model_id") == model_id:
-                        provider = h.get("provider") or provider
-                        if level == "unrecorded" and h.get("level"):
-                            level = h["level"]
-                        break
-                key = (level, provider, agent)
-                b = buckets.setdefault(key, {"level": level, "provider": provider, "agent": agent,
-                                             "delegations": 0, "review_rounds": 0, "kept_findings": 0,
-                                             "discarded_findings": 0, "cost_usd": 0.0, "tokens": 0})
-                b["delegations"] += 1
-                try:
-                    if cost_s not in ("", "—"):
-                        b["cost_usd"] += float(cost_s.replace("$", "").replace(",", "."))
-                except ValueError:
-                    pass
-                for tok_s in (c[8], c[9]):
-                    clean = re.sub(r"[^\d]", "", tok_s)
-                    if clean:
-                        b["tokens"] += int(clean)
-                if key not in demand_counted:
-                    b["review_rounds"] += review_rounds
-                    b["kept_findings"] += kept
-                    b["discarded_findings"] += discarded
-                    demand_counted.add(key)
-    rows = sorted(buckets.values(), key=lambda r: (r["level"], r["provider"], r["agent"]))
-    for r in rows:
-        r["cost_usd"] = round(r["cost_usd"], 4)
-    return {"state_dir": sdir.as_posix(), "rows": rows}
-
-
 def route_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
-    """`aidw.py route`: resolves provider, model, effort and method before each delegation (`--role`),
-    shows the session table (`--session`), or prints the calibration report (`--report`)."""
+    """`aidw.py route`: resolves provider, model, effort and method before each delegation."""
     rep = Report(quiet=True)
     ctx = load_context(cfg, rep)
     resolved = resolve(cfg, catalog, ctx, available_skills(ctx, rep), rep)
     routing = load_routing(rep, ctx)
-    if rep.errors and not getattr(args, "report", False):
+    if rep.errors:
         error = "\n".join(rep.errors)
         print(json.dumps({"ok": False, "error": error}) if args.json else f"[error] {error}")
         return 1
-    host_now, _ = detect_host(cfg, getattr(args, "host", "") or "", getattr(args, "chat_provider", "") or "")
-    from aidw_core.installation.provider_state import (
-        active_providers, allowed, has_state, read_functions, read_models,
-    )
-    execution = dict(cfg.get("execution", {}))
+    host_now, _ = detect_host(cfg, args.host or "", args.chat_provider or "")
+    choices, state_error = read_state()
+    if state_error:
+        print(json.dumps({"ok": False, "error": state_error}) if args.json else f"[error] {state_error}")
+        return 1
     if host_now == "t3-code":
-        active = list(active_providers(ctx))
-        functions_state = read_functions()[0]
-        models_state = read_models()[0]
-        if not has_state() and not functions_state and not models_state and "opencode" in allowed(ctx):
-            # T3 has always run on OpenCode when no provider state was written yet.
-            active = ["opencode"]
-        execution["active"] = tuple(n for n in ("opencode", "codex", "antigravity") if n in active)
-        execution["functions"] = functions_state
-        execution["models"] = models_state
-    else:
-        execution.pop("active", None)
-        execution.pop("functions", None)
-        execution.pop("models", None)
-        if host_now == "claude-code":
-            execution["models"] = read_models()[0]  # the Claude family chosen with `providers model`
-    cfg = {**cfg, "execution": execution}
-    qa_inline = (getattr(args, "role", None) == "qa" and
-                 getattr(args, "qa_task", "plan") in ("plan", "manual") and
-                 not getattr(args, "session", False))
-    caps_path = getattr(args, "capabilities", None) or (ensure_t3_capabilities(ctx)[0] if host_now == "t3-code" and not qa_inline else None)
+        if not state_path().is_file():
+            choices["active"] = ["opencode"]  # T3 has always run on OpenCode before any choice was saved
+        choices["active"] = [n for n in choices["active"] if n in allowed(ctx)]
+    caps_path = args.capabilities or (ensure_t3_capabilities(ctx)[0] if host_now == "t3-code" else None)
     caps = load_capabilities(caps_path)
-
-    if getattr(args, "report", False):
-        data = route_report_data(cfg, ctx)
-        if args.json:
-            print(json.dumps(data, ensure_ascii=False, indent=2))
-            return 0
-        heading(f"Routing calibration report ({data['state_dir']})")
-        if not data["rows"]:
-            print("  No delegation metrics found yet.")
-            return 0
-        print(f"  {'LEVEL':<11} {'PROVIDER':<10} {'AGENT':<14} {'CALLS':>5} {'ROUNDS':>6} {'KEPT':>5} {'DISC':>5} "
-              f"{'TOKENS':>10} {'COST':>8}")
-        for r in data["rows"]:
-            print(f"  {r['level']:<11} {r['provider']:<10} {r['agent']:<14} {r['delegations']:>5} "
-                  f"{r['review_rounds']:>6} {r['kept_findings']:>5} {r['discarded_findings']:>5} "
-                  f"{r['tokens']:>10,} ${r['cost_usd']:>7.4f}")
-        return 0
-
-    if getattr(args, "session", False):
-        host, chat = detect_host(cfg, getattr(args, "host", "") or "", getattr(args, "chat_provider", "") or "")
-        rows = []
-        for role in DELEGATED_ROLES:
-            if not resolved.get(role, {}).get("enabled", True):
-                continue
-            qa_task = getattr(args, "qa_task", "plan")
-            r_std = compute_route(cfg, catalog, routing, role, host_override=host, chat_override=chat,
-                                  capabilities=caps, resolved=resolved, save=False, qa_task=qa_task)
-            r_cpx = compute_route(cfg, catalog, routing, role, host_override=host, chat_override=chat,
-                                  capabilities=caps, resolved=resolved, extra_signals=["contract"], save=False, qa_task=qa_task)
-            remote = r_std.get("method") == "t3" or (not r_std.get("ok") and host == "t3-code")
-            if remote and r_std.get("ok"):
-                pref = f"{r_std['provider']}/{r_std.get('model_label') or r_std.get('model_id')} {r_std.get('effort') or '—'}"
-                preferences = [pref]
-            else:
-                preferences = ["opencode/deepseek-flash high" if remote else chat]
-            rows.append({"role": role, "agent": resolved[role]["name"],
-                         "preferences": preferences,
-                         "standard": r_std, "complex": r_cpx})
-        if args.json:
-            print(json.dumps({"host": host, "chat_provider": chat, "roles": rows}, ensure_ascii=False, indent=2))
-            return 0
-        print(f"Host: {host} · chat: {chat}")
-        print(f"\n  {'ROLE':<12} {'PREFERENCES':<26} {'STANDARD':<32} {'COMPLEX'}")
-        for item in rows:
-            prefs = " -> ".join(item["preferences"])
-            s = item["standard"]
-            c = item["complex"]
-            s_m = s["model"] if s.get("provider") == "claude" and s.get("method") == "native" else s.get("model_id")
-            c_m = c["model"] if c.get("provider") == "claude" and c.get("method") == "native" else c.get("model_id")
-            s_txt = f"{s['provider']} {s_m} {s['effort']} ({s['method']})" if s.get("ok") else s.get("error", "?")
-            c_txt = f"{c['provider']} {c_m} {c['effort']} ({c['method']})" if c.get("ok") else c.get("error", "?")
-            print(f"  {item['role']:<12} {prefs:<26} {s_txt:<32} {c_txt}")
-            for sk in s.get("skipped") or []:
-                print(f"               [warn] skipped {sk['provider']}: {sk['reason']}")
-        return 0
-
-    if not args.role:
-        print(json.dumps({"ok": False, "error": "route needs --role <role> (or --session / --report)"}))
-        return 2
-    ddir = resolve_demand_dir(ctx, getattr(args, "demand", None))
     decision = compute_route(
-        cfg, catalog, routing, args.role,
-        demand_dir=ddir, delivery=args.delivery or "", round_num=args.round,
-        kind=args.kind or "default", raise_to=args.raise_to or "", reason=args.reason or "",
-        dev_provider=args.dev_provider or "", host_override=args.host or "",
-        chat_override=args.chat_provider or "", capabilities=caps,
-        extra_signals=args.signal or [], resolved=resolved, save=not args.no_save,
-        qa_task=getattr(args, "qa_task", "plan"),
+        cfg, catalog, routing, args.role, choices=choices,
+        demand_dir=resolve_demand_dir(ctx, args.demand), delivery=args.delivery or "", failures=args.failures,
+        risk=args.risk or "", host_override=args.host or "", chat_override=args.chat_provider or "",
+        capabilities=caps, resolved=resolved, save=not args.no_save,
     )
     if (not decision.get("ok") and host_now == "t3-code" and caps is None
             and "capabilities" in decision.get("error", "")):
@@ -314,8 +148,5 @@ def route_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
                    if decision.get("effort") else "")
             print(f"  T3:      delegate_task target={{providerInstanceId: {decision['t3_provider']!r}, "
                   f"model: {decision['model_id']!r}{opt}}} (Claude: mcp__t3-code__delegate_task)")
-        print(f"  Level:   {decision['level']}" + (f" (signals: {', '.join(decision['signals'])})" if decision["signals"] else ""))
         print(f"  Reason:  {decision['reason']}")
-        for w in decision["warnings"]:
-            print(f"  [warn]   {w}")
     return 0 if decision.get("ok") else 2

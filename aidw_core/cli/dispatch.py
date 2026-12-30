@@ -50,7 +50,7 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     p_status.add_argument("--json", action="store_true")
     p_status.add_argument("--agents", action="store_true", help="the resolved agents instead: name, model, effort "
                           "and kind of each, the state folder and the languages")
-    p_wt = sub.add_parser("worktree", help="worktree per demand: create, list, inspect, remove, cleanup")
+    p_wt = sub.add_parser("worktree", help="worktree per demand: create, list, inspect, remove")
     wt = p_wt.add_subparsers(dest="wt_action", required=True)
     w_create = wt.add_parser("create", help="creates (or returns) the demand's worktree in a repository")
     w_create.add_argument("--repo", required=True, help="repository folder (or a folder inside it)")
@@ -65,23 +65,12 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
         w = wt.add_parser(name, help=help_text)
         w.add_argument("target", help="worktree path or demand id")
         w.add_argument("--repo", help="repository, when the demand has more than one")
-    w_clean = wt.add_parser("cleanup", help="cleans orphan registry entries and, with --closed or --prune-build, "
-                                            "closed worktrees or build outputs")
-    w_clean.add_argument("--closed", action="store_true",
-                         help="removes clean, published worktrees of closed demands (done or dropped)")
-    w_clean.add_argument("--older-than", type=int, metavar="DAYS",
-                         help="with --closed or --prune-build: only demands updated at least DAYS days ago")
-    w_clean.add_argument("--prune-build", action="store_true",
-                         help="removes untracked, gitignored bin/ and obj/ folders from registered worktrees")
-    w_clean.add_argument("--dry-run", action="store_true",
-                         help="shows what would be removed without changing disk or the registry")
     w_launch = wt.add_parser("t3-launch", help="T3 Code: the t3_thread_launch payload that opens the demand in its "
                              "own thread, on worktrees T3 creates (shown in its diff panel)")
     w_launch.add_argument("--demand", required=True, help="demand id, e.g. us-1234")
     w_launch.add_argument("--repo", action="append", help="main checkout of a repository the demand changes "
                           "(repeat for each)")
-    w_launch.add_argument("--mode", choices=("go", "fix", "pr-review"), help="mode the new thread resumes "
-                          "(default: go; pr-review with --pr)")
+    w_launch.add_argument("--mode", help="mode the new thread resumes (go or review; default: go, review with --pr)")
     w_launch.add_argument("--slug", help="short summary for the branch name")
     w_launch.add_argument("--base", help="base of every repository (default: origin's default branch)")
     w_launch.add_argument("--base-for", action="append", help="<repository folder>=<base>: another base for one "
@@ -91,7 +80,7 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     w_mig = wt.add_parser("t3-migrate", help="T3 Code: moves an in-progress demand (AiDW worktrees) to its own T3 "
                           "thread: backup, detach, launch payload; adopt restores the changes")
     w_mig.add_argument("--demand", required=True, help="demand id")
-    w_mig.add_argument("--mode", choices=("go", "fix"), help="mode the new thread resumes (default: go)")
+    w_mig.add_argument("--mode", help="mode the new thread resumes (go)")
     w_mig.add_argument("--project-id", help="the context project's T3 id, when the shell has no ACP bridge")
     w_adopt = wt.add_parser("adopt", help="T3 Code: registers the worktrees T3 created for the demand's thread")
     w_adopt.add_argument("--demand", required=True, help="demand id")
@@ -176,7 +165,7 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     ss = p_ss.add_subparsers(dest="ss_action", required=True)
     s_bind = ss.add_parser("bind", help="registers the session in orchestrator mode (and the demand it drives)")
     s_bind.add_argument("--demand", help="demand id in the active context (the folder with demand.json)")
-    s_bind.add_argument("--mode", help="the orchestrator mode the `/aidw` router chose (go, fix, survey, ask…): the "
+    s_bind.add_argument("--mode", help="the orchestrator mode the `/aidw` router chose (go, ask, plan, review): the "
                                        "session resumes with it after a compaction")
     s_bind.add_argument("--request", help="the user's request, as the router received it (a reminder after a "
                                           "compaction; up to 200 characters)")
@@ -231,30 +220,17 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
                            "warns about any new family not yet in the ruler")
     p_mod.add_argument("--capabilities", help="path to a capabilities JSON (e.g. T3 orchestrator_capabilities)")
     p_mod.add_argument("--json", action="store_true", help="JSON output")
-    p_rt = sub.add_parser("route", help="resolves provider, model, effort and method before each delegation "
-                          "(--session: overview table; --report: calibration report across demands)")
-    p_rt.add_argument("--role", help="role or agent name (planner, explorer, coder, reviewer, qa, documenter)")
-    p_rt.add_argument("--qa-task", choices=("plan", "manual", "data", "automated"), default="plan", help="QA purpose (default: plan)")
-    p_rt.add_argument("--demand", help="demand folder or demand id (reads plan/survey/routes and saves routes.json)")
+    p_rt = sub.add_parser("route", help="resolves provider, model, effort and method before each delegation")
+    p_rt.add_argument("--role", required=True, help="role or agent name (explorer, coder, reviewer)")
+    p_rt.add_argument("--demand", help="demand folder or demand id (reads the plan's risks and saves routes.json)")
     p_rt.add_argument("--delivery", help="delivery id in the plan, e.g. E1")
-    p_rt.add_argument("--round", type=int, default=1, help="round number (default 1; >1 uses fix-review / stickiness)")
-    p_rt.add_argument("--kind", default="default",
-                      help="delegation kind: default | fix | trivial | survey | deep | plan-fix | light")
-    p_rt.add_argument("--signal", action="append", help="extra complexity signal (repeatable, e.g. auth, migration)")
-    p_rt.add_argument("--raise-to", help="raise complexity by at most one level (requires --reason; never lowers)")
-    p_rt.add_argument("--reason", help="named reason required when using --raise-to")
-    p_rt.add_argument("--dev-provider", help="provider that ran the coder (recorded as context)")
+    p_rt.add_argument("--failures", type=int, default=0, help="times this delivery failed or came back (coder)")
+    p_rt.add_argument("--risk", help="comma-separated: contract, migration, sql_write, concurrency, auth (reviewer)")
     p_rt.add_argument("--host", help="override detected host (t3-code, claude-code)")
     p_rt.add_argument("--chat-provider", help="override detected chat provider (claude | codex)")
     p_rt.add_argument("--capabilities", help="path to a capabilities JSON (e.g. T3 orchestrator_capabilities)")
     p_rt.add_argument("--no-save", action="store_true", help="do not write routes.json in the demand folder")
-    p_rt.add_argument("--session", action="store_true", help="show the session routing table for all roles")
-    p_rt.add_argument("--report", action="store_true", help="calibration report: level x provider x kept findings x cost")
     p_rt.add_argument("--json", action="store_true", help="JSON output")
-    p_mig = sub.add_parser("migrate", help="one-shot migration of the old (Portuguese, pre-flow-v3) names in the "
-                           "config, the contexts and the demand folders; dry run unless --apply")
-    p_mig.add_argument("--apply", action="store_true", help="writes the changes (default: only shows them)")
-    p_mig.add_argument("--json", action="store_true", help="JSON output")
     p_prov = sub.add_parser("providers", help="T3 Code: turns providers on or off and chooses who performs each "
                             "function; without an action, lists them")
     p_prov.add_argument("action", nargs="?", choices=("on", "off", "assign", "model"),
@@ -270,7 +246,7 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
                        "file instead (written by the mod): --demand, --session, --model, --step and the tokens")
     p_rec.add_argument("--accepted", action="store_true", help="records the acceptance of a delivery and regenerates "
                        "delivery-metrics.md: --delivery and --demand")
-    p_rec.add_argument("--agent", help="name, role or variant (e.g. coder-high); required without --orchestrator")
+    p_rec.add_argument("--agent", help="name or role; required without --orchestrator")
     p_rec.add_argument("--effort", choices=efforts, help="requested effort for this delegation")
     p_rec.add_argument("--label", help="label, e.g. t1-r1; required without --orchestrator")
     p_rec.add_argument("--demand", required=True, help="demand folder (metrics.md)")
@@ -291,8 +267,6 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     p_rec.add_argument("--t3-task", help="T3 Code delegate_task id (recorded with --host t3)")
     p_rec.add_argument("--executed-model", help="model ID reported by the execution host, e.g. T3 executedModel")
     p_rec.add_argument("--executed-effort", choices=efforts, help="effort confirmed by the host, if available")
-    p_rec.add_argument("--level", help="complexity level of this delegation (default: from routes.json)")
-    p_rec.add_argument("--signals", help="comma-separated complexity signals (default: from routes.json)")
     p_rec.add_argument("--step", help="with --orchestrator: demand step in which the turn happened")
     for name in CONTEXT_COMMANDS:
         for leaf in leaf_parsers(sub.choices[name]):
@@ -330,12 +304,10 @@ from aidw_core.installation.t3_state import t3_present
 from aidw_core.installation.profiles import PROFILE_NAMES, selected_profiles
 from aidw_core.config.functions import FUNCTION_NAMES, FUNCTIONS, effective_functions
 from aidw_core.installation.provider_state import (
-    WORKER_PROVIDERS, active_functions, allowed, assign_function, clear_state,
-    read_functions, read_models, read_state, set_active, set_model,
+    WORKER_PROVIDERS, allowed, assign_function, clear_state, read_state, set_active, set_model,
 )
 from aidw_core.knowledge.commands import kb_command
 from aidw_core.execution.metrics import record, record_accepted, record_orchestrator
-from aidw_core.installation.migration import migrate_command
 from aidw_core.infra.prompts import confirm
 from aidw_core.installation.render import apply, sync_runtime
 from aidw_core.infra.report import Report, heading
@@ -348,7 +320,8 @@ from aidw_core.workspace.worktrees import project_detect, worktree_command
 
 
 def _provider_rows(ctx):
-    active, state_error = read_state()
+    state, state_error = read_state()
+    active = state["active"]
     allowed_names = allowed(ctx)
     rows = [{"name": "claude", "label": "Claude", "active": True, "state": "on", "reason": ""}]
     for name, meta in WORKER_PROVIDERS.items():
@@ -454,41 +427,20 @@ def providers_command(args) -> int:
         if name not in FUNCTIONS:
             error = f"unknown function {name!r} (valid: {', '.join(FUNCTION_NAMES)})"
         else:
-            effective, effective_error = active_functions(ctx)
+            visible = [n for n in read_state()[0]["active"] if n in allowed(ctx)]
+            effective = effective_functions(visible, read_state()[0]["functions"])
             provider = (target_provider or effective.get(name) or "").strip().lower()
-            if effective_error:
-                error = effective_error
-            elif not provider:
-                error = (f"function {name!r} has no provider; assign one with "
-                         f"`aidw.py providers assign {name} codex` first")
-            elif provider not in FUNCTIONS[name]["options"]:
+            if provider not in FUNCTIONS[name]["options"]:
                 error = (f"invalid provider {provider!r} for function {name!r} "
                          f"(valid: {', '.join(FUNCTIONS[name]['options'])})")
             else:
                 value = str(requested).strip().lower()
-                if value == "auto":
-                    error = set_model(name, provider, "")
-                else:
-                    from aidw_core.routing.families import provider_families
-
-                    families, reason = provider_families(provider)
-                    valid = [family["family"] for family in families]
-                    if not valid:
-                        error = (f"no model families available for {provider}"
-                                 + (f": {reason}" if reason else "") + "; nothing changed")
-                    elif value not in valid:
-                        error = f"unknown model family {requested!r} for {provider} (valid: {', '.join(valid)})"
-                    else:
-                        error = set_model(name, provider, value)
+                error = set_model(name, provider, "" if value == "auto" else value)
     rows, state_error = _provider_rows(ctx)
     if not error and state_error:
         error = state_error
-    chosen, functions_error = read_functions()
-    if not error and functions_error:
-        error = functions_error
-    chosen_models, models_error = read_models()
-    if not error and models_error:
-        error = models_error
+    state = read_state()[0]
+    chosen, chosen_models = state["functions"], state["models"]
     functions = _functions_rows(rows, chosen, chosen_models)
     if as_json:
         print(json.dumps({"providers": rows, "functions": functions, "error": error}, ensure_ascii=False))
@@ -516,8 +468,6 @@ def dispatch(args):
         return record_orchestrator(args)  # on every turn: without loading the catalog or the configuration
     if command == "record" and args.accepted:
         return record_accepted(args)
-    if command == "migrate":
-        return migrate_command(args.apply, args.json)
     if command == "providers":
         return providers_command(args)
     if command == "host":

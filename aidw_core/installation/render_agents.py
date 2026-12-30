@@ -9,7 +9,7 @@ from pathlib import Path
 from aidw_core.config.defaults import GENERATED_MARK, ORCHESTRATOR
 from aidw_core.config.paths import AGENTS_DIR, ROOT, SKILLS_DIR
 from aidw_core.config.context_data import context_files, csv_field, policy_files, read_frontmatter, systems_mode
-from aidw_core.infra.report import model_tag, rel
+from aidw_core.infra.report import rel
 from aidw_core.installation.render_mcp import mcp_agent_section, mcp_for_role
 from aidw_core.installation.render_sections import (
     Templater, aidw_command, context_runtime_lines, language_lines, reference_section, runtime_lines, skills_section,
@@ -29,7 +29,7 @@ def final_message_reminder(body: str) -> str:
 
 
 def render_agent(role: str, a: dict, cfg: dict, ctx: dict | None, tpl: Templater, servers: dict,
-                 skills: dict, routing: dict, ns: str = "", part: str = "") -> tuple[dict, str]:
+                 skills: dict, ns: str = "", part: str = "") -> tuple[dict, str]:
     """(frontmatter, markdown) of the agent's definition — the same for Claude and T3. `part="core"`: the neutral
     agent of the Claude plugin, whose context comes from the SubagentStart hook (`render_agent_context`)."""
     core = part == "core"
@@ -47,12 +47,8 @@ def render_agent(role: str, a: dict, cfg: dict, ctx: dict | None, tpl: Templater
                    f"- You are `{a['name']}` — {a['display']} (role `{role}`), a sub-agent of "
                    f"`{orch}`: one task per run, and you cannot talk to the user. Questions and approvals "
                    "go back to the orchestrator in your final JSON.",
-                   f"- Model: {a['model']['name']} (`{model_tag(a['model'])}`). The orchestrator chose "
-                   "the effort of this task.",
                    *(["- Max retries: 3 attempts at the same failing step (a build, a test); then stop and report "
-                      "the failure `state` of your OUTPUT"] if role in ("coder", "qa") else []),
-                   "- Your final message is the JSON block of your OUTPUT and nothing else: the orchestrator "
-                   "only receives that; the details go in the report or the files the JSON names.",
+                      "the failure `state` of your OUTPUT"] if role == "coder" else []),
                    *([f"- **Context rules:** the project folders, the state folder, the language, the systems and the "
                       f"team's rules come at the start of your conversation (*AiDW context rules*), as text or as a "
                       f"file to read whole before anything else. They are part of this definition and win over it "
@@ -122,28 +118,15 @@ def agent_tool_policy(role: str, meta: dict, prompt: str, ctx: dict | None, serv
             "deny_tools": [t for t in entry.get("disallowedTools", []) if t.startswith("mcp__")]}
 
 
-def render_claude_subagent(role: str, a: dict, meta: dict, prompt: str, effort: str, name: str,
-                           ctx: dict | None, servers: dict, model: dict | None = None, ns: str = "",
-                           guard: str = "") -> str:
-    model = model or a["model"]
+def render_claude_subagent(role: str, a: dict, meta: dict, prompt: str, ctx: dict | None, servers: dict,
+                           ns: str = "", guard: str = "") -> str:
+    model = a["model"]
     entry = claude_agent_entry(role, meta, prompt, ctx, servers)
-    description = meta["description"]
-    # Variants: one-line description. The orchestrator picks them from the Agents and effort table, and the list
-    # of agents with their descriptions goes into every session (the full description stays only on the base agent).
-    if model["key"] != a["model"]["key"]:
-        description = (f"{a['display']} with {model['name']}, effort {effort or '—'}: same role as "
-                       f"{ns}{a['name']}. Only for the exception in the Agents and effort table.")
-        prompt = prompt.replace(f"- Model: {a['model']['name']} (`{model_tag(a['model'])}`).",
-                                f"- Model: {model['name']} (`{model_tag(model)}`).")
-    elif name != a["name"]:
-        description = (f"{a['display']}, effort {effort}: same role as {ns}{a['name']}. "
-                       "Only for the exception in the Agents and effort table.")
-    if guard:
-        description = f"{guard} {description}"
-    front = ["---", f"name: {name}", f"description: {json.dumps(description, ensure_ascii=False)}",
+    description = f"{guard} {meta['description']}" if guard else meta["description"]
+    front = ["---", f"name: {a['name']}", f"description: {json.dumps(description, ensure_ascii=False)}",
              f"model: {model.get('alias') or model['model_id']}"]
-    if effort:
-        front.append(f"effort: {effort}")
+    if a["effort"]:
+        front.append(f"effort: {a['effort']}")
     front.append("omitClaudeMd: true")
     if a["preload"]:
         front += ["skills:", *[f"  - {ns}{x}" for x in a["preload"]]]

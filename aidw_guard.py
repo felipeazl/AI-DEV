@@ -407,11 +407,11 @@ def user_prompt_submit(data: dict) -> None:
 
 
 def mode_of_demand(demand: str) -> str:
-    """The mode a session bound without `mode` resumes with (an older `session bind`): the lean modes have their own
-    demand prefix; anything else is `go`."""
-    for prefix, mode in (("ask-", "ask"), ("inv-", "investigate"), ("card-", "card"), ("kb-review-", "kb-review"),
-                         ("ref-", "refine"), ("exp-", "explain")):
-        if demand.startswith(prefix):
+    """The mode a session bound without `mode` resumes with (an older `session bind`): the read-only modes have their
+    own demand prefix; anything else is `go`."""
+    for mode, prefixes in (("ask", ("ask-", "inv-", "exp-")), ("plan", ("plan-", "card-", "ref-", "kb-review-")),
+                           ("review", ("pr-",))):
+        if demand.startswith(prefixes):
             return mode
     return "go"
 
@@ -427,14 +427,16 @@ def session_start(data: dict) -> dict | None:
         parts.append(
             f"AiDW host: T3 Code — cross-provider routes (Gemini/Codex) read {caps_path}: if missing, call "
             f"`mcp__t3-code__orchestrator_capabilities` (or `orchestrator_capabilities`) and save it there BEFORE "
-            f"the first `aidw.py route`. A code demand (go, fix, pr-review) runs in its own T3 thread: "
+            f"the first `aidw.py route`. A code demand (go, review) runs in its own T3 thread: "
             f"`aidw.py worktree t3-launch` + `mcp__t3-code__t3_thread_launch` (see \"In T3 Code\"), then "
             f"`worktree adopt` in that thread. Link every .md you create or change by its absolute path."
         )
     if source in ("compact", "resume", "") and entry:
         codex = entry.get("provider") == "codex"
         rules = session_rules_dir(data.get("session_id") or "")
-        mode = str(entry.get("mode") or "")
+        from aidw_core.config.defaults import mode_name
+
+        mode = mode_name(str(entry.get("mode") or ""))  # a session bound by an older version has an old name
         if not re.fullmatch(r"[\w-]+", mode):
             mode = mode_of_demand(entry.get("demand") or "")
         shared, modes = ((CODEX_SKILLS / "aidw" / "SKILL.md", CODEX_SKILLS / "aidw" / "modes") if codex else
@@ -537,7 +539,9 @@ def pre_compact(data: dict) -> str | None:
     if not isinstance(demand, dict):
         demand = {}
     demand_id = str(demand.get("id") or entry.get("demand") or folder_path.name)
-    step = str(demand.get("step") or "?")
+    from aidw_core.config.defaults import step_name
+
+    step = str(step_name(demand.get("step"), demand.get("history")) or "?")
     head = (f"AiDW compaction: keep in the summary the demand {demand_id} (folder {folder}), the current step "
             f"{step}, the user's decisions, the dead ends, the open questions and the delegations in progress.")
     if len(head) >= COMPACT_LIMIT:

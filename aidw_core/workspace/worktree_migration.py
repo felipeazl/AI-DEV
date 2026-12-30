@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 import re
 
-from aidw_core.config.defaults import DEMAND_RE
+from aidw_core.config.defaults import mode_name, DEMAND_RE
 from aidw_core.config.paths import MIGRATIONS_DIR
 from aidw_core.config.context_data import load_context
 from aidw_core.infra.filesystem import write_json_atomic
@@ -29,9 +29,9 @@ def worktree_t3_migrate(cfg: dict, demand: str, mode: str = "go", project_id: st
     demand = demand.strip().lower()
     if not DEMAND_RE.match(demand):
         return {"ok": False, "error": f"invalid demand id {demand!r} (use lowercase letters, numbers and -)"}
-    mode = (mode or "go").strip().lower()
-    if mode not in ("go", "fix"):
-        return {"ok": False, "error": f"--mode {mode!r}: t3-migrate resumes go or fix"}
+    mode = mode_name(mode or "go")
+    if mode != "go":
+        return {"ok": False, "error": f"--mode {mode!r}: t3-migrate resumes go"}
     data, warning, kind = load_demand(ctx, demand)
     if kind == "context":
         return {"ok": False, "error": warning}

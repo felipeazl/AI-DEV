@@ -24,7 +24,7 @@ type = "stdio"
 command = "npx"
 args = ["-y", "@playwright/mcp@latest"]
 allow = false
-agents = ["coder", "qa", "reviewer"]
+agents = ["coder", "reviewer"]
 use_when = "Exercise the application in the browser end to end: navigate, fill in forms, click, validate flows and UI acceptance criteria, reproduce screen bugs."
 triggers = [
     "E2E / end-to-end test of a screen or flow",
@@ -38,7 +38,7 @@ type = "stdio"
 command = "npx"
 args = ["-y", "chrome-devtools-mcp@latest"]
 allow = false
-agents = ["coder", "qa"]
+agents = ["coder"]
 use_when = "Drive and debug the application in a real Chrome: test a screen or flow (as an alternative to Playwright), console, network requests, performance (LCP, traces), DOM and CSS, JavaScript errors."
 triggers = [
     "E2E / end-to-end test of a screen or flow (with Playwright, before Claude in Chrome)",
@@ -54,7 +54,7 @@ type = "http"
 url = "https://mcp.figma.com/mcp"
 auth = "oauth"
 allow = true
-agents = ["coder", "reviewer", "documenter"]
+agents = ["coder", "reviewer"]
 use_when = "Read the design in Figma (frames, components, variables, spacing, texts) to implement or check a screen faithful to the layout."
 triggers = [
     "the demand creates or changes a screen/layout (a Figma link is only a hint, not enough)",

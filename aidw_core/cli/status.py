@@ -7,7 +7,6 @@ import shutil
 import json
 from pathlib import Path
 
-from aidw_core.config.base import execution_providers
 from aidw_core.config.context_data import load_context, plugin_name, session_dirs, state_dir
 from aidw_core.workspace.demands import demand_list, load_demand
 from aidw_core.infra.filesystem import norm_path
@@ -16,7 +15,7 @@ from aidw_core.installation.install_manifest import load_manifest
 from aidw_core.installation.t3_state import t3_installed
 from aidw_core.installation.provider_state import WORKER_PROVIDERS, active_providers
 from aidw_core.knowledge.notes import KB_TYPES, kb_dir
-from aidw_core.config.paths import CONTEXT_RULES_DIR, NO_CONTEXT, ROOT
+from aidw_core.config.paths import CONTEXT_RULES_DIR, NO_CONTEXT
 from aidw_core.config.defaults import CLOSED_STATUS, DEMAND_RE
 from aidw_core.workspace.registry import load_registry
 from aidw_core.installation.render import build_plugin
@@ -130,7 +129,8 @@ def status_data(cfg: dict, catalog: dict) -> dict:
             continue
         state = worktree_state(e)
         if not state["exists"]:
-            attention.append(f"orphan worktree of {e['demand']} (the folder is gone): `aidw.py worktree cleanup`")
+            attention.append(f"orphan worktree of {e['demand']} (the folder is gone): "
+                             f"`aidw.py worktree remove {e['demand']}`")
         elif e["demand"] in known:
             pending = state.get("error") or ("has uncommitted changes" if state["dirty"] else
                                              "has unpublished commits" if state["ahead"] and not state["published"]
@@ -150,7 +150,6 @@ def status_data(cfg: dict, catalog: dict) -> dict:
     if claude["installed"] and not (CONTEXT_RULES_DIR / (ctx["name"] if ctx else NO_CONTEXT) / "runtime.json").is_file():
         attention.append(f"no rules generated for {ctx['name'] if ctx else NO_CONTEXT}: `aidw.py install`")
     return {"context": {"name": ctx["name"], "description": ctx["description"]} if ctx else None,
-            "execution": {"profile": cfg["execution"]["profile"], "providers": execution_providers(cfg)},
             "state_dir": state_dir(ctx).as_posix(), "claude": claude, "demands": demands,
             "t3": {"installed": t3_installed()},
             "providers": list(active_providers(ctx)),
@@ -164,8 +163,6 @@ def status_command(cfg: dict, catalog: dict, as_json: bool) -> int:
         return 0
     ctx = data["context"]
     print(f"AiDW — context {ctx['name']}: {ctx['description']}" if ctx else "AiDW — no active context")
-    ex = data["execution"]
-    print(f"Execution profile: {ex['profile']} · providers: {', '.join(ex['providers'])}")
     rep = Report()
     heading("Install")
     c = data["claude"]

@@ -6,7 +6,7 @@ import json
 import sys
 
 from aidw_core.config.base import DEFAULT_LANGUAGE, default_config, load_toml
-from aidw_core.config.defaults import DEFAULT_AGENTS, DEFAULT_EXECUTION_PROFILE
+from aidw_core.config.defaults import DEFAULT_AGENTS, REMOVED_ROLES
 from aidw_core.config.paths import CONFIG_FILE, CONFIG_STATE_FILE
 from aidw_core.config.serialization import (
     ADVANCED_SECTIONS, AGENT_ADVANCED_KEYS, agent_differences, render_config,
@@ -83,15 +83,9 @@ def drop_removed_keys(cfg: dict) -> dict:
         if kept != providers:
             _ignored("[execution] providers", "[execution] providers other than claude")
             cfg["execution"]["providers"] = kept
-    for role, prefs in list((cfg.get("routing") or {}).items()):
-        if isinstance(prefs, list):
-            kept = [p for p in prefs if p not in ("codex", "gemini", "antigravity", "opencode")]
-            if kept != prefs:
-                _ignored(f"[routing] {role}", f"[routing] {role} with a provider other than claude")
-                if kept:
-                    cfg["routing"][role] = kept
-                else:
-                    del cfg["routing"][role]
+    if "profile" in cfg["execution"]:
+        _ignored("[execution] profile", "[execution] profile")
+        del cfg["execution"]["profile"]
     for role, agent in cfg["agents"].items():
         if str(agent.get("model") or "").startswith(("gpt-", "gemini-")):
             _ignored(f"[agents.{role}] model", f"[agents.{role}] model = {agent['model']!r}")
@@ -106,17 +100,22 @@ def load_config() -> dict | None:
     base = default_config()
     if "workers" in cfg:
         _ignored("[workers]", "[workers]")
-    for section in ("provider", "delegation", "execution", "routing", "models", "workspace", "worktree", "mcp",
-                    "context", "ui", "policies", "review",
-                    "verify"):
+    for section in ("provider", "delegation", "execution", "models", "workspace", "worktree", "mcp", "context", "ui",
+                    "policies", "verify"):
         base[section].update(cfg.get(section, {}))
+    if "routing" in cfg:
+        _ignored("[routing]", "[routing]")
+    if "auto_triage" in cfg.get("review", {}):
+        _ignored("[review] auto_triage", "[review] auto_triage")
     base["ui"]["language"] = str(base["ui"].get("language") or DEFAULT_LANGUAGE).strip() or DEFAULT_LANGUAGE
-    base["execution"]["profile"] = str(base["execution"].get("profile") or "").strip() or DEFAULT_EXECUTION_PROFILE
     providers = base["execution"].get("providers") or []
     base["execution"]["providers"] = [str(p).strip() for p in providers] if isinstance(providers, list) else providers
     # Each [agents.<role>] goes on top of that role's default: a config with only one custom name keeps every other
     # agent (the whole map used to be replaced, so the roles it did not list disappeared).
     for role, a in cfg.get("agents", {}).items():
+        if role in REMOVED_ROLES:
+            _ignored(f"[agents.{role}]", f"[agents.{role}]")
+            continue
         defaults = {k: v for k, v in DEFAULT_AGENTS.get(role, {"enabled": True, "skills": []}).items()
                     if k != "tier"}
         base["agents"][role] = {**defaults, **a}

@@ -18,8 +18,8 @@
 #   min_cli    minimum CLI version for the model (checked by `doctor`)
 #   alias      (Claude) alias in the native subagents' frontmatter: opus | sonnet | haiku | fable
 #
-# Effort does not belong to the model: `aidw.py route` picks tier and effort per delegation from the role,
-# delivery complexity signals, floors and execution profile (orchestrator/config/routing.toml).
+# Effort does not belong to the model: `aidw.py route` picks tier and effort per delegation from the role, the
+# failures of the delivery and its risk (orchestrator/config/routing.toml).
 
 # --- Provider family ruler -------------------------------------------------------------------
 

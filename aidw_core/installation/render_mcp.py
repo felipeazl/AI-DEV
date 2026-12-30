@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-
-
 from aidw_core.config.defaults import DEFAULT_AGENTS
 from aidw_core.config.catalog import load_mcp_catalog
 from aidw_core.infra.report import Report
@@ -51,15 +49,10 @@ def mcp_agent_section(servers: dict, role: str) -> str:
 
 def mcp_orchestrator_section(servers: dict, resolved: dict) -> str:
     if not servers:
-        return "## MCP tools\n\nNo MCP servers enabled."
-    rows = ["| Server | Triggers | Agents |", "|---|---|---|"]
+        return ""
+    rows = ["## MCP tools", "",
+            "In a task, name only the servers that clearly apply and that the agent has.", ""]
     for key, s in servers.items():
-        agents = ", ".join(f"`{resolved[r]['name']}`" for r in s.get("agents", []) if r in resolved) or "all"
-        rows.append(f"| {s['name']} (`{key}`) | {'; '.join(s.get('triggers', []))} | {agents} |")
-    return "\n".join([
-        "## MCP tools", "",
-        "Before every delegation, name in the task only the servers whose trigger clearly applies and "
-        "that the receiving agent has, with the goal (e.g. \"Use the Playwright MCP to confirm acceptance "
-        "criteria 2 and 3\"); if none applies, write \"No MCP tools needed\". Never add one speculatively.",
-        "", *rows,
-    ])
+        agents = ", ".join(resolved[r]["name"] for r in s.get("agents", []) if r in resolved) or "all"
+        rows.append(f"- `{key}` ({agents}): {next(iter(s.get('triggers', [])), '')}")
+    return "\n".join(rows)

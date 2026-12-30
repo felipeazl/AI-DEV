@@ -1,4 +1,4 @@
-"""Expand templates, validate workflows and compose shared prompt sections."""
+"""Expand templates, check the context's steps and compose shared prompt sections."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ import re
 from pathlib import Path
 
 from aidw_core.config.defaults import (
-    ACTIONS, EXTERNAL_BEFORE, EXTERNAL_STEP_RE, PLACEHOLDER_RE, PROVIDER_LABEL,
+    ACTIONS, EXTERNAL_BEFORE, EXTERNAL_STEP_RE, PLACEHOLDER_RE, STEP_ALIASES,
 )
-from aidw_core.config.paths import ROOT, SKILLS_DIR, WORKFLOWS_DIR
+from aidw_core.config.paths import ROOT, SKILLS_DIR
 from aidw_core.config.base import context_language, language_label, ui_language
 from aidw_core.config.context_data import (
     context_external_steps, environment_lines, expand_vars, path_vars, project_dirs, read_frontmatter,
@@ -46,8 +46,7 @@ class Templater:
 
 
 def runtime_lines(cfg: dict, ctx: dict | None, orchestrator: bool = False) -> list[str]:
-    return [f"- Provider: **{PROVIDER_LABEL[cfg['provider']['name']]}** — every agent runs on it",
-            *context_runtime_lines(cfg, ctx, orchestrator),
+    return [*context_runtime_lines(cfg, ctx, orchestrator),
             f"- AiDW root: `{ROOT.as_posix()}`",
             *language_lines(cfg, ctx, orchestrator)]
 
@@ -96,7 +95,7 @@ def check_external_steps(ctx: dict | None, rep: Report) -> None:
             rep.error(f"{where} needs `step` in UPPERCASE_WITH_UNDERSCORES (current: {s!r})")
             continue
         step = s["step"]
-        if step in ACTIONS or step == "UNDERSTAND" or step in seen:
+        if step in ACTIONS or step in STEP_ALIASES or step == "HUMAN_APPROVAL" or step in seen:
             rep.error(f"{where} {step!r} repeats a step that already exists")
         if s.get("before") not in EXTERNAL_BEFORE:
             rep.error(f"{where} {step!r}: `before` must be {', '.join(EXTERNAL_BEFORE)} (current: {s.get('before')!r})")
@@ -106,24 +105,13 @@ def check_external_steps(ctx: dict | None, rep: Report) -> None:
         seen.add(step)
 
 
-def workflows_section(ctx: dict | None) -> str:
-    rows = ["## Workflows", "",
-            "Each file lists the steps of one kind of demand (`agent:` is the role; map it with the Team table).", "",
-            "| Workflow | File | Use for |", "|---|---|---|"]
-    for name, f in workflow_files(ctx).items():
-        desc = re.search(r"^description:\s*(.+)$", f.read_text(encoding="utf-8"), re.M)
-        rows.append(f"| `{name}` | `{f.as_posix()}` | {desc.group(1).strip() if desc else ''} |")
-    wf = ctx.get("workflows", {}) if ctx else {}
-    if wf.get("by_type"):
-        rows += ["", "Card type → workflow (active context):", "",
-                 *[f"- {kind} → `{name}`" for kind, name in wf["by_type"].items()]]
-    if wf.get("notes"):
-        rows += ["", *[f"- {n}" for n in wf["notes"]]]
-    if extra := context_external_steps(ctx):
-        rows += ["", "Outside steps of the active context (handled like `CODE_REVIEW`/`QA_TEST`: only the user moves a "
-                 "demand into or out of them). When the plan says a demand goes through one, record it with "
-                 "`demand set <id> --extra-step <STEP>` so the panel shows it:", ""]
-        rows += [f"- `{s['step']}` — {s['name']}, before `{s['before']}`: {s['when']}" for s in extra]
+def external_steps_section(ctx: dict | None) -> str:
+    if not (extra := context_external_steps(ctx)):
+        return ""
+    rows = ["## Outside steps", "",
+            "Only the user moves a demand into or out of them. When the plan goes through one, record it with "
+            "`demand set <id> --extra-step <STEP>`.", ""]
+    rows += [f"- `{s['step']}`: {s['name']}, before `{s['before']}`: {s['when']}" for s in extra]
     return "\n".join(rows)
 
 
@@ -145,7 +133,7 @@ def systems_section(ctx: dict | None, detailed: bool | str) -> str:
                   "policies, never by a note alone.")
     if not detailed:
         # The orchestrator only locates the system and its note: build, test and stack go in the plan's deliveries
-        # (the planner and the coder get the detailed section). One line per system, to keep its prompt short.
+        # (the explorer and the coder get the detailed section). One line per system, to keep its prompt short.
         rows = ["## Systems", "",
                 "Where each system lives (`id` is the key the agents and the knowledge base use). The build and test "
                 "commands are in the agents' definitions and in each delivery of the plan; *Depends on* is the system "
@@ -222,28 +210,3 @@ def skills_section(names: list[str], skills: dict[str, Path],
 def aidw_command(global_mode: bool) -> str:
     """How to call aidw.py: relative in project mode (the chat is at the root), absolute in the plugin."""
     return f'python "{ROOT.as_posix()}/aidw.py"' if global_mode else "python aidw.py"
-
-
-def workflow_files(ctx: dict | None) -> dict[str, Path]:
-    """Available workflows: the core ones and those in contexts/<name>/workflows/, which replace same-named ones."""
-    files = {f.stem: f for f in sorted(WORKFLOWS_DIR.glob("*.yaml"))}
-    if ctx and (ctx["dir"] / "workflows").is_dir():
-        files.update({f.stem: f for f in sorted((ctx["dir"] / "workflows").glob("*.yaml"))})
-    return dict(sorted(files.items()))
-
-
-def check_workflows(resolved: dict, skills: dict, ctx: dict | None, rep: Report) -> None:
-    files = workflow_files(ctx)
-    check_external_steps(ctx, rep)
-    check_votes(ctx, rep)
-    for kind, name in (ctx.get("workflows", {}).get("by_type", {}) if ctx else {}).items():
-        if name not in files:
-            rep.error(f"context {ctx['name']}: [workflows.by_type] {kind!r} points to the missing workflow {name!r}")
-    for wf in files.values():
-        text = wf.read_text(encoding="utf-8")
-        for agent in sorted(set(re.findall(r"^\s*agent:\s*([\w-]+)", text, re.M))):
-            if agent not in resolved:
-                rep.warn(f"{rel(wf)}: unknown agent {agent!r}")
-        for skill in sorted(set(re.findall(r"^\s*skill:\s*([\w-]+)", text, re.M))):
-            if skill not in skills:
-                rep.warn(f"{rel(wf)}: unknown skill {skill!r}")
