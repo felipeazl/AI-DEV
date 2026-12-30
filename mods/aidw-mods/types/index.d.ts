@@ -1,4 +1,4 @@
-export type DemandKind = 'development' | 'pr-review' | 'survey' | 'ask' | 'investigate' | 'card' | 'kb-review' | 'refine' | 'explain'
+export type DemandKind = 'development' | 'question' | 'planning' | 'pr-review'
 
 export type TimelineItem = { name: string; state: 'done' | 'current' | 'pending'; visits: number }
 
@@ -37,10 +37,6 @@ export type Delegation = {
   tokens: number
   /** Cost in USD when the metrics file has it (Codex and headless); Claude's native subagent does not report it. */
   cost: number | null
-  /** Complexity level recorded by `aidw.py route` / `record` (plan v4). */
-  level?: string
-  /** Complexity signals recorded by `aidw.py route` / `record` (plan v4). */
-  signals?: string
 }
 
 /** A line of the orchestrator metrics file: the main chat in one session, with one model. */
@@ -62,7 +58,7 @@ export type OrchestratorRow = {
 export type OrchestratorStep = { step: string; turns: number; tokens: number; cost: number | null }
 export type OrchestratorUsage = {
   rows: OrchestratorRow[]
-  /** The *Per step* section (2026-11-04); empty in older files. */
+  /** The *Per step* section; empty in older files. */
   steps: OrchestratorStep[]
   turns: number
   tokens: number
@@ -72,50 +68,39 @@ export type OrchestratorUsage = {
 export type Finding = {
   id: string
   round: number
-  source: 'review' | 'plan' | 'bugs' | 'security'
-  /** The category in the finding title (flow v3: the reviewer covers quality, bugs and security in one pass). */
+  /** The category in the finding title (the reviewer covers quality, bugs and security in one pass). */
   category: 'quality' | 'bug' | 'security' | ''
-  /** The round file (review-us-1-r2.md, review-optimization-…-r1.md): separates Code from Optimization. */
+  /** The round file (review-us-1-r2.md). */
   file: string
   severity: 'CRITICO' | 'IMPORTANTE' | 'SUGESTAO' | 'ELOGIO' | 'DUVIDA' | null
   where: string
   title: string
   status: string
   triage: string
-  comment: string
-  /** The PR of the comment draft (PR review): "1234", "1234 and 5678". */
-  target: string
-  published: boolean
   /** Code before and after (the reviewer's `**Before:**` and `**After:**` blocks); empty when the finding proposes no code. */
   before: string
   after: string
   /** The options of a question (`(a) …`, `(b) …`). */
   options: string[]
-  /** The AiDW recommendation: the triage, or the reviewer's recommendation when there is no triage yet. */
+  /** The AiDW recommendation: the triage, or the reviewer's recommendation when there is no triage. */
   recommendation: string
   /** Decision from the triage: with you (pending), kept or discarded. */
   decision: 'pending' | 'kept' | 'discarded'
 }
 
-export type Criterion = { id: string; text: string; how: string[]; result: string; evidence: string }
-/** An acceptance criterion, business rule or scenario, with the coverage by our code and our tests. */
-export type CoverageItem = { id: string; kind: 'CA' | 'RN' | 'CN'; text: string; status: 'missing' | 'implemented' | 'covered' }
-export type ManualStep = {
-  id: string
-  step: string
-  expected: string
-  result: '✅' | '❌' | ''
-  note: string
-  /** Section of the test script (`## 1. Card criteria` → "Card criteria"). */
-  section: string
-  /** Step marked as removed in the test script: hidden. */
-  removed: boolean
-  /** The criteria and rules the step proves (`Criterion` column: CA1, RN2). */
-  criteria: string[]
-  /** Como prova (coluna `Como`): auto-api, auto-browser, auto-suite ou manual. */
-  how: string
+/** An acceptance criterion, business rule or scenario. */
+export type Criterion = { id: string; kind: 'CA' | 'RN' | 'CN'; text: string }
+/** `verification.json`: what `aidw.py verify` ran in each worktree of the demand. */
+export type VerificationCommand = { kind: string; command: string; exitCode: number | null; seconds: number }
+export type VerifiedWorktree = {
+  /** The worktree folder name. */
+  name: string
+  result: 'passed' | 'failed' | 'unverified'
+  reason: string
+  commands: VerificationCommand[]
 }
-export type Point = { id: string; text: string; verdict: string; evidence: string }
+export type Verification = { at: string; ok: boolean; worktrees: VerifiedWorktree[] }
+export type Point = { id: string; text: string }
 /** A row of the survey's "Card × code"; `situation` is shown as is (translated when synthesized). */
 export type CardPoint = { today: string; effect: string; situation: string }
 export type EffortBlock = { name: string; min: number; max: number; label: string }
@@ -125,18 +110,13 @@ export type Estimate = {
   hours: string
   complexity: string
   confidence: string
-  /** New survey model: SP of the card as is, split SP, dev and QA days, level and passes. */
   spCard: string
   spSplit: string
   devDays: string
-  qaDays: string
-  level: string
-  passes: string
-  /** The estimate's `**Risks:**` bullet (or the old model's `## Risks` section), in Markdown. */
+  /** The estimate's `**Risks:**` bullet, in Markdown. */
   risks: string
 }
 export type Doubt = {
-  n: number
   id: string
   question: string
   why: string
@@ -182,26 +162,17 @@ export type Snapshot = {
   timeline: TimelineItem[]
   progress: Progress
   repos: Repo[]
-  level: string | null
-  passes: string
-  planVersion: string
   round: number
-  roundKind: 'plan' | 'review' | null
   delegations: Delegation[]
-  workerFailures: WorkerFailure[]
   tokens: number
   /** The orchestrator itself (main chat), from the orchestrator metrics file. */
   orchestrator: OrchestratorUsage
-  budget: number
   findings: Finding[]
-  /** The triage of the last round of a PR review in the *pr-triage* format; null without it (the panel falls back to the findings). */
+  /** The triage of the last round of a PR review in the *pr-triage* format; null without it. */
   prTriage: PrTriage | null
   criteria: Criterion[]
-  coverage: CoverageItem[]
-  /** There is a coverage file or a plan: without them, everything shows as "missing" with a warning. */
-  coverageRecorded: boolean
-  manual: ManualStep[]
-  testScript: string
+  /** Null before `aidw.py verify` ran. */
+  verification: Verification | null
   points: Point[]
   cardAsk: string
   cardPoints: CardPoint[]
@@ -211,9 +182,6 @@ export type Snapshot = {
   doubts: Doubt[]
   /** The survey's "Where the change touches" section, in Markdown (systems, contracts, database). */
   touches: string
-  surveyFile: string
-  /** AIDW-TESTE marks (temporary test adjustments) per repository; null when not checked. */
-  testMarks: Record<string, number> | null
 }
 
 /**
@@ -231,21 +199,6 @@ export type RunningAgent = {
   /** The subagent loop id (`agent.spawn`), to match its steps with the card. */
   agentId?: string
   tokens?: number
-}
-
-/** The latest run of a CLI worker on a delivery that had failures (`worker-runs.jsonl`). */
-export type WorkerFailure = {
-  agent: string
-  delivery: string
-  model: string
-  /** The CLI provider of the run (`opencode`, `codex`, `antigravity`). */
-  provider: string
-  /** Failures in a row; 0 when the latest run recovered. */
-  failures: number
-  /** From this many in a row, `route` moves from High to Max. */
-  limit: number
-  runs: number
-  error: string
 }
 
 /** An AiDW delegation waiting to be recorded in the metrics file (a background agent's, until it ends). */
@@ -284,7 +237,6 @@ declare module 'claude-code' {
       /** The open tab of each panel (`general`, `metrics`, `decide`). */
       tabs: Record<string, string>
       tick: number
-      reviewRound: number
       usage: Usage | null
       /** The largest context (tokens) seen since your last message: compaction is measured against it. */
       contextPeak: number

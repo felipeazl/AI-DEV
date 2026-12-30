@@ -1,93 +1,59 @@
 // The picture of the demand that the panels and the strip show, built from the folder's files. Pure: `wanted` says
 // which files to read, register.tsx reads and hands over the texts, `buildSnapshot` builds it.
 
-import type { CoverageItem, Doubt, Finding, ManualStep, PrTriage, Repo, Snapshot } from '../types'
-import { budgetFor, parseDelegations, parseOrchestrator, parseWorkerFailures, roundFor } from './aidw'
+import type { Criterion, Doubt, Finding, PrTriage, Repo, Snapshot } from '../types'
+import { parseDelegations, parseOrchestrator, roundFor } from './aidw'
 import {
   decisionOf,
+  isFixedStatus,
+  isPlanFile,
   kindOf,
   latest,
   parseCardAsk,
   parseCardPoints,
-  parseCoverage,
   parseCriteria,
   parseDoubts,
   parseEffort,
   parseEstimate,
   parseFindings,
   parseItems,
-  parsePlanMeta,
   parsePoints,
   parsePrTriage,
-  parseTestScript,
   parseSection,
   parseSplit,
-  parseTestMatrix,
   parseTriage,
-  parseVerdicts,
+  parseVerification,
   progress,
+  readDemand,
   timeline,
   waitingFor,
 } from './artifacts'
 import type { DemandFile, ExternalStep } from './artifacts'
-import { isFixedStatus, isPlanFile } from './artifacts'
-import { t, tk } from './i18n'
-import { FILE_NAME, FILE_PREFIX, fam, pick, re as R } from './names'
+import { t } from './i18n'
 
-const WORKER_RUNS = 'worker-runs.jsonl'
+const METRICS = 'metrics.md'
+const ORCHESTRATOR_METRICS = 'orchestrator-metrics.md'
+const VERIFICATION = 'verification.json'
 
-// File families (names.ts).
-const rx = (source: string) => new RegExp(source)
 const REVIEW = /^review-.*-r(\d+)\.md$/
-const PLAN_REVIEW = rx(`^${fam('planReview')}-.*-r(\\d+)\\.md$`)
-const BUGS = rx(`^${fam('bugs')}-.*-r(\\d+)\\.md$`)
-const SECURITY = rx(`^${fam('security')}-.*-r(\\d+)\\.md$`)
-const TRIAGE = rx(`^${fam('triage')}-(?!${fam('planTag')}-).*-r(\\d+)\\.md$`)
-const PLAN_TRIAGE = rx(`^${fam('triage')}-${fam('planTag')}-.*-r(\\d+)\\.md$`)
-const REPORT = rx(`^${fam('report')}-.*-r(\\d+)\\.md$`)
-const SUMMARY = rx(`^${fam('summary')}.*\\.md$`)
-const TEST_SCRIPT = rx(`^${fam('testScript')}.*\\.md$`)
-const TEST_PLAN = rx(`^${fam('testPlan')}-.*\\.md$`)
-const SURVEY = rx(`^${fam('survey')}-.*\\.md$`)
-const POINTS = rx(`^${fam('points')}-.*\\.md$`)
+const TRIAGE = /^triage-.*-r(\d+)\.md$/
+const SUMMARY = /^summary.*\.md$/
+const SURVEY = /^survey-.*\.md$/
+const POINTS = /^points-.*\.md$/
 // the per-card (or per-topic) files of a refinement or an explanation; the batch index has no open questions
 const QUESTIONS = /^(?:refine|explain)-.*\.md$/
-const COVERAGE = rx(`^${fam('coverage')}-.*\\.md$`)
-const E2E = rx(`^${fam('e2e')}.*\\.md$`)
-
-/** The current plan: `plan-<id>.md` (no `-vN`); without it, the highest version. */
-function planFile(files: string[]): string | null {
-  const plans = files.filter(isPlanFile)
-  return plans.find(f => !/-v\d+(\.\d+)?\.md$/.test(f)) ?? latest(plans, /-v(\d+)(?:\.\d+)?\.md$/)?.file ?? null
-}
-
-/** The current test plan, with the same rule as the plan. */
-function testPlanFile(files: string[]): string | null {
-  const all = files.filter(f => TEST_PLAN.test(f))
-  return all.find(f => !/-v\d+(\.\d+)?\.md$/.test(f)) ?? latest(all, /-v(\d+)(?:\.\d+)?\.md$/)?.file ?? null
-}
 
 /** The last file of a family by name. */
 const first = (files: string[], re: RegExp) => files.filter(f => re.test(f)).sort().at(-1) ?? null
 
+const planFile = (files: string[]) => files.filter(isPlanFile).sort().at(-1) ?? null
+
 /** The files `buildSnapshot` needs to read. */
 export function wanted(files: string[]): string[] {
   const out = new Set<string>()
-  const add = (f: string | null | undefined) => f && out.add(f)
-  add(pick(files, FILE_NAME.metrics))
-  add(pick(files, FILE_NAME.orchestratorMetrics))
-  if (files.includes(WORKER_RUNS)) add(WORKER_RUNS)
-  add(planFile(files))
-  add(testPlanFile(files))
-  add(first(files, SUMMARY))
-  add(first(files, TEST_SCRIPT))
-  add(first(files, SURVEY))
-  add(first(files, POINTS))
-  for (const f of files) if (QUESTIONS.test(f)) add(f)
-  add(first(files, COVERAGE))
-  add(latest(files, REPORT)?.file)
-  for (const f of files) if (E2E.test(f)) add(f)
-  for (const re of [REVIEW, PLAN_REVIEW, BUGS, SECURITY, TRIAGE, PLAN_TRIAGE]) for (const f of files) if (re.test(f)) add(f)
+  for (const f of [METRICS, ORCHESTRATOR_METRICS, VERIFICATION]) if (files.includes(f)) out.add(f)
+  for (const f of [planFile(files), ...[SUMMARY, SURVEY, POINTS].map(re => first(files, re))]) if (f) out.add(f)
+  for (const f of files) if ([QUESTIONS, REVIEW, TRIAGE].some(re => re.test(f))) out.add(f)
   return [...out]
 }
 
@@ -101,52 +67,34 @@ export type SnapshotInput = {
 }
 
 /** The triage of the last round of a PR review, when it follows the *pr-triage* reference. */
-function prTriageOf(kind: string, files: string[], text: (f: string) => string): PrTriage | null {
-  if (kind !== 'pr-review') return null
-  const last = files
-    .map(f => ({ f, n: Number(TRIAGE.exec(f)?.[1] ?? NaN) }))
-    .filter(x => !Number.isNaN(x.n))
-    .sort((a, b) => a.n - b.n)
-    .at(-1)
-  return last ? parsePrTriage(text(last.f), last.f, last.n) : null
+function prTriageOf(files: string[], text: (f: string) => string): PrTriage | null {
+  const last = latest(files, TRIAGE)
+  return last ? parsePrTriage(text(last.file), last.file, last.n) : null
 }
 
 export function buildSnapshot(input: SnapshotInput): Snapshot {
-  const { dir, demand, files, texts } = input
+  const { dir, files, texts } = input
+  const demand = readDemand(input.demand)
   const text = (f: string | null | undefined) => (f ? (texts[f] ?? '') : '')
   const kind = kindOf(demand, files)
   const step = demand.step ?? 'UNDERSTAND'
-  const metricsFile = pick(files, FILE_NAME.metrics)
-  const orchestratorFile = pick(files, FILE_NAME.orchestratorMetrics)
-  const delegations = parseDelegations(text(metricsFile))
-  const plan = parsePlanMeta(text(planFile(files)))
-  const level = plan.level ?? null
-  const { round, kind: roundKind } = roundFor(step, files, demand.loop)
 
-  // findings: every round, with each round's triage
+  // findings: every round, with each round's triage (the same id comes back in later rounds)
   const findings: Finding[] = []
-  // each round's triage applies to that round's findings (the same id comes back in later rounds)
   const decisions: Record<string, string> = {}
-  const published = new Set<string>()
   for (const f of files) {
-    for (const [re, source] of [[REVIEW, 'review'], [PLAN_REVIEW, 'plan'], [BUGS, 'bugs'], [SECURITY, 'security']] as const) {
-      const m = re.exec(f)
-      if (m) findings.push(...parseFindings(text(f), Number(m[1]), source, f))
-    }
-    const tri = TRIAGE.exec(f) ?? PLAN_TRIAGE.exec(f)
-    if (tri) {
-      const parsed = parseTriage(text(f))
-      const plan = PLAN_TRIAGE.test(f) ? 'p' : 'c'
-      for (const [id, d] of Object.entries(parsed.decisions)) {
-        decisions[`${plan}${tri[1]}:${id}`] = d
+    const review = REVIEW.exec(f)
+    if (review) findings.push(...parseFindings(text(f), Number(review[1]), f))
+    const triage = TRIAGE.exec(f)
+    if (triage) {
+      for (const [id, d] of Object.entries(parseTriage(text(f)))) {
+        decisions[`${triage[1]}:${id}`] = d
         decisions[id] ??= d
       }
-      for (const id of parsed.published) published.add(id)
     }
   }
   for (const f of findings) {
-    f.triage = decisions[`${f.source === 'plan' ? 'p' : 'c'}${f.round}:${f.id}`] ?? decisions[f.id] ?? ''
-    f.published = published.has(f.id)
+    f.triage = decisions[`${f.round}:${f.id}`] ?? decisions[f.id] ?? ''
     f.decision = decisionOf(f.triage)
     f.recommendation = f.triage || f.recommendation
   }
@@ -165,37 +113,17 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
   }
   findings.sort((a, b) => a.round - b.round || a.id.localeCompare(b.id))
 
-  // criteria: from the plan (development) or the card summary; how to prove them and the result of the reports
-  const criteria = parseCriteria(text(planFile(files))).length
-    ? parseCriteria(text(planFile(files)))
-    : parseCriteria(text(first(files, SUMMARY)))
-  const how = parseTestMatrix(text(testPlanFile(files)))
-  const verdicts = {
-    ...Object.assign({}, ...files.filter(f => E2E.test(f)).sort().map(f => parseVerdicts(text(f)))),
-    ...parseVerdicts(text(latest(files, REPORT)?.file)),
-  } as Record<string, { result: string; evidence: string }>
-  for (const c of criteria) {
-    c.how = how[c.id] ?? []
-    c.result = verdicts[c.id]?.result ?? ''
-    c.evidence = verdicts[c.id]?.evidence ?? ''
+  // criteria from the plan (development) or the card summary; rules and scenarios from the plan
+  const plan = text(planFile(files))
+  const fromPlan = parseCriteria(plan)
+  const section = fromPlan.length ? fromPlan : parseCriteria(text(first(files, SUMMARY)))
+  const criteria: Criterion[] = []
+  for (const k of ['CA', 'RN', 'CN'] as const) {
+    const items = parseItems(plan, k)
+    for (const it of items.length || k !== 'CA' ? items : section) criteria.push({ id: it.id, kind: k, text: it.text })
   }
 
-  // criteria, rules and scenarios (CA/RN/CN) with the coverage by our code and tests
-  const planText = text(planFile(files))
-  const testScript = first(files, TEST_SCRIPT) ?? ''
-  const manual = parseTestScript(text(testScript))
-  const coverageFile = first(files, COVERAGE)
-  // demands from before flow v3 have the coverage file; in the new ones the status comes from the plan, the step and the test script
-  const status = coverageFile ? parseCoverage(text(coverageFile)) : derivedCoverage(planText, demand, manual)
-  const coverage: CoverageItem[] = []
-  for (const kind of ['CA', 'RN', 'CN'] as const) {
-    const items = parseItems(`${planText}\n${text(testPlanFile(files))}`, kind)
-    const list = items.length || kind !== 'CA' ? items : criteria.map(c => ({ id: c.id, text: c.text }))
-    for (const it of list) coverage.push({ id: it.id, kind, text: it.text, status: status[it.id] ?? 'missing' })
-  }
-
-  const surveyFile = first(files, SURVEY) ?? ''
-  const lev = text(surveyFile)
+  const survey = text(first(files, SURVEY))
   const repos: Repo[] = (demand.repos ?? []).map(r => ({
     name: (r.repo ?? r.path ?? '').replace(/\\/g, '/').split('/').pop() ?? '',
     path: (r.path ?? '').replace(/\\/g, '/'),
@@ -204,6 +132,7 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
     pr: r.pr ?? '',
     source: r.source ?? '',
   }))
+  const delegations = parseDelegations(text(METRICS))
 
   return {
     dir,
@@ -218,33 +147,22 @@ export function buildSnapshot(input: SnapshotInput): Snapshot {
     timeline: timeline(kind, demand),
     progress: progress(kind, demand, input.externalSteps),
     repos,
-    level,
-    passes: plan.passes,
-    planVersion: plan.version,
-    round,
-    roundKind,
+    round: roundFor(files, demand.loop),
     delegations,
-    workerFailures: parseWorkerFailures(text(WORKER_RUNS)),
     tokens: delegations.reduce((n, d) => n + d.tokens, 0),
-    orchestrator: parseOrchestrator(text(orchestratorFile)),
-    budget: budgetFor(level),
+    orchestrator: parseOrchestrator(text(ORCHESTRATOR_METRICS)),
     findings,
-    prTriage: prTriageOf(kind, files, f => text(f)),
+    prTriage: kind === 'pr-review' ? prTriageOf(files, f => text(f)) : null,
     criteria,
-    coverage,
-    coverageRecorded: !!coverageFile || !!planText,
-    manual,
-    testScript,
-    points: parsePoints(lev, text(first(files, POINTS))),
-    cardAsk: parseCardAsk(lev),
-    cardPoints: parseCardPoints(lev),
-    effort: parseEffort(lev),
-    split: parseSplit(lev),
-    estimate: lev ? parseEstimate(lev) : null,
-    doubts: lev ? parseDoubts(lev) : questionsOf(files.filter(f => QUESTIONS.test(f)).sort(), f => text(f)),
-    touches: parseSection(lev, R('{touches}')),
-    surveyFile,
-    testMarks: null,
+    verification: parseVerification(text(VERIFICATION)),
+    points: parsePoints(text(first(files, POINTS))),
+    cardAsk: parseCardAsk(survey),
+    cardPoints: parseCardPoints(survey),
+    effort: parseEffort(survey),
+    split: parseSplit(survey),
+    estimate: survey ? parseEstimate(survey) : null,
+    doubts: survey ? parseDoubts(survey) : questionsOf(files.filter(f => QUESTIONS.test(f)).sort(), f => text(f)),
+    touches: parseSection(survey, /Where the change touches/i),
   }
 }
 
@@ -258,67 +176,9 @@ function questionsOf(files: string[], text: (f: string) => string): Doubt[] {
   return per.flatMap(p => p.doubts.map(d => many ? { ...d, id: `${p.card} ${d.id}`, group: `${p.card} · ${d.group}` } : d))
 }
 
-/** The steps at which the delivery is already implemented (the code exists, even if not tested yet). */
-const IMPLEMENTED_STEPS = new Set([
-  'REVIEW', 'TRIAGE', 'CODER_FIX', 'USER_REVIEW', 'TEST', 'TEST_ADJUST', 'MANUAL_TEST', 'PR', 'CODE_REVIEW', 'QA_TEST',
-  'UX_VALIDATION', 'DONE', 'FINAL_REVIEW',
-])
-
-/**
- * Coverage without a file (flow v3): *covered* when a test script step that proves the item has ✅; *implemented*
- * when the demand is past implementation and the item is in a plan delivery (`Covers:`/`Cobre:`), or in
- * any delivery when the plan does not say; otherwise *missing*.
- */
-export function derivedCoverage(plan: string, demand: DemandFile, manual: ManualStep[]): Record<string, CoverageItem['status']> {
-  const out: Record<string, CoverageItem['status']> = {}
-  const past = IMPLEMENTED_STEPS.has(demand.step ?? '') || (demand.history ?? []).some(h => IMPLEMENTED_STEPS.has(h.step))
-  if (past) {
-    const covered = [...plan.matchAll(R('^[-*\\s]*(?:\\*\\*)?{covers}(?:\\*\\*)?:?\\s*(?:\\*\\*)?([^\\n·]+)', 'gim'))]
-      .flatMap(m => [...(m[1] ?? '').matchAll(/\b(CA|RN|CN)\s*0*(\d+)\b/g)].map(x => `${x[1]}${x[2]}`))
-    const ids = covered.length ? covered : [...plan.matchAll(/\b(CA|RN|CN)\s*0*(\d+)\b/g)].map(x => `${x[1]}${x[2]}`)
-    for (const id of ids) out[id] = 'implemented'
-  }
-  for (const step of manual) {
-    if (step.removed || step.result !== '✅') continue
-    for (const id of step.criteria) out[id] = 'covered'
-  }
-  return out
-}
-
 /** The phase the demand is in, by the timeline name (Review, Final review…). */
 export function phaseOf(s: Snapshot): string {
   return s.timeline.find(x => x.state === 'current')?.name ?? s.timeline.filter(x => x.state === 'done').at(-1)?.name ?? s.step
-}
-
-/** What the AiDW is doing at each step (i18n key `doing.<first step>`). */
-const DOING: string[][] = [
-  ['UNDERSTAND'],
-  ['EXPLORE'],
-  ['PLAN'],
-  ['PLAN_FIX'],
-  ['IMPLEMENT', 'TEST_PLAN'],
-  ['TEST_ADJUST'],
-  ['TEST'],
-  ['REVIEW'],
-  ['CODER_FIX'],
-  ['ESTIMATE'],
-  ['RETURN'],
-]
-
-const YOUR_STEPS = new Set(['HUMAN_APPROVAL', 'PLAN_APPROVAL', 'TRIAGE', 'USER_REVIEW', 'MANUAL_TEST', 'PR'])
-
-/** The next step in one sentence: what you do, or what the AiDW is doing. */
-export function nextStep(s: Snapshot): { you: boolean; text: string } {
-  if (s.status === 'paused') return { you: true, text: t('next.paused', { id: s.id }) }
-  if (s.status === 'dropped') return { you: false, text: t('next.dropped', { id: s.id }) }
-  if (s.step === 'DONE' || s.status === 'done') return { you: false, text: t('next.done') }
-  if (YOUR_STEPS.has(s.step)) return { you: true, text: tk(`next.${s.step}`) }
-  if (s.step === 'ANSWER') return { you: true, text: tk(`next.ANSWER.${s.kind}`, t('next.ANSWER')) }
-  if (s.step === 'FINAL_REVIEW') {
-    return { you: true, text: t(s.kind === 'pr-review' ? 'next.FINAL_REVIEW.pr' : s.kind === 'survey' ? 'next.FINAL_REVIEW.survey' : 'next.FINAL_REVIEW.dev') }
-  }
-  const doing = DOING.find(steps => steps.includes(s.step))?.[0]
-  return { you: false, text: doing ? tk(`doing.${doing}`) : t('next.step', { step: s.step }) }
 }
 
 /** The agent `state` in words: "review_changes_requested" → "requested changes". */
@@ -343,7 +203,7 @@ export function stateNote(s: Snapshot): string {
     t('note.title', { id: s.id }),
     t('note.use', { kind: s.kind, step: s.step, waiting: s.waiting ? t('note.waiting', { what: s.waiting }) : '' }),
     t('note.folder', { dir: s.dir, worktrees: s.repos.length ? t('note.worktrees', { list: s.repos.map(r => `${r.name} → ${r.path}`).join(', ') }) : '' }),
-    s.roundKind ? t('note.loop', { kind: tk(`roundKind.${s.roundKind}`, s.roundKind), round: s.round }) : '',
+    s.round ? t('note.loop', { round: s.round }) : '',
     open.length ? t('note.open', { list: open.map(f => `${f.id} ${f.severity}`).join(', ') }) : '',
     t('note.delegations', { n: s.delegations.length, tokens: s.tokens }),
   ]

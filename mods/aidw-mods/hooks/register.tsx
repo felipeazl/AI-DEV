@@ -13,9 +13,8 @@ import {
 } from './aidw'
 import type { AgentDef } from './aidw'
 import type { DemandFile, ExternalStep } from './artifacts'
-import { agentOf, checkDelegation } from './guards'
+import { bareName, checkDelegation } from './guards'
 import { parseUiLanguage, setLang, t } from './i18n'
-import { DIR_NAME } from './names'
 import type { RouteDecision, Runtime } from './guards'
 import { redact, redactValue } from './secrets'
 import { buildSnapshot, stateNote, wanted } from './snapshot'
@@ -34,7 +33,6 @@ const background = atom({ plugin: 'aidw-mods', key: 'background' } as const, {})
 const hidden = atom({ plugin: 'aidw-mods', key: 'hidden' } as const, false)
 const tabs = atom({ plugin: 'aidw-mods', key: 'tabs' } as const, {})
 const tick = atom({ plugin: 'aidw-mods', key: 'tick' } as const, 0)
-const reviewRound = atom({ plugin: 'aidw-mods', key: 'reviewRound' } as const, 0)
 const usage = atom({ plugin: 'aidw-mods', key: 'usage' } as const, null)
 // The largest context seen since your last message: with the live strip, `usage` already shows the context after
 // compaction when the message arrives; the drop is measured against this peak (2026-11-04).
@@ -49,8 +47,6 @@ const expanded = atom({ plugin: 'aidw-mods', key: 'expanded' } as const, {})
 // One pane per panel (panel v4), opened by the strip button or the command, never by itself.
 const COMPACTED_FROM = 40_000
 const PANE: Record<View, string> = { general: 'aidw-general', metrics: 'aidw-metrics', decide: 'aidw-decide' }
-// Steps at which a test adjustment may be applied (or should already be gone).
-const MARK_STEPS = new Set(['TEST', 'TEST_ADJUST', 'MANUAL_TEST', 'PR', 'REVIEW', 'FINAL_REVIEW'])
 const CODE_FILE = /\.(cs|ts|tsx|js|jsx|mjs|vue|py|java|kt|go|rs|cpp|c|h|vb|sql|xaml|cshtml|razor|html|scss|css)$/i
 const USER_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
 
@@ -180,23 +176,17 @@ async function specOf($: EngineInterface, variant: string, override?: { model?: 
   return agentSpec(variant, agents, override)
 }
 
-/** The level table, defaults and enabled agents, for the delegation locks. */
+/** The agents of runtime.json, for the delegation locks; null without it (the locks stay off). */
 async function loadRuntime($: EngineInterface): Promise<Runtime | null> {
-  const r = await runtimeJson($)
-  // without `variants` (a runtime.json from before flow v3), the lock is off until the next `aidw.py apply`
-  const variants = r.variants as Runtime['variants'] | undefined
-  if (!variants) return null
-  const on = Object.entries((r.agents ?? {}) as Record<string, { name: string; enabled: boolean; model?: string; effort?: string }>)
-    .filter(([role, a]) => a.enabled && role !== 'orchestrator')
-  const agents = on.map(([, a]) => a.name)
-  const roles = Object.fromEntries(on.map(([role, a]) => [a.name, role]))
-  const defaults = Object.fromEntries(on.map(([, a]) => [a.name, { model: a.model, effort: a.effort }]))
-  return { variants, agents, roles, defaults, routeMode: r.route_mode === true }
+  const agents = (await runtimeJson($)).agents as Record<string, { name: string; enabled: boolean; model?: string; effort?: string }> | undefined
+  if (!agents) return null
+  return Object.fromEntries(Object.entries(agents)
+    .filter(([role]) => role !== 'orchestrator')
+    .map(([role, a]) => [a.name, { role, enabled: a.enabled, model: a.model, effort: a.effort }]))
 }
 
-/** Latest `aidw.py route` decision for `role` in `<demand>/routes.json`, or null when missing. */
+/** `active[<role>]` of `<demand>/routes.json` (`aidw.py route`), or null when missing. */
 async function loadDemandRoute($: EngineInterface, demand: string, role: string): Promise<RouteDecision | null> {
-  if (!demand || !role) return null
   try {
     const data = JSON.parse(await $.fs.read(`${norm(demand)}/routes.json`)) as { active?: Record<string, RouteDecision> }
     return data.active?.[role] ?? null
@@ -251,12 +241,10 @@ async function refresh($: EngineInterface, dir?: string): Promise<void> {
   const r = await runtimeJson($)
   const externalSteps = Array.isArray(r.external_steps) ? (r.external_steps as ExternalStep[]) : []
   const next = buildSnapshot({ dir: target, demand, files, texts, externalSteps })
-  if (next.kind === 'development' && MARK_STEPS.has(next.step)) next.testMarks = await testMarks($, next)
   const before = await read($, snap)
   await update($, snap, () => next)
   if (before?.id !== next.id) {
     await update($, tabs, () => ({}))
-    await update($, reviewRound, () => next.round)
     await update($, reviewFile, () => '')
     await update($, decisionTab, () => '')
   }
@@ -284,29 +272,6 @@ async function stateAfterCompaction($: EngineInterface): Promise<string[]> {
   await refresh($)
   const s = await read($, snap)
   return s ? [stateNote(s)] : []
-}
-
-// The marks git grep runs at most once per MARKS_TTL per demand and step; a delegation that ends redoes it.
-const MARKS_TTL = 30_000
-let marksCache: { key: string; at: number; value: Record<string, number> } | null = null
-
-/** The AIDW-TESTE marks of each worktree: test adjustments that still have to go before the PR commit. */
-async function testMarks($: EngineInterface, s: Snapshot): Promise<Record<string, number>> {
-  const key = `${s.dir}|${s.step}`
-  const now = await $.clock.now()
-  if (marksCache && marksCache.key === key && now - marksCache.at < MARKS_TTL) return marksCache.value
-  const out: Record<string, number> = {}
-  for (const repo of s.repos) {
-    const ran = await $.process
-      .run(['git', '-C', repo.path, 'grep', '-c', '-I', '-F', '--untracked', 'AIDW-TESTE'], { timeoutMs: 15_000 })
-      .catch(() => null)
-    if (!ran) continue
-    out[repo.name] = ran.exitCode === 0
-      ? ran.stdout.split('\n').reduce((n, line) => n + Number(/:(\d+)$/.exec(line.trim())?.[1] ?? 0), 0)
-      : 0
-  }
-  marksCache = { key, at: now, value: out }
-  return out
 }
 
 /** The demand of the session folder: the first path segment that is a demand of the active context. */
@@ -410,7 +375,6 @@ async function record(
   ]
   try {
     const ran = await $.process.run(argv, { cwd: root, timeoutMs: 60_000 })
-    marksCache = null
     await refresh($, p.demand)
     // the last JSON line of the output: a warning printed before it does not break the record (2026-11-04)
     const line = ran.stdout.split(/\r?\n/).reverse().find(l => l.trimStart().startsWith('{'))
@@ -531,9 +495,9 @@ async function kbNotes($: EngineInterface): Promise<{ name: string; folder: stri
   const r = await runtimeJson($)
   if (!r.context) return (kbCache = [])
   const ctx = `${root}/contexts/${String(r.context ?? '')}`
-  // the knowledge folder: `knowledge/` (new) or `conhecimento/` (old)
-  let base = `${ctx}/${DIR_NAME.knowledge[0]}`
-  for (const name of DIR_NAME.knowledge) {
+  // the knowledge folder: `knowledge/` or `conhecimento/` (the name `context create` gives it)
+  let base = `${ctx}/knowledge`
+  for (const name of ['knowledge', 'conhecimento']) {
     if (await $.fs.exists(`${ctx}/${name}`).catch(() => false)) {
       base = `${ctx}/${name}`
       break
@@ -649,8 +613,7 @@ export const register: Register = (on, options) => {
       const rt = await loadRuntime($)
       if (rt) {
         const subType = e.subagent_type ?? 'general-purpose'
-        const ag = agentOf(subType, rt)
-        const role = ag ? rt.roles[ag] : ''
+        const role = rt[bareName(subType)]?.role
         if (d?.demand && role) route = await loadDemandRoute($, d.demand, role)
         const why = checkDelegation({
           subagentType: subType,

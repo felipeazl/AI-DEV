@@ -3,7 +3,7 @@
 
 import type { Elements, ThemeKey } from 'claude-code'
 
-import type { Delegation, DemandKind, Doubt, Finding, PrComment, OrchestratorStep, ReviewFilter, RunningAgent, Snapshot, Usage, WorkerFailure } from '../types'
+import type { Delegation, DemandKind, Doubt, Finding, PrComment, OrchestratorStep, ReviewFilter, RunningAgent, Snapshot, Usage, Verification } from '../types'
 import { agentModel, agentsShown, agentTokens, compact } from './aidw'
 import { isFixedStatus, kindLabel } from './artifacts'
 import { t, tk } from './i18n'
@@ -45,96 +45,55 @@ export type ViewState = {
 export type View = 'general' | 'metrics' | 'decide'
 
 /**
- * The panels (panel v4): each one is its own pane, opened by the strip button or the command, never by itself. Inside
- * each one, the tabs of the kind; with two or more panels open, the app shows tabs between them.
+ * The panels: each one is its own pane, opened by the strip button or the command, never by itself. Inside each one,
+ * the tabs of the kind; with two or more panels open, the app shows tabs between them.
  */
-/** The lean modes (`/aidw ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`): the same tabs for each one. */
-const lean = (tabs: [string, Key][]): Record<'ask' | 'investigate' | 'card' | 'kb-review' | 'refine' | 'explain', [string, Key][]> =>
-  ({ ask: tabs, investigate: tabs, card: tabs, 'kb-review': tabs, refine: tabs, explain: tabs })
+/** The kinds whose decision panel is the open questions. */
+const QUESTION_KINDS = new Set<DemandKind>(['question', 'planning'])
 
-/** The kinds whose decision panel is the open questions: the survey, the refinement and the explanation. */
-const QUESTION_KINDS = new Set<DemandKind>(['survey', 'refine', 'explain'])
+const same = (tabs: [string, Key][]): Record<DemandKind, [string, Key][]> =>
+  ({ development: tabs, question: tabs, planning: tabs, 'pr-review': tabs })
 
 // Titles and tab labels are i18n keys; `viewTitle` and `visibleTabs` give them in the UI language.
 export const VIEWS: Record<View, { title: Key; command: string; tabs: Record<DemandKind, [string, Key][]> }> = {
-  general: {
-    title: 'view.general',
-    command: 'panel',
-    tabs: {
-      development: [['general', 'view.general']],
-      'pr-review': [['general', 'view.general']],
-      survey: [['general', 'view.general']],
-      ...lean([['general', 'view.general']]),
-    },
-  },
-  metrics: {
-    title: 'view.metrics',
-    command: 'metrics',
-    tabs: { development: [['metrics', 'view.metrics']], 'pr-review': [['metrics', 'view.metrics']], survey: [['metrics', 'view.metrics']],
-      ...lean([['metrics', 'view.metrics']]) },
-  },
+  general: { title: 'view.general', command: 'panel', tabs: same([['general', 'view.general']]) },
+  metrics: { title: 'view.metrics', command: 'metrics', tabs: same([['metrics', 'view.metrics']]) },
   decide: {
     title: 'view.decide',
     command: 'review-tests',
     tabs: {
-      development: [['review', 'tab.review'], ['manual', 'tab.tests']],
+      development: [['review', 'tab.review'], ['tests', 'tab.tests']],
       'pr-review': [['comments', 'tab.comments']],
-      survey: [['questions', 'tab.questions']],
-      ...lean([]),
-      refine: [['questions', 'tab.questions']],
-      explain: [['questions', 'tab.questions']],
+      question: [['questions', 'tab.questions']],
+      planning: [['questions', 'tab.questions']],
     },
   },
 }
 
-/** The panel name for the demand kind: in a survey, a refinement or an explanation, the tests and review panel is the questions one. */
+/** The panel name for the demand kind: in a question or a planning, the tests and review panel is the questions one. */
 export function viewTitle(view: View, kind: DemandKind): string {
   return view === 'decide' && QUESTION_KINDS.has(kind) ? t('tab.questions') : t(VIEWS[view].title)
 }
 
-/** Old tab and panel ids (Portuguese, before the English rename), old names (`/panel fluxo`) and aliases → the tab id. */
+/** Other names a tab or panel answers to (`/panel dúvidas`) → the tab id. */
 const TAB_ALIAS: Record<string, string> = {
-  tests: 'manual',
-  script: 'manual',
-  findings: 'comments',
-  // old Portuguese ids
-  geral: 'general',
-  metricas: 'metrics',
-  decidir: 'decide',
-  revisao: 'review',
-  comentarios: 'comments',
-  duvidas: 'questions',
-  criterios: 'criteria',
-  estimativa: 'estimate',
-  codigo: 'code',
-  // old Portuguese names
-  fluxo: 'general',
-  agentes: 'metrics',
-  métricas: 'metrics',
-  critérios: 'criteria',
-  revisão: 'review',
-  roteiro: 'manual',
-  testes: 'manual',
-  pontos: 'code',
-  card: 'code',
-  dúvidas: 'questions',
-  achados: 'comments',
-  comentários: 'comments',
+  findings: 'comments', testes: 'tests', geral: 'general', metricas: 'metrics', métricas: 'metrics', decidir: 'decide',
+  revisao: 'review', revisão: 'review', comentarios: 'comments', comentários: 'comments', duvidas: 'questions', dúvidas: 'questions',
 }
 
 /** A tab only shows when it has something to show; General always. */
 export function tabHasData(s: Snapshot, tab: string): boolean {
   switch (tab) {
     case 'criteria':
-      return s.coverage.length > 0 || s.criteria.length > 0
+      return s.criteria.length > 0
     case 'review':
       return reviewRounds(s).length > 0
-    case 'manual':
-      return s.manual.some(m => !m.removed)
+    case 'tests':
+      return !!s.verification
     case 'metrics':
-      return s.delegations.length > 0 || s.orchestrator.rows.length > 0 || s.workerFailures.length > 0
+      return s.delegations.length > 0 || s.orchestrator.rows.length > 0
     case 'comments':
-      return (s.prTriage?.comments.length ?? 0) > 0 || prList(s).length > 0
+      return (s.prTriage?.comments.length ?? 0) > 0
     case 'code':
       return !!s.cardAsk || s.cardPoints.length > 0 || s.points.length > 0
     case 'estimate':
@@ -548,7 +507,7 @@ export function Band(ui: UI, s: Snapshot | null, running: RunningAgent[], usage:
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Painel
+// Panel
 
 /** The demand situation in the header: with the team, waiting for you, paused, done, or just the step. */
 function situation(s: Snapshot): { text: string; color: string } {
@@ -571,14 +530,8 @@ function tabCount(v: Counted, tab: string): number {
       const file = defaultRound(s, v.reviewFile)
       return file ? roundFindings(s, file).filter(f => f.decision === 'pending' && !isFixed(f)).length : 0
     }
-    case 'manual':
-      // the steps not passed yet (no result or ❌), automatic and manual, only during the test: before it nothing runs,
-      // after it the test is closed
-      return TEST_STEPS.has(s.step)
-        ? s.manual.filter(m => !m.removed && m.result !== '✅' && !PREP.test(m.section)).length
-        : 0
     case 'comments':
-      return s.prTriage ? s.prTriage.comments.filter(c => !c.published && !c.declined).length : prList(s).filter(f => !f.published).length
+      return s.prTriage?.comments.filter(c => !c.published && !c.declined).length ?? 0
     case 'questions':
       return s.doubts.filter(d => !answered(d)).length
     default:
@@ -607,10 +560,10 @@ export function Panel(ui: UI, v: ViewState, act: Actions) {
       ? Metrics(ui, v)
       : tab === 'review'
         ? Review(ui, v, act)
-        : tab === 'manual'
-          ? Manual(ui, v, act)
+        : tab === 'tests'
+          ? Tests(ui, v)
           : tab === 'comments'
-            ? s.prTriage ? PrComments(ui, v, act) : PrFindings(ui, v, act)
+            ? PrComments(ui, v, act)
             : tab === 'questions'
               ? Doubts(ui, v, act)
               : General(ui, v, act)
@@ -654,7 +607,7 @@ export function Panel(ui: UI, v: ViewState, act: Actions) {
   )
 }
 
-// --- Geral -----------------------------------------------------------------------------------------------------
+// --- General -----------------------------------------------------------------------------------------------------
 
 const STAGE_COLOR: Record<string, string> = {
   done: C.dim,
@@ -724,7 +677,7 @@ function numbers(s: Snapshot): Figure[] {
       ]
     : []
   if (s.kind === 'pr-review') {
-    const list = s.prTriage ? s.prTriage.comments : prList(s)
+    const list = s.prTriage?.comments ?? []
     const published = list.filter(f => f.published).length
     out.push({ key: 'pr', label: t('num.prs'), value: String(prsOf(s).length || '—') })
     if (list.length) out.push({ key: 'pub', label: t('num.published'), value: t('num.of', { n: published, total: list.length }) })
@@ -736,8 +689,8 @@ function numbers(s: Snapshot): Figure[] {
 }
 
 /**
- * General is a single page (panel v4): the map, the numbers and the next step, and the kind's block — criteria and rules in
- * development, card × code and estimate in a survey. The running agents stay in the strip; the usage, in Metrics.
+ * General is a single page: the map, the numbers, the verification and the next step, and the kind's block — criteria
+ * and rules in development, card × code and estimate in planning. The running agents stay in the strip; the usage, in Metrics.
  */
 function General(ui: UI, v: ViewState, act: Actions) {
   const { Box, Text } = ui
@@ -761,31 +714,25 @@ function General(ui: UI, v: ViewState, act: Actions) {
         </Box>
       </Box>
       {nums.length > 0 && figures(ui, 'numbers', nums)}
+      {s.verification && stat(ui, 'verification', t('verify.title'), verifyState(s.verification).text, { color: verifyState(s.verification).color })}
       {s.note && quote(ui, 'next', `${t('general.next')}, ${t('general.orchestratorNote')}`, rich(ui, 'note', s.note))}
-      {s.kind === 'development' && tabHasData(s, 'criteria') && Coverage(ui, v)}
-      {s.kind === 'survey' && tabHasData(s, 'code') && CardCode(ui, v, act)}
-      {s.kind === 'survey' && s.estimate && EstimateView(ui, v, act)}
+      {s.kind === 'development' && tabHasData(s, 'criteria') && Criteria(ui, v)}
+      {s.kind === 'planning' && tabHasData(s, 'code') && CardCode(ui, v, act)}
+      {s.kind === 'planning' && s.estimate && EstimateView(ui, v, act)}
     </Box>
   )
 }
 
 // --- Criteria and Rules ----------------------------------------------------------------------------------------
 
-const COVER_COLOR: Record<string, string> = { covered: C.green, implemented: C.amber, missing: C.dim }
-
-function Coverage(ui: UI, v: ViewState) {
-  const count = (items: Snapshot['coverage'], status: string) => items.filter(i => i.status === status).length
+function Criteria(ui: UI, v: ViewState) {
   const { Box, Text } = ui
   const s = v.snap
   const groups = (['CA', 'RN', 'CN'] as const)
-    .map(kind => ({ kind, label: t(`cov.${kind}`), items: s.coverage.filter(c => c.kind === kind) }))
+    .map(kind => ({ kind, label: t(`cov.${kind}`), items: s.criteria.filter(c => c.kind === kind) }))
     .filter(g => g.items.length)
-  if (!groups.length) {
-    return <Text color={C.dim}>{t('cov.none')}</Text>
-  }
   return (
     <Box flexDirection="column" rowGap="md">
-      {!s.coverageRecorded && <Text size="footnote" color={C.dim}>{t('cov.noPlan')}</Text>}
       {groups.map(g =>
         card(
           ui,
@@ -799,12 +746,57 @@ function Coverage(ui: UI, v: ViewState) {
                 <Box flexGrow={1} flexShrink={1}>
                   {rich(ui, `ct-${i.id}`, i.text)}
                 </Box>
-                <Box flexShrink={0}>
-                  <Text color={COVER_COLOR[i.status] ?? C.dim}>{tk(`cover.${i.status}`, i.status)}</Text>
-                </Box>
               </Box>
             ))),
-          `${t('cov.of', { ok: count(g.items, 'covered'), n: g.items.length })}${count(g.items, 'implemented') ? t('cov.implemented', { n: count(g.items, 'implemented') }) : ''}`,
+          String(g.items.length),
+        ),
+      )}
+    </Box>
+  )
+}
+
+// --- Verification ----------------------------------------------------------------------------------------------
+
+const RESULT_COLOR: Record<string, string> = { passed: C.green, failed: C.red, unverified: C.amber }
+
+/** The verification in one word: any worktree failed, none verified, or passed. */
+function verifyState(v: Verification): { text: string; color: string } {
+  const unverified = v.worktrees.filter(w => w.result === 'unverified').length
+  if (!v.ok || v.worktrees.some(w => w.result === 'failed')) return { text: t('verify.failed'), color: C.red }
+  if (unverified === v.worktrees.length) return { text: t('verify.unverified'), color: C.amber }
+  if (unverified) return { text: t('verify.partial', { n: unverified }), color: C.amber }
+  return { text: t('verify.passed'), color: C.green }
+}
+
+/** What `aidw.py verify` ran, per worktree. */
+function Tests(ui: UI, v: ViewState) {
+  const { Box, Text } = ui
+  const ver = v.snap.verification
+  if (!ver) return <Text color={C.dim}>{t('panel.noData')}</Text>
+  const at = localTime(ver.at, v.now)
+  return (
+    <Box flexDirection="column" rowGap="md">
+      {at && <Text color={C.dim}>{t('verify.ran', { at })}</Text>}
+      {ver.worktrees.map(w =>
+        card(
+          ui,
+          `wt-${w.name}`,
+          w.name,
+          <Box flexDirection="column" rowGap="xs">
+            <Text color={RESULT_COLOR[w.result]}>{t(`verify.${w.result}`)}</Text>
+            {w.reason && <Text color={C.dim}>{w.reason}</Text>}
+            {w.commands.map((c, i) => (
+              <Box key={`cmd-${w.name}-${i}`} columnGap="md" justifyContent="space-between">
+                <Box flexShrink={1}>
+                  <Text>{`${c.kind} · ${c.command}`}</Text>
+                </Box>
+                <Box columnGap="md" flexShrink={0}>
+                  <Text color={c.exitCode === 0 ? C.green : C.red}>{c.exitCode === null ? t('verify.noExit') : t('verify.exit', { code: c.exitCode })}</Text>
+                  <Text color={C.dim} tabular>{secs(c.seconds)}</Text>
+                </Box>
+              </Box>
+            ))}
+          </Box>,
         ),
       )}
     </Box>
@@ -824,56 +816,25 @@ const SEV_COLOR: Record<string, string> = {
 const sevOf = (severity: string | null, fallback = severity || '—') =>
   ({ label: tk(`sev.${severity ?? ''}`, fallback), color: SEV_COLOR[severity ?? ''] ?? C.dim })
 
-/** The round names that come from the review file name (English and old Portuguese). */
-const ROUND_KEY: Record<string, Key> = {
-  otimizacao: 'round.optimization',
-  optimization: 'round.optimization',
-  seguranca: 'round.security',
-  security: 'round.security',
-  documentacao: 'round.documentation',
-  documentation: 'round.documentation',
-}
-
-/** The name of a round by its file: Code, Optimization, Plan, Security, Bugs… */
+/** The name of a round by its file: `review-<id>-rN` is the code one; anything else keeps its own name (T3-a3). */
 export function roundName(f: Finding): string {
-  if (f.source === 'plan') return t('round.plan')
-  if (f.source === 'security') return t('round.security')
-  if (f.source === 'bugs') return t('round.bugs')
-  // review-<id>-rN → Code; review-optimization-<id>-rN → Optimization; review-T3-a3-rN → T3-a3
   const stem = f.file.replace(/^review-/, '').replace(/-r\d+\.md$/, '')
   if (/^(?:(?:us|it|bug|dt|pr|ft|lv|m)-)?\d+$/i.test(stem)) return t('round.code')
   const extra = stem.replace(/-(?:(?:us|it|bug|dt|pr|ft|lv|m)-\d+|\d{3,})$/i, '')
-  const known = ROUND_KEY[extra.toLowerCase()]
-  return known ? t(known) : extra.charAt(0).toUpperCase() + extra.slice(1)
+  return extra.charAt(0).toUpperCase() + extra.slice(1)
 }
 
-/** The rounds for the selector: one per review file (bugs and security go with the code review). */
+/** The rounds for the selector: one per review file, the code ones first. */
 export function reviewRounds(s: Snapshot): { file: string; label: string }[] {
   const seen = new Map<string, { name: string; round: number }>()
-  for (const f of s.findings) {
-    if (f.source === 'bugs' || f.source === 'security' || !f.file) continue
-    seen.set(f.file, { name: roundName(f), round: f.round })
-  }
-  const order = (n: string) => (n === t('round.plan') ? 0 : n === t('round.code') ? 1 : 2)
+  for (const f of s.findings) seen.set(f.file, { name: roundName(f), round: f.round })
+  const order = (n: string) => (n === t('round.code') ? 0 : 1)
   return [...seen]
     .sort(([, a], [, b]) => order(a.name) - order(b.name) || a.name.localeCompare(b.name) || a.round - b.round)
     .map(([file, r]) => ({ file, label: `${r.name} r${r.round}` }))
 }
 
 const isFixed = (f: Finding) => isFixedStatus(f.status)
-/** A preparation section of the test script (`## Preparação`, `## Preparation`). */
-const PREP = /prepar/i
-/** The steps in which the test script is being run (the Tests count only counts there). */
-const TEST_STEPS = new Set(['TEST', 'TEST_ADJUST', 'MANUAL_TEST'])
-
-
-/** The finding category: the title's (flow v3) or the source (the older bugs and security passes). */
-export function categoryOf(f: Finding): 'quality' | 'bug' | 'security' {
-  if (f.category === 'bug' || f.source === 'bugs') return 'bug'
-  if (f.category === 'security' || f.source === 'security') return 'security'
-  return 'quality'
-}
-
 function codeBlock(ui: UI, key: string, f: Finding) {
   if (!f.before && !f.after) return null
   const lines = [
@@ -896,13 +857,9 @@ function defaultRound(s: Snapshot, chosen: string): string {
   return (waiting ?? lastCode ?? rounds.at(-1))?.file ?? ''
 }
 
-/** The findings of a round, with the bugs and security passes of the same code round (no praise). */
+/** The findings of a round (no praise). */
 function roundFindings(s: Snapshot, file: string): Finding[] {
-  const current = s.findings.find(f => f.file === file)
-  return s.findings.filter(
-    f => f.severity !== 'ELOGIO' &&
-      (f.file === file || (current && f.source !== 'plan' && f.source !== 'review' && f.round === current.round && current.source === 'review')),
-  )
+  return s.findings.filter(f => f.file === file && f.severity !== 'ELOGIO')
 }
 
 function Review(ui: UI, v: ViewState, act: Actions) {
@@ -925,7 +882,7 @@ function Review(ui: UI, v: ViewState, act: Actions) {
   const shown = inRound
     .filter(f => tab?.has(f))
     .filter(f => !f0.severities.length || f0.severities.includes(f.severity ?? ''))
-    .filter(f => !f0.sources.length || f0.sources.includes(categoryOf(f)))
+    .filter(f => !f0.sources.length || f0.sources.includes(f.category || 'quality'))
     .filter(f => !f0.statuses.length || f0.statuses.includes(isFixed(f) ? 'corrigido' : 'aberto'))
   const filterButton = (kind: keyof Omit<ReviewFilter, 'open'>, value: string, label: string) => {
     const on = f0[kind].includes(value)
@@ -971,7 +928,7 @@ function Review(ui: UI, v: ViewState, act: Actions) {
           ),
         )}
       </Box>
-      {shown.length === 0 && <Text color={C.dim}>{tab?.id === 'voce' ? t('review.nothingForYou') : t('review.nothing')}</Text>}
+      {shown.length === 0 && <Text color={C.dim}>{tab?.id === 'with-you' ? t('review.nothingForYou') : t('review.nothing')}</Text>}
       {rows(ui, 'findings', shown.map(f => findingCard(ui, f, decided(f))), 'sm')}
       {praise > 0 && <Text color={C.dim}>{t('review.praise', { n: praise })}</Text>}
     </Box>
@@ -989,7 +946,7 @@ function findingCard(ui: UI, f: Finding, decided: string) {
         {pill(ui, `sev-${f.id}`, sev.label, sev.color)}
         <Text size="footnote" color={C.dim}>{f.id}</Text>
         <Box flexGrow={1} flexShrink={1}>
-          <Text size="footnote" color={C.dim}>{f.where || f.source}</Text>
+          <Text size="footnote" color={C.dim}>{f.where}</Text>
         </Box>
         {pending
           ? pill(ui, `st-${f.id}`, t('review.toDecide'), C.claude)
@@ -1009,114 +966,6 @@ function findingCard(ui: UI, f: Finding, decided: string) {
         </Box>
       )}
       {!pending && <Text color={C.dim}>{`${t('review.decision', { decision: decidedLabel || t('decision.kept') })}${isFixed(f) ? ` · ${f.status}` : ''}`}</Text>}
-    </Box>
-  )
-}
-
-// --- Teste manual ----------------------------------------------------------------------------------------------
-
-function Manual(ui: UI, v: ViewState, act: Actions) {
-  const { Box, Text, Button } = ui
-  const s = v.snap
-  const all = s.manual.filter(m => !m.removed)
-  if (!all.length) return <Text color={C.dim}>{t('manual.none')}</Text>
-  const prep = all.filter(m => PREP.test(m.section))
-  const tests = all.filter(m => !PREP.test(m.section))
-  const removed = s.manual.filter(m => m.removed)
-  const passed = tests.filter(m => m.result === '✅').length
-  const failed = tests.filter(m => m.result === '❌').length
-  const next = tests.find(m => !m.result)
-  const sections = [...new Set(tests.map(m => m.section))]
-  return (
-    <Box flexDirection="column" rowGap="md">
-      {card(
-        ui,
-        'mt-prog',
-        t('manual.script'),
-        <Box flexDirection="column" rowGap="sm">
-          <Box justifyContent="space-between" alignItems="flex-end">
-            <Text>
-              <Text size="title" weight="medium" tabular>
-                {passed + failed}
-              </Text>
-              <Text color={C.dim}>{t('manual.ofSteps', { n: tests.length })}</Text>
-            </Text>
-            <Text>
-              <Text color={C.green}>{t('manual.passed', { n: passed })}</Text>
-              <Text color={C.dim}> · </Text>
-              <Text color={C.red}>{t('manual.failed', { n: failed })}</Text>
-              <Text color={C.dim}>{t('manual.left', { n: tests.length - passed - failed })}</Text>
-            </Text>
-          </Box>
-          {bar(ui, 'mt-bar', pct(passed, tests.length), failed ? C.amber : C.green)}
-          <Text color={C.dim}>
-            {sections.map(sec => t('manual.sectionOf', { section: sec, done: tests.filter(m => m.section === sec && m.result).length, total: tests.filter(m => m.section === sec).length })).join(' · ')}
-            {prep.length ? t('manual.prepApart', { done: prep.filter(m => m.result).length, total: prep.length }) : ''}
-          </Text>
-        </Box>,
-        s.testScript,
-      )}
-      {next && (
-        quote(ui, 'mt-now', t('manual.next', { id: next.id }), [
-          <Text key="mt-section" size="footnote" color={C.dim}>{next.section}</Text>,
-          <Text key="mt-step" weight="medium">
-            {next.step}
-          </Text>,
-          next.expected && (
-            <Text key="mt-expected">
-              <Text color={C.dim}>{t('manual.expected')}</Text>
-              {next.expected}
-            </Text>
-          ),
-          <Text key="mt-chat" size="footnote" color={C.dim}>{t('manual.inChat')}</Text>,
-        ].filter(Boolean), C.claude)
-      )}
-      {prep.length > 0 && (
-        <Box justifyContent="space-between">
-          <Text bold>{t('manual.preparation')}</Text>
-          <Button key="mt-prep" label={`${t('num.of', { n: prep.filter(m => m.result).length, total: prep.length })} · ${v.expanded.prep ? t('manual.hide') : t('manual.show')}`} plain onPress={() => act.expand('prep')} />
-        </Box>
-      )}
-      {v.expanded.prep && prep.map(m => stepRow(ui, m, false))}
-      {sections.map(sec => (
-        <Box key={`sec-${sec}`} flexDirection="column" rowGap="sm">
-          <Box justifyContent="space-between" alignItems="center">
-            <Text weight="medium">{sec}</Text>
-            <Text size="footnote" color={C.dim}>
-              {t('num.of', { n: tests.filter(m => m.section === sec && m.result).length, total: tests.filter(m => m.section === sec).length })}
-            </Text>
-          </Box>
-          {rows(ui, `sec-${sec}-rows`, tests.filter(m => m.section === sec).map(m => stepRow(ui, m, m === next)))}
-        </Box>
-      ))}
-      {removed.length > 0 && (
-        <Button
-          key="mt-removed"
-          label={t('manual.removed', { n: removed.length, ids: removed.map(m => m.id).join(', '), toggle: v.expanded.removed ? t('manual.hide') : t('manual.show') })}
-          plain
-          dimColor
-          onPress={() => act.expand('removed')}
-        />
-      )}
-      {v.expanded.removed && removed.map(m => stepRow(ui, m, false))}
-    </Box>
-  )
-}
-
-function stepRow(ui: UI, m: Snapshot['manual'][number], current: boolean) {
-  const { Box, Text } = ui
-  const mark = m.result === '✅' ? <Text color={C.green}>✓</Text> : m.result === '❌' ? <Text color={C.red}>✕</Text> : <Text color={current ? C.claude : C.dim}>{current ? '●' : '○'}</Text>
-  return (
-    <Box key={`step-${m.section}-${m.id}`} columnGap="md">
-      <Box width={2} flexShrink={0}>{mark}</Box>
-      <Box width={5} flexShrink={0}>
-        <Text color={C.dim}>{m.id}</Text>
-      </Box>
-      <Box flexDirection="column" flexShrink={1}>
-        <Text color={m.removed ? C.dim : C.text}>{m.step}</Text>
-        {m.expected && m.expected !== '—' && <Text size="footnote" color={C.dim}>{m.expected}</Text>}
-        {m.note && <Text size="footnote" color={C.dim}>{t('manual.evidence', { note: m.note })}</Text>}
-      </Box>
     </Box>
   )
 }
@@ -1240,39 +1089,6 @@ function stepsCard(ui: UI, steps: OrchestratorStep[]) {
   )
 }
 
-/** Friendly names of the public providers (same as the panel labels). */
-const PROVIDER_LABEL: Record<string, string> = { claude: 'Claude', opencode: 'OpenCode', codex: 'Codex', antigravity: 'Antigravity' }
-const providerLabel = (name: string) => PROVIDER_LABEL[name] ?? (name ? name.charAt(0).toUpperCase() + name.slice(1) : 'OpenCode')
-
-/** The CLI workers that failed: how close each delivery is to moving from High to Max (OpenCode), and the last error. */
-function workersCard(ui: UI, list: WorkerFailure[]) {
-  const { Box, Text } = ui
-  return card(
-    ui,
-    'workers',
-    t('metrics.workers'),
-    <Box flexDirection="column" gap={1}>
-      {list.map(w => {
-        const opencode = (w.provider || 'opencode') === 'opencode'
-        const key = !w.failures ? 'metrics.workerRecovered'
-          : !opencode ? 'metrics.providerFailures'
-            : w.failures >= 2 * w.limit ? 'metrics.workerStop'
-              : w.failures >= w.limit ? 'metrics.workerEscalated' : 'metrics.workerFailing'
-        const runs = w.runs === 1 ? t('metrics.workerRun') : t('metrics.workerRuns', { n: w.runs })
-        const line = [providerLabel(w.provider), w.agent, w.delivery, w.model, runs].filter(Boolean).join(' · ')
-        return (
-          <Box key={`w-${w.provider}-${w.agent}-${w.delivery}`} flexDirection="column">
-            {stat(ui, 'n', line,
-              t(key, { n: w.failures, limit: w.limit }), { color: !w.failures ? C.green : w.failures >= w.limit ? C.red : C.text })}
-            {w.error && <Text color={C.dim}>{w.error}</Text>}
-          </Box>
-        )
-      })}
-    </Box>,
-    t('metrics.workersRight'),
-  )
-}
-
 function Metrics(ui: UI, v: ViewState) {
   const { Box, Text } = ui
   const s = v.snap
@@ -1280,7 +1096,7 @@ function Metrics(ui: UI, v: ViewState) {
   const o = s.orchestrator
   const seconds = d.reduce((n, x) => n + x.seconds, 0)
   const priced = d.filter(x => x.cost !== null)
-  const rounds = new Set(s.findings.filter(f => f.source !== 'bugs' && f.source !== 'security').map(f => f.file)).size
+  const rounds = new Set(s.findings.map(f => f.file)).size
   const period = d.length ? t('metrics.period', { from: ddmm(d[0]?.date ?? ''), to: ddmm(d.at(-1)?.date ?? '') }) : ''
   const days = groupBy(d, x => x.date)
   const agents = groupBy(d, x => x.agent)
@@ -1306,7 +1122,6 @@ function Metrics(ui: UI, v: ViewState) {
         ]),
         period,
       )}
-      {s.workerFailures.length > 0 && workersCard(ui, s.workerFailures)}
       {agents.length > 0 && hbars(ui, 'ag', t('metrics.byAgent'), agents.sort((a, b) => b.tokens - a.tokens))}
       {o.rows.length > 0 &&
         card(
@@ -1368,65 +1183,6 @@ function Metrics(ui: UI, v: ViewState) {
             )}
           </Box>,
         )}
-    </Box>
-  )
-}
-
-// --- PR review without a triage in the pr-triage format (old demands): findings and one approval -----------------
-
-/** The findings of the last round of a PR review (no plan, no praise). */
-function prList(s: Snapshot): Finding[] {
-  const list = s.findings.filter(f => f.source !== 'plan' && f.severity !== 'ELOGIO')
-  const round = Math.max(0, ...list.map(f => f.round))
-  return list.filter(f => f.round === round)
-}
-
-function PrFindings(ui: UI, v: ViewState, act: Actions) {
-  const { Box, Text, Button } = ui
-  const s = v.snap
-  const inRound = prList(s)
-  if (!inRound.length) return <Text color={C.dim}>{t('pr.notFinished')}</Text>
-  const tabs = [
-    { id: 'decide', label: t('pr.toDecide'), has: (f: Finding) => !f.published },
-    { id: 'published', label: t('pr.alreadyPublished'), has: (f: Finding) => f.published },
-  ]
-  const tab = tabs.find(x => x.id === v.decisionTab) ?? tabs[0]
-  const shown = inRound.filter(f => tab?.has(f))
-  return (
-    <Box flexDirection="column" gap={1}>
-      <Box gap={1} flexWrap="wrap">
-        {tabs.map(tb =>
-          tb.id === tab?.id ? (
-            <Button key={`pt-${tb.id}`} label={`${tb.label} ${inRound.filter(f => tb.has(f)).length}`} onPress={() => act.decisionTab(tb.id)} />
-          ) : (
-            <Button key={`pt-${tb.id}`} label={`${tb.label} ${inRound.filter(f => tb.has(f)).length}`} plain dimColor onPress={() => act.decisionTab(tb.id)} />
-          ),
-        )}
-      </Box>
-      {shown.length === 0 && <Text color={C.dim}>{t('review.nothing')}</Text>}
-      {rows(ui, 'pr-findings', shown.map(f => {
-        const sev = sevOf(f.severity, '—')
-        return (
-          <Box key={`pf-${f.id}`} flexDirection="column" rowGap="sm">
-            <Box columnGap="sm" alignItems="center">
-              {pill(ui, `ps-${f.id}`, sev.label, sev.color)}
-              <Text size="footnote" color={C.dim}>{f.id}</Text>
-              <Text size="footnote" color={C.dim}>{f.where}</Text>
-            </Box>
-            {rich(ui, `pt-${f.id}`, f.title)}
-            {codeBlock(ui, `pcode-${f.id}`, f)}
-            {f.comment && (
-              quote(ui, `pq-${f.id}`, f.target ? t('pr.commentOn', { pr: f.target }) : t('pr.comment'), <Text>{f.comment}</Text>)
-            )}
-            {f.recommendation && (
-              <Box flexDirection="column">
-                <Text color={C.dim}>{t('review.aidwRecommendation')}</Text>
-                {rich(ui, `pr-${f.id}`, f.recommendation)}
-              </Box>
-            )}
-          </Box>
-        )
-      }), 'sm')}
     </Box>
   )
 }
@@ -1556,7 +1312,7 @@ function prCommentCard(ui: UI, v: ViewState, act: Actions, c: PrComment) {
   )
 }
 
-// --- Levantamento ----------------------------------------------------------------------------------------------
+// --- Survey ----------------------------------------------------------------------------------------------
 
 /** The color of a card × code situation (the survey text may be English or Portuguese). */
 const situationColor = (situation: string) =>
@@ -1619,7 +1375,6 @@ function CardCode(ui: UI, v: ViewState, act: Actions) {
                 <Box flexGrow={1} flexShrink={1}>
                   {rich(ui, `pot-${p.id}`, p.text)}
                 </Box>
-                <Text color={C.mid}>{p.verdict}</Text>
               </Box>
             ))}
           </Box>,
@@ -1639,14 +1394,12 @@ function EstimateView(ui: UI, v: ViewState, act: Actions) {
     [e.spCard || e.sp, e.spCard ? t('survey.cardAsIs') : t('survey.storyPoints')],
     [e.spSplit, t('survey.split')],
     [e.devDays || e.hours, e.devDays ? t('survey.development') : t('survey.hours')],
-    [e.qaDays ? `+${e.qaDays}` : '', t('survey.qa')],
     [[e.complexity, e.confidence].filter(Boolean).join(' · '), t('survey.complexityConfidence')],
   ].filter(([n]) => n)
   const maxDays = Math.max(1, ...s.effort.map(b => b.max))
   return (
     <Box flexDirection="column" rowGap="md">
       {figures(ui, 'ek', kpis.map(([n, label]) => ({ key: label ?? '', value: n ?? '', label: label ?? '' })))}
-      {(e.level || e.passes) && <Text color={C.dim}>{[e.level && t('survey.level', { level: e.level }), e.passes && t('survey.passes', { passes: e.passes })].filter(Boolean).join(' · ')}</Text>}
       {s.effort.length > 0 &&
         card(
           ui,

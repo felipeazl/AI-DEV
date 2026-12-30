@@ -1,17 +1,15 @@
-// Reading the artifacts of an AiDW demand for the panels: the kind, the timeline, the review findings
-// and the triage, the acceptance criteria and the test, the manual test script and the survey. Pure (no `$`):
-// register.tsx reads the files and hands over the text. Real formats vary between demands: the rules are lenient.
+// Reading the artifacts of an AiDW demand for the panels: the steps, the kind, the timeline, the review findings and
+// the triage, the verification, the acceptance criteria and the survey. Pure (no `$`): register.tsx reads the files
+// and hands over the text. Real formats vary between demands: the rules are lenient. Headings, labels and columns are
+// English (the fixed contract); the values may be written in the context's language.
 
 import type {
   CardPoint,
-  CoverageItem,
-  Criterion,
   DemandKind,
   Doubt,
   EffortBlock,
   Estimate,
   Finding,
-  ManualStep,
   Point,
   PrComment,
   PrTriage,
@@ -19,19 +17,16 @@ import type {
   ProgressStage,
   SplitItem,
   TimelineItem,
+  Verification,
 } from '../types'
 
-import { t, tk } from './i18n'
-import { fam, re as R } from './names'
+import { tk } from './i18n'
 
-export type { CardPoint, CoverageItem, Criterion, Doubt, EffortBlock, Estimate, Finding, ManualStep, Point, Progress, SplitItem, TimelineItem }
-
-/** The plan file family (`plan-<id>.md`, `plano-<id>.md`), without the test plan and the plan review. */
-export const isPlanFile = (f: string) =>
-  new RegExp(`^${fam('plan')}-.*\\.md$`).test(f) && !new RegExp(`^(?:${fam('testPlan')}|${fam('planReview')})-`).test(f)
+/** The plan file family (`plan-<id>.md`), without the plan review. */
+export const isPlanFile = (f: string) => /^plan-(?!review-).*\.md$/.test(f)
 
 // ---------------------------------------------------------------------------------------------------------------
-// Kind and timeline
+// Steps, kind and timeline
 
 export type DemandFile = { id?: string; title?: string; step?: string; status?: string; note?: string; summary?: string;
   repos?: { repo?: string; path?: string; branch?: string; base?: string; system?: string | null; pr?: string;
@@ -41,29 +36,37 @@ export type DemandFile = { id?: string; title?: string; step?: string; status?: 
   /** Steps outside the context the demand goes through (`demand set --extra-step`). */
   extra_steps?: string[] }
 
-/** The lean modes (`/aidw ask`, `investigate`, `card`, `kb-review`, `refine`, `explain`) open their demand with their own id prefix. */
-const LEAN_PREFIX: [string, DemandKind][] = [['ask-', 'ask'], ['inv-', 'investigate'], ['card-', 'card'],
-  ['kb-review-', 'kb-review'], ['ref-', 'refine'], ['exp-', 'explain']]
+/** The v5 steps a demand.json on disk may still hold, as their v6 equivalent (`HUMAN_APPROVAL` depends on history). */
+const V5_STEPS: Record<string, string> = {
+  EXPLORE: 'UNDERSTAND', PLAN_FIX: 'PLAN', TEST_PLAN: 'IMPLEMENT', TEST_ADJUST: 'IMPLEMENT', CODER_FIX: 'IMPLEMENT',
+  TRIAGE: 'REVIEW', TEST: 'USER_REVIEW', MANUAL_TEST: 'USER_REVIEW', FINAL_REVIEW: 'USER_REVIEW', ESTIMATE: 'ANSWER',
+}
+const v6Step = (step: string) => V5_STEPS[step] ?? step
 
-/** Development, PR review, survey or a lean mode — demand.json does not record the workflow; the id and files tell. */
-export function kindOf(demand: DemandFile, files: string[]): DemandKind {
-  const lean = LEAN_PREFIX.find(([prefix]) => (demand.id ?? '').startsWith(prefix))?.[1]
-  if (lean) return lean
-  const plan = files.some(isPlanFile)
-  if ((demand.repos ?? []).some(r => r.pr) || files.some(f => /^diff-pr\d+-/.test(f))) return plan ? 'development' : 'pr-review'
-  if (!plan && !implementingAfterEstimate(demand.history ?? []) &&
-    (files.some(f => new RegExp(`^(?:${fam('survey')}|${fam('points')})-.*\\.md$`).test(f)) ||
-      R('{surveyTitle}\\s*$').test(demand.title ?? '') ||
-    (demand.history ?? []).some(h => h.step === 'ESTIMATE'))) return 'survey'
-  return 'development'
+/** demand.json with v6 steps only: the one place that knows the v5 ones. Repeated steps in a row count once. */
+export function readDemand(demand: DemandFile): DemandFile {
+  const history: { step: string; at: string }[] = []
+  let last = ''
+  for (const h of demand.history ?? []) {
+    // HUMAN_APPROVAL was a wait inside another step
+    const step = h.step === 'HUMAN_APPROVAL' ? last || 'USER_REVIEW' : v6Step(h.step)
+    if (step !== last) history.push({ ...h, step })
+    last = step
+  }
+  const step = demand.step === 'HUMAN_APPROVAL' ? last || 'USER_REVIEW' : demand.step && v6Step(demand.step)
+  return { ...demand, ...(step ? { step } : {}), history }
 }
 
-/** The survey ended (DONE after the last ESTIMATE) and the demand went on to implementation, still without a plan. */
-function implementingAfterEstimate(history: { step: string }[]): boolean {
-  const estimate = history.map(h => h.step).lastIndexOf('ESTIMATE')
-  if (estimate < 0) return false
-  const done = history.findIndex((h, i) => i > estimate && h.step === 'DONE')
-  return done > 0 && history.slice(done + 1).some(h => h.step !== 'DONE')
+/** Questions and planning open their demand with their own id prefix. */
+const PREFIX: [RegExp, DemandKind][] = [[/^(ask|inv|exp)-/, 'question'], [/^(plan|card|ref|kb-review)-/, 'planning']]
+
+/** Development, question, planning or PR review: demand.json does not record the workflow; the id and files tell. */
+export function kindOf(demand: DemandFile, files: string[]): DemandKind {
+  const prefixed = PREFIX.find(([re]) => re.test(demand.id ?? ''))?.[1]
+  if (prefixed) return prefixed
+  if (files.some(isPlanFile)) return 'development'
+  if ((demand.repos ?? []).some(r => r.pr) || files.some(f => /^diff-pr\d+-/.test(f))) return 'pr-review'
+  return files.some(f => /^(survey|refine)-.*\.md$/.test(f)) ? 'planning' : 'development'
 }
 
 /** The display name of a demand kind, in the UI language. */
@@ -74,52 +77,40 @@ export function kindLabel(kind: DemandKind): string {
 /** Phase and stage names are i18n keys (`phase.*`); a context's external step brings its own name. */
 type Phase = { name: string; steps: string[] }
 
-/** The lean modes: understand, explore, the answer with the user (it stays there until `/aidw:done`). */
-const LEAN_PHASES: Phase[] = [
-  { name: 'phase.understanding', steps: ['UNDERSTAND'] },
-  { name: 'phase.exploration', steps: ['EXPLORE'] },
-  { name: 'phase.answer', steps: ['ANSWER'] },
-  { name: 'phase.done', steps: ['DONE'] },
-]
-
 const PHASES: Record<DemandKind, Phase[]> = {
-  // flow v3 (2026-10-23); the steps of the old flow are rewritten by `aidw.py migrate`
   development: [
-    { name: 'phase.understanding', steps: ['UNDERSTAND', 'EXPLORE'] },
-    { name: 'phase.plan', steps: ['PLAN', 'PLAN_FIX'] },
+    { name: 'phase.understanding', steps: ['UNDERSTAND'] },
+    { name: 'phase.plan', steps: ['PLAN'] },
     { name: 'phase.yourApproval', steps: ['PLAN_APPROVAL'] },
-    { name: 'phase.implementation', steps: ['IMPLEMENT', 'TEST_PLAN'] },
-    { name: 'phase.review', steps: ['REVIEW', 'TRIAGE', 'CODER_FIX'] },
+    { name: 'phase.implementation', steps: ['IMPLEMENT'] },
+    { name: 'phase.review', steps: ['REVIEW'] },
     { name: 'phase.yourReview', steps: ['USER_REVIEW'] },
-    { name: 'phase.tests', steps: ['TEST', 'TEST_ADJUST', 'MANUAL_TEST'] },
-    { name: 'phase.pr', steps: ['PR', 'FINAL_REVIEW'] },
+    { name: 'phase.pr', steps: ['PR'] },
+    { name: 'phase.done', steps: ['DONE'] },
+  ],
+  question: [
+    { name: 'phase.understanding', steps: ['UNDERSTAND'] },
+    { name: 'phase.answer', steps: ['ANSWER', 'USER_REVIEW'] },
+    { name: 'phase.done', steps: ['DONE'] },
+  ],
+  planning: [
+    { name: 'phase.understanding', steps: ['UNDERSTAND'] },
+    { name: 'phase.plan', steps: ['PLAN', 'PLAN_APPROVAL'] },
+    { name: 'phase.answer', steps: ['ANSWER', 'USER_REVIEW'] },
     { name: 'phase.done', steps: ['DONE'] },
   ],
   'pr-review': [
     { name: 'phase.understanding', steps: ['UNDERSTAND'] },
     { name: 'phase.review', steps: ['REVIEW'] },
-    { name: 'phase.finalReview', steps: ['FINAL_REVIEW'] },
+    { name: 'phase.yourReview', steps: ['USER_REVIEW'] },
     { name: 'phase.done', steps: ['DONE'] },
   ],
-  survey: [
-    { name: 'phase.understanding', steps: ['UNDERSTAND'] },
-    { name: 'phase.exploration', steps: ['EXPLORE'] },
-    { name: 'phase.estimate', steps: ['ESTIMATE'] },
-    { name: 'phase.finalReview', steps: ['FINAL_REVIEW'] },
-    { name: 'phase.done', steps: ['DONE'] },
-  ],
-  ask: LEAN_PHASES,
-  investigate: LEAN_PHASES,
-  card: LEAN_PHASES,
-  'kb-review': LEAN_PHASES,
-  refine: LEAN_PHASES,
-  explain: LEAN_PHASES,
 }
 
 /** A phase/stage name in the UI language (an external step's own name passes through). */
 const nameOf = (name: string) => tk(name, name)
 
-/** The phases of the kind, the current one by the recorded step (HUMAN_APPROVAL and RETURN stay in the previous one). */
+/** The phases of the kind, the current one by the recorded step (a step outside them stays in the previous one). */
 export function timeline(kind: DemandKind, demand: DemandFile): TimelineItem[] {
   const phases = PHASES[kind]
   const history = demand.history ?? []
@@ -136,9 +127,9 @@ export function timeline(kind: DemandKind, demand: DemandFile): TimelineItem[] {
   }))
 }
 
-const WAITING_STEPS = new Set(['HUMAN_APPROVAL', 'PLAN_APPROVAL', 'TRIAGE', 'USER_REVIEW', 'MANUAL_TEST', 'PR', 'FINAL_REVIEW'])
+const WAITING_STEPS = new Set(['PLAN_APPROVAL', 'USER_REVIEW', 'PR', 'ANSWER'])
 
-/** What the demand waits from the user (approval, question, manual test, final review), or null. */
+/** What the demand waits from the user, or null. */
 export function waitingFor(step: string | undefined): string | null {
   return step && WAITING_STEPS.has(step) ? tk(`waiting.${step}`, step) : null
 }
@@ -149,27 +140,23 @@ export type ExternalStep = { step: string; name: string; before: string; who?: s
 type Stage = { name: string; group: ProgressStage['group']; steps: string[]; who?: string }
 
 /** The progress bar stages of the demand map: the AiDW ones and, in development, the outside ones (team and QA). */
+const aidwStages = (phases: Phase[]): Stage[] => phases.map(p => ({ ...p, group: 'aidw' as const }))
 const STAGES: Record<DemandKind, Stage[]> = {
   development: [
-    ...PHASES.development.slice(0, -1).map(p => ({ ...p, group: 'aidw' as const })),
+    ...aidwStages(PHASES.development.slice(0, -1)),
     { name: 'phase.codeReview', group: 'outside', steps: ['CODE_REVIEW'], who: 'who.team' },
     { name: 'phase.qaTests', group: 'outside', steps: ['QA_TEST'], who: 'who.qa' },
     { name: 'phase.done', group: 'outside', steps: ['DONE'] },
   ],
-  'pr-review': PHASES['pr-review'].map(p => ({ ...p, group: 'aidw' as const })),
-  survey: PHASES.survey.map(p => ({ ...p, group: 'aidw' as const })),
-  ask: LEAN_PHASES.map(p => ({ ...p, group: 'aidw' as const })),
-  investigate: LEAN_PHASES.map(p => ({ ...p, group: 'aidw' as const })),
-  card: LEAN_PHASES.map(p => ({ ...p, group: 'aidw' as const })),
-  'kb-review': LEAN_PHASES.map(p => ({ ...p, group: 'aidw' as const })),
-  refine: LEAN_PHASES.map(p => ({ ...p, group: 'aidw' as const })),
-  explain: LEAN_PHASES.map(p => ({ ...p, group: 'aidw' as const })),
+  'pr-review': aidwStages(PHASES['pr-review']),
+  question: aidwStages(PHASES.question),
+  planning: aidwStages(PHASES.planning),
 }
 
 /**
  * Progress from the demand.json history. An AiDW step right after an outside one (CODE_REVIEW, QA_TEST) is a return:
  * it counts for that outside stage and, until the demand goes back to it, the stage shows "voltou" (returned).
- * HUMAN_APPROVAL and RETURN stay in the previous stage. Names come out in the UI language.
+ * Names come out in the UI language.
  */
 export function progress(kind: DemandKind, demand: DemandFile, extra: ExternalStep[] = []): Progress {
   const stages = withExternal(STAGES[kind], kind, demand, extra)
@@ -226,22 +213,10 @@ function withExternal(base: Stage[], kind: DemandKind, demand: DemandFile, extra
   const out = [...base]
   for (const e of extra) {
     if (!used.has(e.step)) continue
-    const at = out.findIndex(s => s.steps.includes(e.before))
+    const at = out.findIndex(s => s.steps.includes(v6Step(e.before)))
     out.splice(at < 0 ? out.length - 1 : at, 0, { name: e.name, group: 'outside', steps: [e.step], ...(e.who ? { who: e.who } : {}) })
   }
   return out
-}
-
-/** "must change" etc.: the situation of a card × code line when the survey has no column for it. */
-const situationOf = (effect: string): string => {
-  const e = effect.toLowerCase()
-  return /n[aã]o mud|no change|unchanged/.test(e)
-    ? t('situation.noChange')
-    : /nada a reaproveitar|nothing to reuse/.test(e)
-      ? t('situation.nothingToReuse')
-      : /\bdor\b|\bpain\b/.test(e)
-        ? t('situation.pain')
-        : t('situation.mustChange')
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -249,21 +224,21 @@ const situationOf = (effect: string): string => {
 
 type Severity = NonNullable<Finding['severity']>
 
-// Stored severities keep their historical values (CRITICO…); the text may bring either language.
 const SEVERITY: [RegExp, Severity][] = [
-  [R('{sevCritical}'), 'CRITICO'],
-  [R('{sevImportant}'), 'IMPORTANTE'],
-  [R('{sevSuggestion}'), 'SUGESTAO'],
-  [R('{sevPraise}'), 'ELOGIO'],
+  [/CR[IÍ]TICO|CRITICAL/i, 'CRITICO'],
+  [/IMPORTANTE|IMPORTANT/i, 'IMPORTANTE'],
+  [/SUGEST[AÃ]O|SUGGESTION/i, 'SUGESTAO'],
+  [/ELOGIO|PRAISE/i, 'ELOGIO'],
 ]
-const STATUS = R('\\b({findingStatus})\\b')
+const STATUS = /\b(fixed|not_fixed|not fixed|resolved|open|kept|refuted|closed|corrigido|n[aã]o corrigido|resolvido|aberto|mantido|refutado|fechado)\b/i
 const HEADING = /^###\s+([RPBSO]\d+-D?\d+)(?:\s*=\s*[RPBSO]\d+-D?\d+)?\s+[—–-]\s+(.*)$/
+const CATEGORY = /^(quality|bugs?|security)$/i
 
 const clean = (s: string) => s.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim()
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 
-/** The findings of a review (`review-*-rN.md`, `plan-review-*-rN.md`/`revisao-plano-*`, `bugs-*`, `security-*`/`seguranca-*`). */
-export function parseFindings(text: string, round: number, source: Finding['source'], file = ''): Finding[] {
+/** The findings of a review (`review-*-rN.md`): `### R1-01 — IMPORTANTE — bug — `file:line``. */
+export function parseFindings(text: string, round: number, file = ''): Finding[] {
   const lines = text.replace(/\r\n/g, '\n').split('\n')
   const out: Finding[] = []
   for (let i = 0; i < lines.length; i++) {
@@ -274,46 +249,39 @@ export function parseFindings(text: string, round: number, source: Finding['sour
     const severity: Severity | null = /-D\d+$/.test(id)
       ? 'DUVIDA'
       : (SEVERITY.find(([re]) => segments.some(s => re.test(s)))?.[1] ?? null)
-    const where = segments.find(s => /`[^`]+`/.test(s))?.match(/`([^`]+)`/)?.[1] ?? ''
-    // the category in the title (`R1-01 — IMPORTANTE — bug — \`file:line\``), from the flow v3 reviewer
+    // `file:line`, with or without the backticks
+    const isWhere = (s: string) => /`[^`]+`/.test(s) || /^\S+\.\w+:\d+\S*$/.test(s)
+    const where = segments.find(isWhere)?.replace(/^.*?`([^`]+)`.*$/, '$1') ?? ''
     const catIdx = segments.findIndex(s => CATEGORY.test(s))
     const category = catIdx < 0 ? '' : categoryOf(segments[catIdx] ?? '')
     if (catIdx >= 0) segments.splice(catIdx, 1)
-    let status = segments.map(s => STATUS.exec(s)?.[1]).find(Boolean) ?? ''
     // the body, up to the next finding or section
     const body: string[] = []
     for (let j = i + 1; j < lines.length && !/^#{2,3}\s/.test(lines[j] ?? ''); j++) body.push(lines[j] ?? '')
     const bodyText = body.join('\n')
-    status = status || (R('\\*\\*{status}:\\*\\*\\s*([^\\n]+)', '').exec(bodyText)?.[1] ?? '')
+    const status = segments.map(s => STATUS.exec(s)?.[1]).find(Boolean) ?? /\*\*Status:\*\*\s*([^\n]+)/.exec(bodyText)?.[1] ?? ''
+    // the rest of the header, never the severity itself ("IMPORTANTE — status: fixed")
+    const fromHeading = segments.filter(s => !SEVERITY.some(([re]) => re.test(s)) && !isWhere(s) && !STATUS.test(s)).join(' — ')
+    const recommendation = clean(/\*\*(?:Recommendation|Suggested fix):\*\*\s*([^\n]+)/i.exec(bodyText)?.[1] ?? '')
+    // without a title in the heading: the problem, the first plain line or the reason of the recommendation
     const what =
-      R('\\*\\*{what}:\\*\\*\\s*([^\\n]+)', '').exec(bodyText)?.[1] ??
-      R('^-\\s*{problem}:\\s*([^\\n]+)', 'm').exec(bodyText)?.[1] ??
-      segments.filter(s => !SEVERITY.some(([re]) => re.test(s)) && !/`/.test(s) && !STATUS.test(s)).join(' — ')
-    const draft = R('{commentDraft}[^\\n]*\\n((?:>[^\\n]*\\n?)+)').exec(bodyText)?.[1] ?? ''
-    const target = R('{prCommentDraft}\\s*\\(([^)]+)\\)').exec(bodyText)?.[1] ?? ''
-    // no "What": the rest of the header, never the severity itself ("IMPORTANTE — status: fixed")
-    const fromHeading = segments.filter(s => !SEVERITY.some(([re]) => re.test(s)) && !STATUS.test(s)).join(' — ')
+      /\*\*(?:What|Problem):\*\*\s*([^\n]+)/i.exec(bodyText)?.[1] ??
+      /^-\s*Problem:\s*([^\n]+)/im.exec(bodyText)?.[1] ??
+      (fromHeading || (status ? '' : firstProse(body) || (/[—–]\s*(.+)$/.exec(recommendation)?.[1] ?? '')))
     out.push({
       id,
       round,
-      source,
       file,
       severity,
       where,
       // empty when the round only restates the finding ("— status: fixed"): the snapshot inherits the previous round's title
-      title: cut(clean(what || fromHeading), 220),
+      title: cut(clean(what), 220),
       status: clean(status).toLowerCase(),
       triage: '',
-      comment: draft.split('\n').map(l => l.replace(/^>\s?/, '')).join('\n').trim(),
-      target: clean(target),
-      published: false,
-      before: fenced(bodyText, R('\\*\\*{before}:?\\*\\*:?')),
-      after: fenced(bodyText, R('\\*\\*{after}:?\\*\\*:?')),
+      before: fenced(bodyText, /\*\*Before:?\*\*:?/i),
+      after: fenced(bodyText, /\*\*After:?\*\*:?/i),
       options: [...bodyText.matchAll(/^\s*-?\s*\(([a-z])\)\s+(.+)$/gm)].slice(0, 4).map(o => `(${o[1]}) ${cut(clean(o[2] ?? ''), 400)}`),
-      recommendation: cut(
-        clean(R('\\*\\*{recommendation}:\\*\\*\\s*([^\\n]+)').exec(bodyText)?.[1] ?? R('\\*\\*{suggestedFix}:\\*\\*\\s*([^\\n]+)').exec(bodyText)?.[1] ?? ''),
-        240,
-      ),
+      recommendation: cut(recommendation, 240),
       decision: 'pending',
       category,
     })
@@ -321,11 +289,19 @@ export function parseFindings(text: string, round: number, source: Finding['sour
   return out
 }
 
-const CATEGORY = R('^{category}$')
+/** The first line of plain text of a finding's body (not a label, list, table or code). */
+function firstProse(body: string[]): string {
+  let code = false
+  for (const line of body) {
+    if (line.startsWith('```')) code = !code
+    else if (!code && /^[^\s*\-|>#(`]/.test(line)) return line
+  }
+  return ''
+}
 
 function categoryOf(s: string): Finding['category'] {
   const v = s.toLowerCase()
-  return v.startsWith('bug') ? 'bug' : /^(segur|secur)/.test(v) ? 'security' : 'quality'
+  return v.startsWith('bug') ? 'bug' : v === 'security' ? 'security' : 'quality'
 }
 
 /** The fenced code block (```) right after a label (`**Before:**`), without the fences. */
@@ -336,15 +312,15 @@ function fenced(body: string, label: RegExp): string {
   return m ? (m[1] ?? '').replace(/\n$/, '') : ''
 }
 
-const FIXED = R('{fixed}')
 /** A finding status that says it was fixed or closed ("corrigido", "fechado", "fixed in r2"), never "não corrigido". */
 export function isFixedStatus(status: string): boolean {
-  return FIXED.test(status) && !/(^|\s)(n[aã]o|not)[\s_]/i.test(status)
+  return /corrig|fixed|resolv|fechad|closed/i.test(status) && !/(^|\s)(n[aã]o|not)[\s_]/i.test(status)
 }
 
-const PENDING = R('{triagePending}')
-const DISCARD = R('^\\W*{triageDiscard}')
-const KEEP = R('^\\W*{triageKeep}')
+// the triage words are values, written in the context's language
+const PENDING = /pending|^\W*user\b|(?:to|ask|with) the user|with you|to decide|waiting|usu[aá]rio|pergunta|com voc[eê]|pendente|aguarda/
+const DISCARD = /^\W*(?:discard|drop|won'?t fix|not fixed|rejected|refuted|do not publish|don'?t publish|out of scope|descart|cai\b|n[aã]o corrig|recusad|refutad|n[aã]o public|fora do escopo)/
+const KEEP = /^\W*(?:keep|kept|fix|fixed|accept|publish|yes\b|apply|corrig|mantid|manter|aceit|publica|sim\b|aplica)/
 
 /** The decision the triage recorded: kept, discarded or with you (pending, including "goes to the user"). */
 export function decisionOf(triage: string): Finding['decision'] {
@@ -355,34 +331,25 @@ export function decisionOf(triage: string): Finding['decision'] {
   return 'pending'
 }
 
-/** Triage decision by id, and the ids already published (`## Published…` section). */
-export function parseTriage(text: string): { decisions: Record<string, string>; published: string[] } {
+/** Triage decision by id (`| ID | Decision | Reason |`). */
+export function parseTriage(text: string): Record<string, string> {
   const decisions: Record<string, string> = {}
-  const lines = text.replace(/\r\n/g, '\n').split('\n')
   let header: string[] = []
-  let publishing = false
-  const published = new Set<string>()
-  for (const line of lines) {
-    if (/^#{1,3}\s/.test(line)) publishing = R('^#{1,3}\\s+{published}').test(line)
-    if (publishing) for (const id of line.match(/\b[RPBSO]\d+-D?\d+\b/g) ?? []) published.add(id)
-    if (line.startsWith('|')) {
-      const cells = line.split('|').slice(1, -1).map(c => clean(c))
-      if (cells[0] === 'ID') {
-        header = cells.map(c => c.toLowerCase())
-        continue
-      }
-      const id = /^([RPBSO]\d+-D?\d+)/.exec(cells[0] ?? '')?.[1]
-      if (!id) continue
-      const col = header.findIndex(h => R('{decisionCol}').test(h))
-      const decision = col >= 0 ? cells[col] : cells.slice(1).join(' · ')
-      const why = header.findIndex(h => R('{reasonCol}').test(h))
-      decisions[id] = cut([decision, why >= 0 ? cells[why] : ''].filter(Boolean).join(' — '), 200)
+  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
+    if (!line.startsWith('|')) continue
+    const cells = line.split('|').slice(1, -1).map(c => clean(c))
+    if (cells[0] === 'ID') {
+      header = cells.map(c => c.toLowerCase())
       continue
     }
-    const bullet = /^\s*-\s+\**([RPBSO]\d+-D?\d+)\**\s*[:—–-]\s*(.+)$/.exec(line)
-    if (bullet?.[1] && !publishing) decisions[bullet[1]] = cut(clean(bullet[2] ?? ''), 200)
+    const id = /^([RPBSO]\d+-D?\d+)/.exec(cells[0] ?? '')?.[1]
+    if (!id) continue
+    const col = header.findIndex(h => h.startsWith('decision'))
+    const decision = col >= 0 ? cells[col] : cells.slice(1).join(' · ')
+    const why = header.indexOf('reason')
+    decisions[id] = cut([decision, why >= 0 ? cells[why] : ''].filter(Boolean).join(' — '), 200)
   }
-  return { decisions, published: [...published] }
+  return decisions
 }
 
 /** The rows of a Markdown table, each as {column: cell} by the header (lowercase). */
@@ -405,12 +372,12 @@ const PR_SEVERITY: [RegExp, string][] = [
 /** The triage of a PR review in the *pr-triage* reference format; null without the comments table. */
 export function parsePrTriage(text: string, file = '', round = 0): PrTriage | null {
   const src = text.replace(/\r\n/g, '\n')
-  const rows = tableRows(parseSection(src, R('{comments}'))).filter(r => /^C\d+$/.test(clean(col(r, /^c$/))))
+  const rows = tableRows(parseSection(src, /Comments/i)).filter(r => /^C\d+$/.test(clean(col(r, /^c$/))))
   if (!rows.length) return null
-  const published = parseSection(src, R('^##\\s+{published}'))
+  const published = parseSection(src, /^##\s+Published/i)
   const comments: PrComment[] = rows.map(r => {
     const id = clean(col(r, /^c$/))
-    const situation = clean(col(r, R('{situationCol}')))
+    const situation = clean(col(r, /status|situation/))
     // the draft: `### C1 — title` followed by the `> …` block
     const at = src.search(new RegExp(`^###\\s+${id}\\b`, 'm'))
     const lines = at < 0 ? [] : src.slice(at).split('\n')
@@ -419,34 +386,63 @@ export function parsePrTriage(text: string, file = '', round = 0): PrTriage | nu
     const end = body.findIndex(l => /^#{1,3}\s/.test(l))
     const quote = (end < 0 ? body : body.slice(0, end)).filter(l => l.startsWith('>')).map(l => l.replace(/^>\s?/, ''))
     const sev = col(r, /^sev/)
-    const declined = R('{declined}').test(situation)
+    const declined = /not published|do not publish|n[aã]o publica/i.test(situation)
     return {
       id,
       pr: clean(col(r, /^pr$/)),
       severity: PR_SEVERITY.find(([re]) => re.test(sev))?.[1] ?? clean(sev).toUpperCase(),
-      where: clean(col(r, R('{fileCol}'))).replace(/`/g, ''),
-      origins: clean(col(r, R('{originCol}'))).split(/\s*(?:,|\+| e | and )\s*/).filter(Boolean),
-      recommendation: clean(col(r, R('{recommendationCol}'))),
+      where: clean(col(r, /file/)).replace(/`/g, ''),
+      origins: clean(col(r, /source|origin/)).split(/\s*(?:,|\+| e | and )\s*/).filter(Boolean),
+      recommendation: clean(col(r, /recommend/)),
       situation,
-      published: (!declined && R('{publishedWord}').test(situation)) || new RegExp(`(^|\\W)${id}:`, 'm').test(published),
+      published: (!declined && /published|publicad/i.test(situation)) || new RegExp(`(^|\\W)${id}:`, 'm').test(published),
       declined,
       title: clean(heading.replace(new RegExp(`^###\\s+${id}\\s*[—–-]?\\s*`), '')),
       draft: quote.join('\n').trim(),
     }
   })
-  return { file, round, comments, outside: parseSection(src, R('{outsidePrs}')) }
+  return { file, round, comments, outside: parseSection(src, /Outside the PRs/i) }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Acceptance criteria, test plan and results
+// Verification and acceptance criteria
+
+/** `verification.json`, which `aidw.py verify` writes in the demand folder; null without it or when unreadable. */
+export function parseVerification(text: string): Verification | null {
+  type Raw = Record<string, unknown>
+  const list = (v: unknown) => (Array.isArray(v) ? (v.filter(x => x && typeof x === 'object') as Raw[]) : [])
+  const str = (v: unknown) => (typeof v === 'string' ? v : '')
+  let data: Raw | null
+  try {
+    data = JSON.parse(text) as Raw | null
+  } catch {
+    return null
+  }
+  if (!data || !Array.isArray(data.worktrees)) return null
+  return {
+    at: str(data.at),
+    ok: data.ok === true,
+    worktrees: list(data.worktrees).map(w => ({
+      name: str(w.path).replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() || str(w.repo),
+      result: w.result === 'passed' || w.result === 'unverified' ? w.result : 'failed',
+      reason: str(w.reason),
+      commands: list(w.commands).map(c => ({
+        kind: str(c.kind),
+        command: str(c.command),
+        exitCode: typeof c.exit_code === 'number' ? c.exit_code : null,
+        seconds: Number(c.duration_s) || 0,
+      })),
+    })),
+  }
+}
 
 /** The acceptance criteria of `## Acceptance criteria…` (plan or card summary). */
-export function parseCriteria(text: string): Criterion[] {
+export function parseCriteria(text: string): { id: string; text: string }[] {
   const lines = text.replace(/\r\n/g, '\n').split('\n')
-  const start = lines.findIndex(l => R('^#{2,3}\\s+{acceptanceCriteria}').test(l))
+  const start = lines.findIndex(l => /^#{2,3}\s+Acceptance criteria/i.test(l))
   if (start < 0) return []
   const level = (/^(#+)/.exec(lines[start] ?? '')?.[1] ?? '##').length
-  const out: Criterion[] = []
+  const out: { id: string; text: string }[] = []
   for (let i = start + 1; i < lines.length; i++) {
     const line = lines[i] ?? ''
     const h = /^(#+)\s/.exec(line)
@@ -455,29 +451,18 @@ export function parseCriteria(text: string): Criterion[] {
     if (!item?.[1] || /^\s{2,}/.test(line)) continue
     const raw = clean(item[1])
     const id = /^(CA?\d+[a-z]?)\b[:.)\s—–-]*/i.exec(raw)
-    out.push({
-      id: id?.[1]?.toUpperCase() ?? `CA${out.length + 1}`,
-      text: cut(id ? raw.slice(id[0].length) : raw, 220),
-      how: [],
-      result: '',
-      evidence: '',
-    })
+    out.push({ id: id?.[1]?.toUpperCase() ?? `CA${out.length + 1}`, text: cut(id ? raw.slice(id[0].length) : raw, 220) })
   }
   return out
 }
 
-/**
- * Numbered items of a prefix (`CA`, `RN`, `CN`) in any section of the plan: bullets `- RN1: text` or table
- * rows `| RN1 | text |`. The first of each id wins.
- */
+/** Numbered items of a prefix (`RN`, `CN`, `CA`) anywhere in the plan: bullets `- RN1: text` or `| RN1 | text |`. */
 export function parseItems(text: string, prefix: 'CA' | 'RN' | 'CN'): { id: string; text: string }[] {
   const out = new Map<string, string>()
   const item = new RegExp(`^\\s*(?:[-*]\\s+(?:\\[[ xX]\\]\\s+)?|\\d+[.)]\\s+)?\\**(${prefix}\\d+[a-z]?)\\**\\s*[:.)—–-]\\s*(.+)$`, 'i')
   const row = new RegExp(`^\\|\\s*\\**(${prefix}\\d+[a-z]?)\\**\\s*\\|\\s*([^|]+)\\|`, 'i')
-  // the test plan matrix: `| CA1 | CN1 — name | …`
-  const cell = new RegExp(`^\\|.*?\\|\\s*\\**(${prefix}\\d+[a-z]?)\\**\\s*[—–-]\\s*([^|]+)\\|`, 'i')
   for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
-    const m = item.exec(line) ?? row.exec(line) ?? cell.exec(line)
+    const m = item.exec(line) ?? row.exec(line)
     const id = m?.[1]?.toUpperCase()
     if (!id || out.has(id)) continue
     out.set(id, cut(clean(m?.[2] ?? ''), 220))
@@ -485,170 +470,43 @@ export function parseItems(text: string, prefix: 'CA' | 'RN' | 'CN'): { id: stri
   return [...out].map(([id, t]) => ({ id, text: t }))
 }
 
-/** The status of each id in the coverage file (`| CA1 | covered | evidence |`). */
-export function parseCoverage(text: string): Record<string, CoverageItem['status']> {
-  const out: Record<string, CoverageItem['status']> = {}
-  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
-    const cells = line.startsWith('|') ? line.split('|').slice(1, -1).map(c => clean(c).toLowerCase()) : []
-    const id = /^((?:ca|rn|cn)\d+[a-z]?)$/.exec(cells[0] ?? '')?.[1]
-    if (!id) continue
-    const st = cells[1] ?? ''
-    out[id.toUpperCase()] = R('{covered}').test(st) ? 'covered' : R('{implemented}').test(st) ? 'implemented' : 'missing'
-  }
-  return out
-}
-
-const HOW = /\b(auto-api|auto-browser|auto-suite|manual|automatizado(?: \(build\))?|removido)(?![\w-])/i
-
-/** How each criterion is proved, by the test plan matrix (`Type` or `How` column). */
-export function parseTestMatrix(text: string): Record<string, string[]> {
-  const out: Record<string, string[]> = {}
-  let inMatrix = false
-  let howCol = -1
-  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
-    if (/^#{2,3}\s/.test(line)) inMatrix = R('{matrix}').test(line)
-    if (!inMatrix || !line.startsWith('|')) continue
-    const cells = line.split('|').slice(1, -1).map(c => clean(c))
-    if (/^(CA|Crit)/i.test(cells[0] ?? '') && cells.some(c => R('^{howCol}$').test(c))) {
-      howCol = cells.findIndex(c => R('^{howCol}$').test(c))
-      continue
-    }
-    for (const id of (cells[0] ?? '').match(/\bCA?\d+[a-z]?\b/gi) ?? []) {
-      const how = (howCol >= 0 ? cells[howCol] : cells.at(-1)) ?? ''
-      const v = HOW.exec(how)?.[1]?.toLowerCase()
-      if (!v) continue
-      const key = id.toUpperCase()
-      out[key] = [...new Set([...(out[key] ?? []), v])]
-    }
-  }
-  return out
-}
-
-/** Verdicts per criterion in a test report (qa-*, orchestrator-test-*, e2e-result-*): the last one wins. */
-export function parseVerdicts(text: string): Record<string, { result: string; evidence: string }> {
-  const out: Record<string, { result: string; evidence: string }> = {}
-  const verdict = (s: string) =>
-    /✅|\bmet\b|\bpassou\b|\bpassed\b|\bok\b/i.test(s) && !/not_met|não passou|not passed/i.test(s)
-      ? 'met'
-      : /❌|not_met|falhou|não passou|\bfailed\b|not passed/i.test(s)
-        ? 'failed'
-        : /pending_manual|⏳|pendente|\bpending\b/i.test(s)
-          ? 'pending'
-          : /needs_orchestrator/i.test(s)
-            ? 'orchestrator'
-            : /doubt|dúvida|question/i.test(s)
-              ? 'doubt'
-              : ''
-  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
-    const ids = line.match(/\bCA?\d+[a-z]?\b/gi)
-    if (!ids || !/^\s*[|-]/.test(line)) continue
-    const result = verdict(line)
-    if (!result) continue
-    const evidence = cut(clean(line.replace(/^\s*[-|]\s*/, '').replace(/\|/g, ' · ')), 160)
-    for (const id of ids) out[id.toUpperCase()] = { result, evidence }
-  }
-  return out
-}
-
 // ---------------------------------------------------------------------------------------------------------------
-// Manual test script
+// Survey
 
-export function parseTestScript(text: string): ManualStep[] {
-  const out: ManualStep[] = []
-  let cols: string[] = []
-  let section = ''
-  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
-    const h = /^#{2,3}\s+(?:\d+[.)]\s*)?(.+)$/.exec(line)
-    if (h) {
-      section = clean(h[1] ?? '')
-      cols = []
-      continue
-    }
-    if (!line.startsWith('|')) continue
-    const cells = line.split('|').slice(1, -1).map(c => c.trim())
-    const lower = cells.map(c => clean(c).toLowerCase())
-    if (lower.some(c => R('^{stepCol}$').test(c)) && lower.some(c => R('{expectedCol}|^{whoCol}$').test(c))) {
-      cols = lower
-      continue
-    }
-    if (!cols.length || /^-+$/.test((cells[0] ?? '').replace(/[:\s]/g, ''))) continue
-    const at = (re: RegExp) => cells[cols.findIndex(c => re.test(c))] ?? ''
-    const result = at(R('^{resultCol}'))
-    out.push({
-      id: clean(cells[0] ?? ''),
-      step: cut(clean(at(R('^{stepCol}$'))), 200),
-      expected: cut(clean(at(R('{expectedCol}'))), 200),
-      result: result.includes('✅') ? '✅' : result.includes('❌') ? '❌' : '',
-      note: cut(clean(result.replace(/[✅❌]/g, '')), 120),
-      section,
-      removed: cells.some(c => R('\\b{removed}\\b').test(c)),
-      criteria: [...at(R('^{criterionCol}')).matchAll(/\b(CA|RN|CN)\s*0*(\d+)\b/g)].map(m => `${m[1]}${m[2]}`),
-      how: clean(at(/^(como|how)$/i)).toLowerCase(),
-    })
-  }
-  return out
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Levantamento
-
-
-/** Card points: the survey table (`| P01 | point | ✅ confirmed | evidence |`) or the points file. */
-export function parsePoints(survey: string, pontos: string): Point[] {
+/** The card's points of `points-<id>.md`: `P01 — <point> — origin: …`. */
+export function parsePoints(text: string): Point[] {
   const out: Point[] = []
-  for (const line of survey.replace(/\r\n/g, '\n').split('\n')) {
-    if (!/^\|\s*P\d+/.test(line)) continue
-    const cells = line.split('|').slice(1, -1).map(c => clean(c))
-    out.push({ id: cells[0] ?? '', text: cut(cells[1] ?? '', 200), verdict: cells[2] ?? '', evidence: cut(cells[3] ?? '', 120) })
-  }
-  if (out.length) return out
-  for (const line of pontos.replace(/\r\n/g, '\n').split('\n')) {
+  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
     const m = /^\s*[-*]?\s*(P\d+)\s*[—–-]\s*(.+?)(?:\s+[—–-]\s+(?:origem|origin):.*)?$/.exec(line)
-    if (m) out.push({ id: m[1] ?? '', text: cut(clean(m[2] ?? ''), 200), verdict: '', evidence: '' })
+    if (m) out.push({ id: m[1] ?? '', text: cut(clean(m[2] ?? ''), 200) })
   }
   return out
-}
-
-/** `**Suggested story points:**` followed by bullets `- **13** if…` / `- **8** if…` → `8–13`. */
-function pointsFromList(text: string): string {
-  const list = /Story points[^\n]*:\**\s*\n((?:\s*-[^\n]*\n?)+)/i.exec(text)?.[1] ?? ''
-  const values = [...list.matchAll(/^\s*-\s*\*\*(\d+)\*\*/gm)].map(m => Number(m[1])).sort((a, b) => a - b)
-  if (!values.length) return ''
-  const lo = values[0]
-  const hi = values.at(-1)
-  return lo === hi ? String(lo) : `${lo}–${hi}`
 }
 
 export function parseEstimate(text: string): Estimate {
-  const line = R('\\*\\*{estimate}:\\*\\*\\s*([^\\n]+)', '').exec(text)?.[1] ?? ''
+  const line = /\*\*Estimate:\*\*\s*([^\n]+)/i.exec(text)?.[1] ?? ''
   const pick = (re: RegExp, src = text) => clean(re.exec(src)?.[1] ?? '')
   const total = /\|\s*\**Total dev\**\s*\|\s*\**([^|*\n]+)/i.exec(text)?.[1] ?? ''
-  const qa = /\|\s*QA[^|]*\|\s*\**([^|*\n]+)/i.exec(text)?.[1] ?? ''
-  const card = R('{cardIs}\\s*\\**(\\d+)\\s*SP(\\s*{orMore})?').exec(text)
+  const card = /(?:card (?:is|stays at|é|e|fica em))\s*\**(\d+)\s*SP(\s*(?:or more|ou mais))?/i.exec(text)
   const split = pick(/Total\s*\**\s*≈?\s*(\d+\s*SP)/i)
   return {
-    sp: pick(/(\d+(?:\s*[-–]\s*\d+)?|>\s*13)\s*SP\b/i, line) || pick(R('{recommendation}:\\s*(\\d+(?:\\s*[-–]\\s*\\d+)?)\\s*SP')) ||
-      pointsFromList(text) || pick(/\bStory points:\**\s*([^\n—]+)/i) || pick(/(\d+(?:\s*[-–]\s*\d+)?)\s*SP\b/),
-    hours: pick(/·\s*([\d,.]+\s*[-–]\s*[\d,.]+\s*h)\b/, line) || pick(/\*\*Total[^|]*\*\*\s*\|\s*\**([^|*\n]+)/i),
-    complexity: pick(R('{complexity}\\s*:?\\s*\\**([A-Za-zÀ-ú ]+?)\\**\\s*(?:[·—,\\n]|$)'), line) ||
-      pick(R('\\*\\*{complexity}:\\*\\*\\s*([^—\\n]+)')),
-    confidence: pick(R('{confidence}\\s*:?\\s*\\**([A-Za-zÀ-ú]+)'), line) || pick(R('\\*\\*{confidence}:\\*\\*\\s*([^—\\n]+)')),
+    sp: pick(/(\d+(?:\s*[-–]\s*\d+)?|>\s*13)\s*SP\b/i, line) || pick(/\bStory points:\**\s*([^\n—]+)/i),
+    hours: pick(/·\s*([\d,.]+\s*[-–]\s*[\d,.]+\s*h)\b/, line),
+    complexity: pick(/complexity\s*:?\s*\**([A-Za-zÀ-ú ]+?)\**\s*(?:[·—,\n]|$)/i, line) || pick(/\*\*Complexity:\*\*\s*([^—\n]+)/i),
+    confidence: pick(/confidence\s*:?\s*\**([A-Za-zÀ-ú]+)/i, line) || pick(/\*\*Confidence:\*\*\s*([^—\n]+)/i),
     spCard: card ? `${card[1]}${card[2] ? '+' : ''} SP` : '',
     spSplit: split ? `≈ ${split}` : '',
     devDays: clean(total.replace(/≈\s*/, '')),
-    qaDays: clean(qa.replace(/≈\s*/, '')),
-    level: pick(R('{aidwLevel}:\\**\\s*\\**([a-zçã]+)')),
-    passes: cut(pick(R('{extraPasses}:\\**\\s*([^\\n]+)')), 160),
     risks: parseRisks(text),
   }
 }
 
-/** `- **Risks:**` with the text on the line and/or the indented sub-bullets; in the old model, the `## Risks` section. */
+/** `- **Risks:**` with the text on the line and/or the indented sub-bullets. */
 function parseRisks(text: string): string {
   const lines = text.replace(/\r\n/g, '\n').split('\n')
-  const head = R('^\\s*[-*]\\s*\\*\\*{risks}:?\\*\\*:?\\s*')
+  const head = /^\s*[-*]\s*\*\*Risks:?\*\*:?\s*/i
   const i = lines.findIndex(l => head.test(l))
-  if (i < 0) return parseSection(text, R('^##\\s+(?:\\d+\\.\\s*)?{risks}'))
+  if (i < 0) return ''
   const sub: string[] = []
   for (let j = i + 1; j < lines.length && /^\s+\S/.test(lines[j] ?? ''); j++) sub.push(lines[j] ?? '')
   const indent = Math.min(...sub.map(l => /^\s*/.exec(l)?.[0].length ?? 0))
@@ -677,10 +535,7 @@ export function parseCardAsk(text: string): string {
   return cut(clean(m?.[1] ?? ''), 600)
 }
 
-/**
- * The "Today in code | For the demand | Situation" rows of the survey. Without the situation column (old
- * model), it comes from the text: "no change", "nothing to reuse", "the pain", otherwise "must change".
- */
+/** The "Today in the code | For the demand | Status" rows of the survey. */
 export function parseCardPoints(text: string): CardPoint[] {
   const out: CardPoint[] = []
   let cols: string[] = []
@@ -691,16 +546,17 @@ export function parseCardPoints(text: string): CardPoint[] {
     }
     const cells = line.split('|').slice(1, -1).map(c => c.trim())
     const lower = cells.map(c => clean(c).toLowerCase())
-    if (lower.some(c => R('^{todayInCode}').test(c))) {
+    if (lower.some(c => /^today in (?:the )?code/.test(c))) {
       cols = lower
       continue
     }
     if (!cols.length || /^-+$/.test((cells[0] ?? '').replace(/[:\s]/g, ''))) continue
-    const effect = clean(cells[1] ?? '')
-    const col = cols.findIndex(c => R('{situationCol}').test(c))
-    const given = col >= 0 ? clean(cells[col] ?? '').toLowerCase() : ''
-    const situation = given || situationOf(effect)
-    out.push({ today: cut(clean(cells[0] ?? ''), 260), effect: cut(effect, 200), situation })
+    const col = cols.findIndex(c => /status|situation/.test(c))
+    out.push({
+      today: cut(clean(cells[0] ?? ''), 260),
+      effect: cut(clean(cells[1] ?? ''), 200),
+      situation: col >= 0 ? clean(cells[col] ?? '').toLowerCase() : '',
+    })
   }
   return out
 }
@@ -715,7 +571,7 @@ export function parseEffort(text: string): EffortBlock[] {
       continue
     }
     const cells = line.split('|').slice(1, -1).map(c => clean(c))
-    if (R('^{block}$').test(cells[0] ?? '') && R('{days}').test(cells[1] ?? '')) {
+    if (/^block$/i.test(cells[0] ?? '') && /days|\(h\)|hours/i.test(cells[1] ?? '')) {
       inTable = true
       continue
     }
@@ -748,20 +604,18 @@ export function parseSplit(text: string): SplitItem[] {
 }
 
 /**
- * The questions of the `## Open questions…` section: `- **D1. question** context` (the following indented lines are also
- * context), in `**Theme**` groups, with `*For:*` and `*Changes the estimate:*` when the survey has them; or the old
- * numbered model (`1. question *Why it matters:* … *For:* …`).
+ * The questions of the `## Open questions` section: `- **D1. question** context` (the following indented lines are also
+ * context), in `**Theme**` groups, with `*For:*` and `*Changes the estimate:*` when there are.
  */
 export function parseDoubts(text: string): Doubt[] {
   const lines = text.replace(/\r\n/g, '\n').split('\n')
-  const start = lines.findIndex(l => R('^#{2,3}\\s+(\\d+\\.\\s*)?{openQuestions}').test(l))
+  const start = lines.findIndex(l => /^#{2,3}\s+Open questions/i.test(l))
   if (start < 0) return []
   const out: Doubt[] = []
   let group = ''
   const tail = (s: string, re: RegExp) => clean(re.exec(s)?.[1] ?? '')
-  const TO = R('\\*{for}:\\*\\s*([^*\\n]+?)(?:\\s*\\*|$)')
-  const AFFECTS = R('\\*{changesEstimate}:\\*\\s*([^*\\n]+?)(?:\\s*\\*|$)')
-  const WHY = R('\\*{whyItMatters}:\\*')
+  const TO = /\*For:\*\s*([^*\n]+?)(?:\s*\*|$)/i
+  const AFFECTS = /\*Changes the estimate:\*\s*([^*\n]+?)(?:\s*\*|$)/i
   for (let i = start + 1; i < lines.length && !/^#{1,2}\s/.test(lines[i] ?? ''); i++) {
     const line = lines[i] ?? ''
     const g = /^\s*\*\*([^*]+)\*\*\s*$/.exec(line)
@@ -769,38 +623,23 @@ export function parseDoubts(text: string): Doubt[] {
       group = clean(g[1] ?? '')
       continue
     }
-    if (/^\s*[-*]\s+\*\*D\d+\./.test(line)) {
-      // The bold question may wrap: join the indented lines before looking for the `**` that closes it.
-      let item = line.trim()
-      while (i + 1 < lines.length && /^\s{2,}\S/.test(lines[i + 1] ?? '') && !/^\s*[-*]\s+\*\*D\d+/.test(lines[i + 1] ?? '')) {
-        i += 1
-        item += ` ${(lines[i] ?? '').trim()}`
-      }
-      const d = /^[-*]\s+\*\*D(\d+)\.\s*(.*?)\*\*\s*(.*)$/.exec(item)
-      if (!d) continue
-      const rest = d[3] ?? ''
-      const why = clean(rest.replace(R('\\*{for}:\\*.*$'), '').replace(R('\\*{changesEstimate}:\\*.*$'), ''))
-      out.push({
-        n: Number(d[1]),
-        id: `D${d[1]}`,
-        // Answered (`**D3.** answer`): the bold only has the number, and the answer is the text of the line.
-        question: cut(clean(d[2] ?? '') || why, 240),
-        why: d[2] ? cut(why, 320) : '',
-        to: tail(rest, TO),
-        group,
-        affects: tail(rest, AFFECTS),
-      })
-      continue
+    if (!/^\s*[-*]\s+\*\*D\d+\./.test(line)) continue
+    // The bold question may wrap: join the indented lines before looking for the `**` that closes it.
+    let item = line.trim()
+    while (i + 1 < lines.length && /^\s{2,}\S/.test(lines[i + 1] ?? '') && !/^\s*[-*]\s+\*\*D\d+/.test(lines[i + 1] ?? '')) {
+      i += 1
+      item += ` ${(lines[i] ?? '').trim()}`
     }
-    const m = /^\s*(\d+)[.)]\s+(.+)$/.exec(line)
-    if (!m) continue
-    const rest = m[2] ?? ''
+    const d = /^[-*]\s+\*\*D(\d+)\.\s*(.*?)\*\*\s*(.*)$/.exec(item)
+    if (!d) continue
+    const rest = d[3] ?? ''
+    const why = clean(rest.replace(/\*For:\*.*$/i, '').replace(/\*Changes the estimate:\*.*$/i, ''))
     out.push({
-      n: Number(m[1]),
-      id: `D${m[1]}`,
-      question: cut(clean(rest.replace(new RegExp(`${WHY.source}.*$`, 'i'), '').replace(R('\\*{for}:\\*.*$'), '')), 240),
-      why: cut(clean(new RegExp(`${WHY.source}\\s*([^*]+)`, 'i').exec(rest)?.[1] ?? ''), 200),
-      to: clean(R('\\*{for}:\\*\\s*([^.*\\n]+)').exec(rest)?.[1] ?? /\(([^)]*(?:PO|Tech Lead|time|team|QA)[^)]*)\)\s*$/i.exec(rest)?.[1] ?? ''),
+      id: `D${d[1]}`,
+      // Answered (`**D3.** answer`): the bold only has the number, and the answer is the text of the line.
+      question: cut(clean(d[2] ?? '') || why, 240),
+      why: d[2] ? cut(why, 320) : '',
+      to: tail(rest, TO),
       group,
       affects: tail(rest, AFFECTS),
     })
@@ -809,18 +648,7 @@ export function parseDoubts(text: string): Doubt[] {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Plano e arquivos
-
-/** `Level:` and `Extra passes:` of the plan. */
-export function parsePlanMeta(text: string): { level: string | null; passes: string; version: string } {
-  const h1 = /^#\s+(.+)$/m.exec(text)?.[1] ?? ''
-  return {
-    level: R('{level}:\\**\\s*\\**\\s*(trivial|simples|padrao|complexa|critica)').exec(text)?.[1]?.toLowerCase() ?? null,
-    passes: cut(clean(R('{extraPasses}:\\**\\s*([^\\n]+)').exec(text)?.[1] ?? ''), 160),
-
-    version: /\bv(\d+(?:\.\d+)?)\b/.exec(h1)?.[1] ?? '',
-  }
-}
+// Files
 
 /** The latest file of a family (`review-*-rN.md` → highest N). */
 export function latest(files: string[], re: RegExp): { file: string; n: number } | null {
@@ -833,5 +661,3 @@ export function latest(files: string[], re: RegExp): { file: string; n: number }
   }
   return best
 }
-
-export type Artifact = { file: string; group: string }

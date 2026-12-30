@@ -1,15 +1,14 @@
-// Pure reading of the AiDW artifacts: the prompt of a delegation, the agent's final JSON, the metrics file,
-// the review rounds and routing.toml. No `$`, so the tests run without the engine.
+// Pure reading of the AiDW artifacts: the prompt of a delegation, the agent's final JSON, the metrics files,
+// and the review round. No `$`, so the tests run without the engine.
 
-import type { Delegation as MetricsRow, OrchestratorRow, OrchestratorStep, OrchestratorUsage, RunningAgent, WorkerFailure } from '../types'
+import type { Delegation as MetricsRow, OrchestratorRow, OrchestratorStep, OrchestratorUsage, RunningAgent } from '../types'
 import { t } from './i18n'
-import { TERM, fam } from './names'
 
 export type Delegation = { demand: string; task: string | null }
 
-// `Demand folder:`, `Task:` (`Pasta da demanda:`, `Tarefa:` in a pt-BR prompt)
-const DEMAND = new RegExp(`${TERM.demandFolder}:\\s*\`?([A-Za-z]:[\\\\/][^\`\\s]*?|\\/[^\`\\s]*?)\`?\\.?(?=\\s|$)`)
-const TASK = new RegExp(`${TERM.taskLabel}:\\s*\`?([^\`\\s]+?\\.md)`)
+// `Demand folder: <dir>.` and `Task: <file>.md` in the prompt
+const DEMAND = /Demand folder:\s*`?([A-Za-z]:[\\/][^`\s]*?|\/[^`\s]*?)`?\.?(?=\s|$)/
+const TASK = /Task:\s*`?([^`\s]+?\.md)/
 
 /** An AiDW delegation: the prompt carries the demand folder (without it, it is not AiDW's). */
 export function parseDelegation(prompt: string): Delegation | null {
@@ -27,12 +26,12 @@ export function parseState(text: string): string | null {
   return all.at(-1)?.[1] ?? null
 }
 
-/** Label of the metrics line: the task name without `task-`/`tarefa-` and without the agent; with no task, the description. */
+/** Label of the metrics line: the task name without `task-` and without the agent; with no task, the description. */
 export function labelFor(task: string | null, agent: string, description: string): string {
   const base = (agent.split(':').pop() ?? agent).split('-')[0] ?? agent
   if (task) {
     const stem = (task.replace(/\\/g, '/').split('/').pop() ?? '').replace(/\.md$/, '')
-    const label = stem.replace(new RegExp(`^${fam('task')}-`), '').replace(/^aidw-/, '').replace(new RegExp(`^${base}-`), '')
+    const label = stem.replace(/^task-/, '').replace(/^aidw-/, '').replace(new RegExp(`^${base}-`), '')
     if (label) return label
   }
   return slug(description) || base
@@ -46,25 +45,6 @@ export function slug(text: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '')
     .slice(0, 40)
-}
-
-/**
- * Delegations and summed tokens of the metrics file (`| Date | Agent | Model | Effort | Label | State | Turns |
- * Duration | Input | Output | Cost | Limits |`; an old file with a Level column is rewritten by `aidw.py migrate`).
- */
-export function parseMetrics(text: string): { rows: number; tokens: number } {
-  let rows = 0
-  let tokens = 0
-  for (const line of text.split(/\r?\n/)) {
-    const cells = line.split('|').map(c => c.trim())
-    if (cells.length < 11 || !/^\d{4}-\d{2}-\d{2}$/.test(cells[1] ?? '')) continue
-    rows += 1
-    const n = Number((cells[9] ?? '').replace(/[.,\s]/g, ''))
-    if (Number.isFinite(n)) tokens += n
-    const out = Number((cells[10] ?? '').replace(/[.,\s]/g, ''))
-    if (Number.isFinite(out)) tokens += out
-  }
-  return { rows, tokens }
 }
 
 /** "$0.42", "0,42", "1,234.50" → number; "—" or empty → null. */
@@ -97,8 +77,6 @@ export function parseDelegations(text: string): MetricsRow[] {
       seconds: num((c[8] ?? '').replace(/s$/, '')),
       tokens: num(c[9]) + num(c[10]),
       cost: usd(c[11]),
-      ...(c[13] && c[13] !== '—' ? { level: c[13] } : {}),
-      ...(c[14] && c[14] !== '—' ? { signals: c[14] } : {}),
     })
   }
   return out
@@ -122,7 +100,7 @@ export function parseOrchestrator(text: string): OrchestratorUsage {
   const steps: OrchestratorStep[] = []
   for (const line of text.split(/\r?\n/)) {
     const c = line.split('|').map(x => x.trim())
-    // | Step | Turns | Duration | Input | Cache written | Cache read | Output | Cost | (or the old Portuguese header)
+    // | Step | Turns | Duration | Input | Cache written | Cache read | Output | Cost |
     if (c.length === 10 && /^[A-Z][A-Z_]*$/.test(c[1] ?? '')) {
       steps.push({
         step: c[1] ?? '',
@@ -156,35 +134,14 @@ export function parseOrchestrator(text: string): OrchestratorUsage {
   }
 }
 
-/** Token budget of the demand (sum of the delegations) per level: going over it warns, it does not block. */
-export const BUDGET: Record<string, number> = {
-  trivial: 300_000,
-  simples: 800_000,
-  padrao: 2_000_000,
-  complexa: 4_000_000,
-  critica: 6_000_000,
-}
-
-export function budgetFor(level: string | null): number {
-  return BUDGET[level ?? 'padrao'] ?? BUDGET.padrao ?? 2_000_000
-}
-
-const PLAN_STEPS = new Set(['PLAN', 'TEST_PLAN', 'PLAN_FIX', 'EXPLORE'])
-
 /**
- * The round that matters at the step: the plan review's or the code review's. With a loop (`demand set --loop
- * bug-1234`, the short path after delivery), only its reviews count: `review-<id>-<loop>-r<N>.md`.
+ * The review round of the demand. With a loop (`demand set --loop bug-1234`, the short path after delivery), only its
+ * reviews count: `review-<id>-<loop>-r<N>.md`.
  */
-export function roundFor(step: string, files: string[], loop?: string | null): { round: number; kind: 'plan' | 'review' | null } {
-  const max = (re: RegExp) =>
-    files.reduce((m, f) => Math.max(m, Number(re.exec(f)?.[1] ?? 0)), 0)
-  if (PLAN_STEPS.has(step)) {
-    const round = max(new RegExp(`^${fam('planReview')}-.*-r(\\d+)\\.md$`))
-    return { round, kind: round ? 'plan' : null }
-  }
+export function roundFor(files: string[], loop?: string | null): number {
   const tag = loop ? loop.replace(/[^a-z0-9-]/gi, '') : ''
-  const round = max(tag ? new RegExp(`^review-.*-${tag}-r(\\d+)\\.md$`) : /^review-.*-r(\d+)\.md$/)
-  return { round, kind: round ? 'review' : null }
+  const re = tag ? new RegExp(`^review-.*-${tag}-r(\\d+)\\.md$`) : /^review-.*-r(\d+)\.md$/
+  return files.reduce((m, f) => Math.max(m, Number(re.exec(f)?.[1] ?? 0)), 0)
 }
 
 /** `aidw.py demand set <id>` in a shell command: the demand id. */
@@ -202,56 +159,6 @@ export function agentTokens(a: RunningAgent): string {
   return a.tokens ? compact(a.tokens) : t('band.starting')
 }
 
-/** `opencode`, `codex` or `antigravity` (accepting `gemini`); absent or empty is `opencode`. */
-export function providerName(raw: unknown): string {
-  const p = String(raw ?? '').trim().toLowerCase()
-  if (!p) return 'opencode'
-  return p === 'gemini' ? 'antigravity' : p
-}
-
-/** `opencode-go/deepseek-v4.1-flash` → `DeepSeek v4.1 Flash`; `gpt-6.2-sol` → `GPT-6.2 Sol`; `gemini-4-neon-medium` → `Gemini 4 Neon`; any other id, as it is. */
-export function workerModel(id: string): string {
-  const m = /deepseek-(v[\d.]+)-(\w+)/i.exec(id)
-  if (m) return `DeepSeek ${m[1]} ${cap(m[2]!)}`
-  const g = /(?:^|\/)gpt-([\d.]+)-([a-z]+)/i.exec(id)
-  if (g) return `GPT-${g[1]} ${cap(g[2]!)}`
-  const gem = /(?:^|\/)gemini-([\d.]+)-([a-z]+)(?:-(?:low|medium|high|xhigh|max))?/i.exec(id)
-  if (gem) return `Gemini ${gem[1]} ${cap(gem[2]!)}`
-  return id
-}
-
-/** The CLI workers that failed, by agent and delivery, latest first (`worker-runs.jsonl`). */
-export function parseWorkerFailures(text: string): WorkerFailure[] {
-  const groups = new Map<string, WorkerFailure & { failed: boolean }>()
-  for (const line of text.split(/\r?\n/)) {
-    let r: Record<string, unknown> | null
-    try {
-      r = JSON.parse(line) as Record<string, unknown> | null
-    } catch {
-      continue
-    }
-    if (!r || typeof r !== 'object') continue
-    const agent = String(r.agent ?? r.role ?? '')
-    const delivery = String(r.delivery ?? '')
-    const provider = providerName(r.provider)
-    const key = `${provider}|${agent}|${delivery}`
-    const old = groups.get(key)
-    groups.delete(key)
-    groups.set(key, {
-      agent,
-      delivery,
-      model: workerModel(String(r.model_id ?? '')),
-      provider,
-      failures: Number(r.failures ?? (r.ok ? 0 : 1)),
-      limit: Number(r.limit ?? 2),
-      runs: (old?.runs ?? 0) + 1,
-      error: r.ok ? (old?.error ?? '') : String(r.error || r.state || ''),
-      failed: (old?.failed ?? false) || !r.ok,
-    })
-  }
-  return [...groups.values()].filter(g => g.failed).reverse().map(({ failed: _, ...g }) => g)
-}
-
 /** How many agents fit in the strip, one line each; when they do not all fit, the last line sums up the rest. */
 export function agentsShown(count: number, rows: number): number {
   const budget = Math.max(2, rows)
@@ -265,37 +172,22 @@ export function compact(n: number): string {
   return String(n)
 }
 
-const MODELS = new Set(['haiku', 'sonnet', 'opus', 'fable'])
-const EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max'])
 const cap = (x: string) => (x ? x[0]!.toUpperCase() + x.slice(1) : x)
 
 /** The runtime.json agent, in what the strip shows. */
 export type AgentDef = { name: string; display?: string; model?: string; effort?: string }
 
-/**
- * The name, model and effort of a variant (`busca`, `busca-sonnet-medium`, `dev-medium`): what the name does not say
- * comes from the base agent in runtime.json; a model swapped without effort in the name has no effort.
- */
+/** The name, model and effort of a delegation: the call's and the route's override the agent's in runtime.json. */
 export function agentSpec(
-  variant: string,
+  subagentType: string,
   agents: AgentDef[],
   override?: { model?: string; effort?: string },
 ): { display: string; model: string; effort: string } {
-  const v = variant.split(':').pop() ?? variant
-  const base = agents
-    .filter(a => v === a.name || v.startsWith(`${a.name}-`))
-    .sort((a, b) => b.name.length - a.name.length)[0]
-  if (!base) return { display: v, model: cap(override?.model ?? ''), effort: override?.effort ?? '' }
-  let model = base.model ?? ''
-  let effort = base.effort ?? ''
-  const rest = v.slice(base.name.length).split('-').filter(Boolean)
-  const m = rest.find(x => MODELS.has(x))
-  if (m) {
-    model = m
-    effort = ''
+  const name = subagentType.split(':').pop() ?? subagentType
+  const base = agents.find(a => a.name === name)
+  return {
+    display: base ? base.display || cap(base.name) : name,
+    model: cap(override?.model || base?.model || ''),
+    effort: override?.effort || base?.effort || '',
   }
-  effort = rest.find(x => EFFORTS.has(x)) ?? effort
-  if (override?.model) model = override.model
-  if (override?.effort) effort = override.effort
-  return { display: base.display || cap(base.name), model: cap(model), effort }
 }

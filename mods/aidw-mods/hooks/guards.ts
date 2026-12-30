@@ -1,110 +1,62 @@
 // Delegation locks: the orchestrator rules the model may forget, checked before the `Agent` runs.
-// Pure (no `$`): register.tsx builds the `DelegationCheck` from runtime.json, routes.json, the demand and the conversation.
+// Pure (no `$`): register.tsx builds the `DelegationCheck` from runtime.json, routes.json and the conversation.
 
-import type { DemandKind } from '../types'
 import { t } from './i18n'
-import { TERM } from './names'
 
-export type RouteDecision = {
-  role: string
-  agent: string
-  level?: string
-  provider?: string
-  model?: string
-  model_id?: string
-  effort?: string
-  method?: string
-  signals?: string[]
-}
+export type RouteDecision = { model?: string; model_id?: string; effort?: string; method?: string }
 
-export type Runtime = {
-  /** {agent: [allowed subagent_type]} — the 7 base agents (plan v4) or legacy variants. */
-  variants: Record<string, string[]>
-  /** Names of the enabled agents (planner, coder…), as aidw.config.toml calls them. */
-  agents: string[]
-  /** The role of each enabled agent ({coder: 'coder'}): the name is configurable, the role is not. */
-  roles: Record<string, string>
-  /** Default model and effort of each base agent (from runtime.json). */
-  defaults?: Record<string, { model?: string; effort?: string }>
-  /** True in plan v4: delegations are validated against `aidw.py route` (`<demand>/routes.json`). */
-  routeMode?: boolean
-}
+export type AgentConfig = { role: string; enabled: boolean; model?: string; effort?: string }
+
+/** The agents of runtime.json, by the name aidw.config.toml gives them (the role is fixed, the name is not). */
+export type Runtime = Record<string, AgentConfig>
 
 export type DelegationCheck = {
   subagentType: string
   prompt: string
   model?: string
   effort?: string
-  /** Latest `aidw.py route` decision for this role in `<demand>/routes.json`, if any. */
+  /** `active[<role>]` of `<demand>/routes.json`, if any. */
   route?: RouteDecision | null
   runtime: Runtime
   /** The user's latest messages in this session (newest last). */
   userPrompts: string[]
 }
 
-export type { DemandKind }
-
 const MAX_PROMPT = 6000
 const MODEL_WORDS = /\b(opus|sonnet|haiku|fable|modelo|model)\b/i
 
-
-/** The table agent the variant belongs to (`aidw:coder-medium` → `coder`). */
-export function agentOf(subagentType: string, runtime: Runtime): string | null {
-  const bare = subagentType.split(':').pop() ?? subagentType
-  const byPrefix = runtime.agents
-    .filter(a => bare === a || bare.startsWith(`${a}-`))
-    .sort((a, b) => b.length - a.length)[0]
-  return byPrefix ?? null
-}
-
-const said = (check: DelegationCheck, re: RegExp) => check.userPrompts.some(p => re.test(p))
+/** The agent's name without the plugin prefix (`aidw:coder` → `coder`). */
+export const bareName = (subagentType: string) => subagentType.split(':').pop() ?? subagentType
 
 /**
- * The reason to refuse the delegation, or null when it follows the rules. It only judges AiDW agents: a
- * `general-purpose` or any other subagent passes.
+ * The reason to refuse the delegation, or null when it follows the rules. It only judges AiDW agents (`aidw:<name>`
+ * or a configured name): a `general-purpose` or any other subagent passes.
  */
 export function checkDelegation(check: DelegationCheck): string | null {
-  const { runtime, prompt } = check
-  const agent = agentOf(check.subagentType, runtime)
-  if (!agent) return null
-  const bare = check.subagentType.split(':').pop() ?? check.subagentType
+  const { runtime, prompt, route } = check
+  const name = bareName(check.subagentType)
+  const agent = Object.prototype.hasOwnProperty.call(runtime, name) ? runtime[name] : undefined
+  if (!agent && !check.subagentType.startsWith('aidw:')) return null
   const fix = (why: string) => t('guard.prefix', { why })
-  const userAskedModel = said(check, MODEL_WORDS)
 
-  if (!runtime.routeMode && check.model && !userAskedModel) return fix(t('guard.model', { model: check.model }))
-  if (!new RegExp(`${TERM.demandFolder}:`).test(prompt)) return fix(t('guard.folder'))
-  const allowed = runtime.variants[agent]
-  if (!allowed) return fix(t('guard.disabled', { agent }))
-  if (!allowed.includes(bare)) {
-    return fix(t('guard.variant', { variant: bare, agent, allowed: allowed.map(a => `\`${a}\``).join(', ') }))
-  }
-  // The route says this role does not run as a subagent: the chat does the step. Naming a model is not the way out.
-  if (check.route?.method === 'inline') return fix(t('guard.inline', { agent, role: runtime.roles[agent] ?? agent }))
+  if (!prompt.includes('Demand folder:')) return fix(t('guard.folder'))
+  if (!agent) return fix(t('guard.unknown', { agent: name }))
+  if (!agent.enabled) return fix(t('guard.disabled', { agent: name }))
+  // The route says this role does not run as a subagent. Naming a model is not the way out.
+  if (route?.method === 'inline') return fix(t('guard.inline', { agent: name, role: agent.role }))
+  if (route?.method === 't3') return fix(t('guard.t3', { agent: name, role: agent.role }))
   if (prompt.length > MAX_PROMPT) return fix(t('guard.long', { n: prompt.length }))
+  if (check.userPrompts.some(p => MODEL_WORDS.test(p))) return null
+  if (!route) return fix(t('guard.noRoute', { role: agent.role }))
 
-  if (runtime.routeMode && !userAskedModel) {
-    const role = runtime.roles[agent] ?? agent
-    const route = check.route
-    if (!route) return fix(t('guard.noRoute', { role }))
-    const def = runtime.defaults?.[agent]
-    const routeModels = [route.model, route.model_id].filter((x): x is string => Boolean(x)).map(x => x.toLowerCase())
-    const effectiveModel = (check.model ?? def?.model ?? '').toLowerCase()
-    if (routeModels.length && effectiveModel && !routeModels.includes(effectiveModel)) {
-      return fix(t('guard.routeModel', {
-        got: check.model ?? def?.model ?? 'default',
-        expected: route.model ?? route.model_id ?? '',
-        level: route.level ?? 'standard',
-      }))
-    }
-    const routeEffort = (route.effort ?? '').toLowerCase()
-    const effectiveEffort = (check.effort ?? def?.effort ?? '').toLowerCase()
-    if (routeEffort && effectiveEffort && effectiveEffort !== routeEffort) {
-      return fix(t('guard.routeEffort', {
-        got: check.effort ?? def?.effort ?? 'default',
-        expected: routeEffort,
-        level: route.level ?? 'standard',
-      }))
-    }
+  const models = [route.model, route.model_id].filter((x): x is string => Boolean(x)).map(x => x.toLowerCase())
+  const model = check.model ?? agent.model
+  if (models.length && model && !models.includes(model.toLowerCase())) {
+    return fix(t('guard.routeModel', { got: model, expected: route.model ?? route.model_id ?? '' }))
+  }
+  const effort = check.effort ?? agent.effort
+  if (route.effort && effort && effort.toLowerCase() !== route.effort.toLowerCase()) {
+    return fix(t('guard.routeEffort', { got: effort, expected: route.effort.toLowerCase() }))
   }
   return null
 }
