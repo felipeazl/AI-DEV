@@ -12,7 +12,7 @@ from aidw_core.routing.models import EFFORTS
 
 
 MATRIX_ROWS = {"explorer": ("default",), "coder": ("default", "after_1_failure", "after_2_failures"),
-               "reviewer": ("default", "risk")}
+               "reviewer": ("default", "risk", "recheck")}
 V5_MATRIX_ROWS = ("light", "standard", "complex", "floor")
 
 

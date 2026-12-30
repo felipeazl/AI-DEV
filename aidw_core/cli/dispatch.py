@@ -225,7 +225,9 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
     p_rt.add_argument("--demand", help="demand folder or demand id (reads the plan's risks and saves routes.json)")
     p_rt.add_argument("--delivery", help="delivery id in the plan, e.g. E1")
     p_rt.add_argument("--failures", type=int, default=0, help="times this delivery failed or came back (coder)")
-    p_rt.add_argument("--risk", help="comma-separated: contract, migration, sql_write, concurrency, auth (reviewer)")
+    p_rt.add_argument("--round", type=int, default=1, help="review round (reviewer); from 2 on, --risk is about the fixes")
+    p_rt.add_argument("--risk", help="comma-separated: contract, migration, sql_write, concurrency, auth, complex "
+                      "(reviewer)")
     p_rt.add_argument("--host", help="override detected host (t3-code, claude-code)")
     p_rt.add_argument("--chat-provider", help="override detected chat provider (claude | codex)")
     p_rt.add_argument("--capabilities", help="path to a capabilities JSON (e.g. T3 orchestrator_capabilities)")

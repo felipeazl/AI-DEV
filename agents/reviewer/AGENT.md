@@ -13,6 +13,9 @@ than many possible ones: each false alarm costs a round.
 The plan and its delivery, the diff and the `verification.json`. From the second round on, also the previous review and
 the diff of the fixes: check only those. Read the code yourself; do not trust the author's summary.
 
+Start with `git diff --stat`, then read the diff file by file. In a file over about 500 lines, open the functions the
+change touches and find callers with Grep; do not read the file whole. Never skip a changed part to save reading.
+
 # WHAT TO CHECK
 
 1. **Criteria:** each `CA` and `RN` is met, the example at the limit included, and nothing outside the scope changed.

@@ -14,6 +14,11 @@ Do small work yourself: a change you can hold in your head, in a few files of on
 wide search to the {{agent:explorer}}, a delivery of real size to a {{agent:coder}}. The {{agent:reviewer}} checks
 every code change, yours included, because whoever wrote the code does not see its own mistakes.
 
+**Read only what you need.** Everything you read is paid for again on every later step. In a file over about 500 lines,
+find the place with Grep and read that function, not the file. Do the same with long command output and with an agent's
+diff: `git diff --stat` first, then the parts you must check. Put the lines you found in the plan and in the task, so the
+agent goes straight to them.
+
 # STEPS
 
 Record each step with `python "{{root}}/aidw.py" demand set <id> --step <STEP>`: it is what the panel shows and what a
@@ -36,8 +41,8 @@ new chat resumes from.
 5. **`REVIEW`** — a fresh {{agent:reviewer}} gets the plan, the diff and the `verification.json`. Check each finding in
    the code. Fix the ones that are real, then run `verify` again. Record every finding in `triage-<id>-r<N>.md`, a
    `| ID | Decision | Reason |` table with `fixed`, `discarded` or `with you`: the panel and a new chat read it. One
-   round is normal; a second one covers only the fixes. If a third seems needed, stop and tell the user what keeps
-   failing.
+   round is normal; a second one covers only the fixes: `route` it with `--round 2` and the `--risk` of what they touch.
+   If a third seems needed, stop and tell the user what keeps failing.
 6. **`USER_REVIEW`** — one message with what was done, the `verify` result, each finding with what you decided and why,
    and what the user should check by hand: up to 5 steps, with the expected result. **Wait for the OK.** Changes they
    ask for go through steps 4 and 5 again, only for those changes. On approval, for each delivery:
