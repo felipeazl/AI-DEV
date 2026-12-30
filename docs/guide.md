@@ -24,10 +24,10 @@ to `IMPLEMENT`, without a new plan. Questions have one step, `ANSWER`.
 |---|---|---|
 | explorer | Haiku, `medium` | never: ask smaller questions |
 | coder | Sonnet, `medium` | one failure → Sonnet `high`; two → Opus `medium` |
-| reviewer | Sonnet, `medium` | risky delivery → Opus `medium`, first round only |
+| reviewer | Sonnet, `high`; from the second round on, `medium` | risky delivery → Opus `medium`, first round only |
 
 A delivery is risky when its plan names `contract`, `migration`, `sql_write`, `concurrency` or `auth`. From the second
-round on, the reviewer goes back to Sonnet, unless the fixes touch authentication, data writes, a migration, any database
+round on, the reviewer runs on Sonnet `medium`, unless the fixes touch authentication, data writes, a migration, any database
 script or very complex code. You can always ask for another model: "use Opus for this one". The chat uses the model you
 picked in Claude Code.
 

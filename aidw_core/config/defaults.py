@@ -148,7 +148,7 @@ DEFAULT_AGENTS: dict[str, dict] = {
     "orchestrator": {"enabled": True, "tier": "top", "effort": "medium", "skills": ["prepare-worktree"]},
     "explorer": {"enabled": True, "tier": "fast", "effort": "medium", "skills": ["database-safe"]},
     "coder": {"enabled": True, "tier": "mid", "effort": "medium", "skills": []},
-    "reviewer": {"enabled": True, "tier": "mid", "effort": "medium", "skills": []},
+    "reviewer": {"enabled": True, "tier": "mid", "effort": "high", "skills": []},
 }
 
 SLUG_RE = re.compile(r"^[a-z][a-z0-9-]*$")

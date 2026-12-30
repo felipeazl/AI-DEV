@@ -24,10 +24,10 @@ para `IMPLEMENT`, sem plano novo. Perguntas têm uma etapa só, `ANSWER`.
 |---|---|---|
 | explorer | Haiku, `medium` | nunca: faça perguntas menores |
 | coder | Sonnet, `medium` | uma falha → Sonnet `high`; duas → Opus `medium` |
-| reviewer | Sonnet, `medium` | entrega de risco → Opus `medium`, só na primeira rodada |
+| reviewer | Sonnet, `high`; da segunda rodada em diante, `medium` | entrega de risco → Opus `medium`, só na primeira rodada |
 
 Uma entrega é de risco quando o plano cita `contract`, `migration`, `sql_write`, `concurrency` ou `auth`. Da segunda
-rodada em diante, o reviewer volta ao Sonnet, a não ser que as correções mexam em autenticação, gravação de dados,
+rodada em diante, o reviewer roda no Sonnet `medium`, a não ser que as correções mexam em autenticação, gravação de dados,
 migração, qualquer script de banco ou código muito complexo. Você sempre pode pedir outro modelo: "use o Opus
 nesta". O chat usa o modelo que você escolheu no Claude Code.
 
