@@ -84,7 +84,9 @@ notes = ["O que todo agente precisa saber ao mexer neste sistema."]
 ```
 
 `<repo>` vira o worktree da demanda. O `aidw.py verify` roda `build`, `test` e `verify`: cada um precisa terminar sozinho,
-sair com 0 só quando passou e nunca tocar em produção.
+sair com 0 só quando passou e nunca tocar em produção. Eles só têm comandos: uma observação como "sem testes
+automatizados" vai em `notes`. Um comando com outra parte a preencher, como `<projeto>`, não é executado: o `verify` o
+lista para ser rodado à mão, e ele não bloqueia o commit.
 
 ### O que cada agente recebe
 
