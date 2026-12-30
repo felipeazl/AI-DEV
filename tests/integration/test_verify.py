@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from support.apply_support import WorktreeSupport, git, load_aidw, make_sandbox
+
+
+class VerifyTest(WorktreeSupport, unittest.TestCase):
+    """`aidw.py verify <demand>` records the result for the current content; the commit guard requires it."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(prefix="aidw-test-", ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        self.root = make_sandbox(self.tmp, "claude", "native", "exemplo")  # full: `apply` renders
+        self.repo = self.make_repo(self.tmp)
+
+    def add_commands(self, **commands: str) -> None:
+        self.add_system(self.root, self.repo)
+        with open(self.root / "contexts" / "exemplo" / "context.toml", "a", encoding="utf-8") as f:
+            f.write("".join(f"{kind} = {json.dumps(command)}\n" for kind, command in commands.items()))
+
+    def worktree(self) -> Path:
+        code, wt = self.aidw_json(self.root, "worktree", "create", "--repo", str(self.repo), "--demand", "us-1",
+                                  "--json")
+        self.assertEqual(code, 0, wt)
+        return Path(wt["path"])
+
+    def commit_answer(self, path: Path) -> str:
+        return self.guard(self.root, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(path),
+                                      "tool_input": {"command": "git commit -m x"}})
+
+    def test_tree_id_follows_the_content_not_the_index(self) -> None:
+        tree_id = load_aidw(self.root).guard_module().tree_id
+        repo = self.repo
+        (repo / "app.txt").write_text("v2\n", encoding="utf-8")
+        (repo / "new.txt").write_text("new\n", encoding="utf-8")
+        index = (repo / ".git" / "index").read_bytes()
+        edited = tree_id(repo)
+        self.assertEqual((repo / ".git" / "index").read_bytes(), index, "the user's index is not touched")
+        git(repo, "add", "-A")
+        self.assertEqual(tree_id(repo), edited)
+        git(repo, "commit", "-q", "-m", "change")
+        self.assertEqual(tree_id(repo), edited)
+        self.assertEqual(git(repo, "rev-parse", "HEAD^{tree}"), edited)
+        (repo / "node_modules" / "lib" / "index.js").write_text("// ignored\n", encoding="utf-8")
+        self.assertEqual(tree_id(repo), edited, "ignored files do not count")
+        (repo / "app.txt").write_text("v3\n", encoding="utf-8")
+        self.assertNotEqual(tree_id(repo), edited)
+
+    def test_pass_allows_the_commit_until_the_next_edit(self) -> None:
+        self.add_commands(build="echo built '<repo>'", test="echo password=hunter2secret")
+        path = self.worktree()
+        (path / "app.txt").write_text("v2\n", encoding="utf-8")
+        self.assertIn("verify us-1", self.commit_answer(path), "no proof yet")
+
+        code, data = self.aidw_json(self.root, "verify", "us-1", "--json")
+        self.assertEqual(code, 0, data)
+        folder = self.root / "contexts" / "exemplo" / "demandas" / "us-1"
+        self.assertEqual(json.loads((folder / "verification.json").read_text(encoding="utf-8")), data)
+        [w] = data["worktrees"]
+        self.assertEqual((data["ok"], w["result"], [c["kind"] for c in w["commands"]]),
+                         (True, "passed", ["build", "test"]))
+        self.assertIn(str(path), Path(w["commands"][0]["log"]).read_text(encoding="utf-8"))
+        self.assertNotIn("hunter2secret", json.dumps(data) + Path(w["commands"][1]["log"]).read_text(encoding="utf-8"))
+
+        self.assertEqual(self.commit_answer(path), "")
+        git(path, "add", "-A")
+        self.assertEqual(self.commit_answer(path), "")
+        (path / "app.txt").write_text("v3\n", encoding="utf-8")
+        self.assertIn("verify us-1", self.commit_answer(path), "edited after the proof")
+
+        config = self.root / "aidw.config.toml"
+        config.write_text(config.read_text(encoding="utf-8") + "\n[verify]\ncommit_gate = false\n", encoding="utf-8")
+        code, out = self.aidw_json(self.root, "apply")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.commit_answer(path), "", "gate turned off")
+
+    def test_failure_timeout_and_changed_content(self) -> None:
+        self.add_commands(build="echo broken; exit 3", test="echo never")
+        path = self.worktree()
+        code, out = self.aidw_json(self.root, "verify", "us-1")
+        self.assertEqual(code, 1, out)
+        self.assertIn("broken", out)
+        data = json.loads((self.root / "contexts" / "exemplo" / "demandas" / "us-1" / "verification.json")
+                          .read_text(encoding="utf-8"))
+        [w] = data["worktrees"]
+        self.assertEqual((data["ok"], w["result"], [c["exit_code"] for c in w["commands"]]), (False, "failed", [3]))
+        self.assertIn("verify us-1", self.commit_answer(path))
+
+        toml = self.root / "contexts" / "exemplo" / "context.toml"
+        original = toml.read_text(encoding="utf-8")
+        toml.write_text(original.replace('"echo broken; exit 3"', '"sleep 30"'), encoding="utf-8")
+        code, data = self.aidw_json(self.root, "verify", "us-1", "--timeout", "1", "--json")
+        self.assertEqual(code, 1, data)
+        self.assertIn("timed out", data["worktrees"][0]["reason"])
+
+        toml.write_text(original.replace('"echo broken; exit 3"', '"echo x >> app.txt"'), encoding="utf-8")
+        code, data = self.aidw_json(self.root, "verify", "us-1", "--json")
+        self.assertEqual((code, data["worktrees"][0]["changed_during_run"]), (1, True), data)
+
+    def test_without_commands_nothing_blocks(self) -> None:
+        self.add_commands()
+        path = self.worktree()
+        code, data = self.aidw_json(self.root, "verify", "us-1", "--json")
+        self.assertEqual((code, data["ok"], data["worktrees"][0]["result"]), (0, True, "unverified"), data)
+        self.assertEqual(self.commit_answer(path), "")
+        code, _ = self.aidw_json(self.root, "verify", "us-2", "--json")
+        self.assertEqual(code, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

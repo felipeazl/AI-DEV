@@ -58,7 +58,8 @@ def load_config() -> dict | None:
     cfg = load_toml(CONFIG_FILE)
     base = default_config()
     for section in ("provider", "delegation", "execution", "routing", "models", "workspace", "worktree", "mcp",
-                    "context", "ui", "policies", "review"):
+                    "context", "ui", "policies", "review",
+                    "verify"):
         base[section].update(cfg.get(section, {}))
     base["ui"]["language"] = str(base["ui"].get("language") or DEFAULT_LANGUAGE).strip() or DEFAULT_LANGUAGE
     base["execution"]["profile"] = str(base["execution"].get("profile") or "").strip() or DEFAULT_EXECUTION_PROFILE

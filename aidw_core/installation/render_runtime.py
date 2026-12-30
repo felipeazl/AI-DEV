@@ -174,6 +174,8 @@ def runtime_data(cfg: dict, b: dict) -> dict:
                                                          ctx, servers)} if role in b["agents"] else {})}
                    for role, a in resolved.items()},
         "mcp": list(servers),
+        # read by the guard; written only when turned off (absent = on)
+        **({} if cfg.get("verify", {}).get("commit_gate", True) else {"commit_gate": False}),
         # for the Claude mods (delegation locks): the base agents and the route-based validation
         "variants": variant_cells(resolved),
         "route_mode": True,

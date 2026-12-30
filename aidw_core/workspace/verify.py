@@ -1,0 +1,145 @@
+"""`aidw.py verify <demand>`: runs the build, test and verify commands of the systems in the demand's worktrees and
+records the result for the exact content of the files (verification.json), which the commit guard requires."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+
+from aidw_core.config.context_data import load_context
+from aidw_core.config.defaults import DEMAND_RE
+from aidw_core.config.paths import IS_WINDOWS
+from aidw_core.infra.filesystem import norm_path, write_json_atomic
+from aidw_core.infra.process import kill_tree
+from aidw_core.infra.redact import redact
+from aidw_core.infra.report import Report
+from aidw_core.workspace.demands import demand_path, guard_module
+from aidw_core.workspace.registry import load_registry
+from aidw_core.workspace.worktree_layout import wt_folder
+
+TAIL_LINES = 40
+
+
+def shell_command(command: str) -> list[str] | None:
+    """The command line for the platform's shell; None when there is no shell."""
+    if IS_WINDOWS:
+        exe = shutil.which("pwsh") or shutil.which("powershell")
+        return [exe, "-NoProfile", "-NonInteractive", "-Command", command] if exe else None
+    exe = shutil.which("bash") or shutil.which("sh")
+    return [exe, "-c", command] if exe else None
+
+
+def run_command(command: str, cwd: str, log: Path, timeout: int) -> tuple[int | None, float, str]:
+    """(exit code, seconds, reason of a failure that has no exit code). The output goes to `log`, without secrets."""
+    start = time.monotonic()
+    argv = shell_command(command)
+    code, reason = None, ""
+    with tempfile.TemporaryFile() as raw:  # the unredacted output never stays on disk
+        if argv is None:
+            reason = "no shell found (PowerShell on Windows, bash or sh elsewhere)"
+        else:
+            try:
+                proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=raw, stderr=subprocess.STDOUT,
+                                        start_new_session=os.name != "nt")
+                try:
+                    code = proc.wait(timeout)
+                except subprocess.TimeoutExpired:
+                    kill_tree(proc)
+                    reason = f"timed out after {timeout} s"
+                except BaseException:  # Ctrl+C does not reach the new session: end the command too
+                    kill_tree(proc)
+                    raise
+            except OSError as error:
+                reason = f"could not start: {error}"
+        raw.seek(0)
+        text = raw.read().decode("utf-8", errors="replace").replace("\r\n", "\n")
+    if reason:
+        text += f"\n{reason}\n"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text(redact(text)[0], encoding="utf-8", newline="\n")
+    return code, round(time.monotonic() - start, 1), reason
+
+
+def verify_worktree(ctx: dict | None, entry: dict, folder: Path, timeout: int, tree_id) -> dict:
+    path = str(Path(entry["path"]))
+    result = {"repo": entry["repo"], "path": entry["path"], "tree": None, "result": "failed", "reason": "",
+              "commands": []}
+    if not os.path.isdir(path):
+        result["reason"] = "the worktree folder does not exist"
+        return result
+    systems = {key: s for key, s in (ctx or {}).get("systems", {}).items()
+               if norm_path(entry["repo"]) in {norm_path(r) for r in s.get("repos", [])}}
+    planned = [(key, kind, s[kind]) for key, s in systems.items() for kind in guard_module().VERIFY_KINDS
+               if str(s.get(kind) or "").strip()]
+    before = tree_id(path)
+    if not planned:
+        result.update(tree=before, result="unverified",
+                      reason="no system of the context has this repository" if not systems else
+                             f"system {', '.join(systems)} has no build, test or verify command")
+        return result
+    failed: dict[str, str] = {}  # system -> reason: its remaining commands are skipped
+    for key, kind, command in planned:
+        if key in failed:
+            continue
+        command = command.replace("<repo>", path)
+        name = "-".join([wt_folder(entry), *([key] if len(systems) > 1 else []), kind])
+        log = folder / "verify" / f"{name}.log"
+        code, seconds, reason = run_command(command, path, log, timeout)
+        result["commands"].append({"kind": kind, "command": redact(command)[0], "exit_code": code,
+                                   "duration_s": seconds, "log": log.as_posix()})
+        if code != 0:
+            failed[key] = f"{kind}: {reason or f'exit code {code}'}"
+    result["tree"] = tree_id(path)
+    reasons = list(failed.values())
+    if result["tree"] != before:
+        result["changed_during_run"] = True
+        reasons.append("the commands changed files of the worktree: run verify again")
+    result.update(result="failed" if reasons else "passed", reason="; ".join(reasons))
+    return result
+
+
+def print_result(data: dict, file: Path) -> None:
+    for w in data["worktrees"]:
+        name = Path(w["path"]).name
+        for c in w["commands"]:
+            ok = c["exit_code"] == 0
+            print(f"{'passed' if ok else 'failed'}  {name}  {c['kind']}  {c['duration_s']}s")
+            if not ok:
+                lines = Path(c["log"]).read_text(encoding="utf-8").rstrip().splitlines()
+                print("\n".join(lines[-TAIL_LINES:]))
+                print(f"log: {c['log']}")
+        if w["reason"]:
+            print(f"{w['result']}  {name}: {w['reason']}")
+    print(f"verification {'ok' if data['ok'] else 'failed'}: {file.as_posix()}")
+
+
+def verify_command(cfg: dict, args: argparse.Namespace) -> int:
+    """Exit code 0: no worktree failed; 1: some failed; 2: nothing to verify."""
+    ctx = load_context(cfg, Report(quiet=True))
+    demand = args.demand.strip().lower()
+    mine = ctx["name"] if ctx else None
+    entries = [e for e in load_registry()["worktrees"]
+               if e["demand"] == demand and e.get("status") == "active" and e.get("context", mine) == mine]
+    if not DEMAND_RE.match(demand) or not entries:
+        error = f"demand {demand!r} has no active worktree: nothing to verify"
+        print(json.dumps({"ok": False, "error": error}, ensure_ascii=False) if args.json else error)
+        return 2
+    folder = demand_path(ctx, demand).parent
+    tree_id = guard_module().tree_id  # the same identity the commit guard compares
+    worktrees = [verify_worktree(ctx, e, folder, args.timeout, tree_id) for e in entries]
+    data = {"at": datetime.now().isoformat(timespec="seconds"),
+            "ok": not any(w["result"] == "failed" for w in worktrees), "worktrees": worktrees}
+    file = folder / "verification.json"
+    write_json_atomic(file, data)
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    else:
+        print_result(data, file)
+    return 0 if data["ok"] else 1

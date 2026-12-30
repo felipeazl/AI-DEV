@@ -18,6 +18,11 @@ project_dirs = []
 # triage-<id>-r<N>.md (`Decided by: auto`) and listed in USER_REVIEW for the user to reverse.
 auto_triage = "off"
 
+[verify]
+# A `git commit` in a demand's worktree needs a passing `python aidw.py verify <demand>` of the current content, when
+# the system has build/test/verify commands. false turns this off. Takes effect after `python aidw.py apply`.
+commit_gate = true
+
 # Optional: override the model family ruler when a provider ships a new family (`aidw.py models` warns about it).
 # [models.codex]
 # top = "sol"

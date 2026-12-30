@@ -12,7 +12,7 @@ from aidw_core.config.defaults import DEFAULT_AGENTS, DEFAULT_EXECUTION_PROFILE,
 
 USER_KEYS = ("ui.language", "workspace.project_dirs", "execution.profile", "execution.providers",
              "agents.<role>.name")
-ADVANCED_SECTIONS = ("provider", "delegation", "worktree", "mcp", "policies", "review")
+ADVANCED_SECTIONS = ("provider", "delegation", "worktree", "mcp", "policies", "review", "verify")
 AGENT_ADVANCED_KEYS = ("enabled", "model", "effort", "skills", "preload")
 
 
@@ -99,13 +99,14 @@ def agent_config_lines(cfg: dict) -> list[str]:
 
 
 def advanced_config_lines(cfg: dict) -> list[str]:
-    """The sections that differ from the defaults (provider, delegation, worktree, mcp, policies, review) as TOML lines;
+    """The sections that differ from the defaults (provider, delegation, worktree, mcp, policies, review,
+    verify) as TOML lines;
     [] for a default config."""
     base = default_config(cfg["provider"]["name"])
     out: list[str] = []
     if cfg["provider"]["name"] != "claude":
         out += ["", "[provider]", f"name = {toml_value(cfg['provider']['name'])}"]
-    for section in ("delegation", "worktree", "mcp", "policies", "review"):
+    for section in ("delegation", "worktree", "mcp", "policies", "review", "verify"):
         diff = {k: v for k, v in cfg.get(section, {}).items() if base[section].get(k) != v}
         if diff:
             out += ["", f"[{section}]", *[f"{k} = {toml_value(v)}" for k, v in diff.items()]]

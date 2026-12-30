@@ -170,6 +170,11 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
                         help=f"days without a `demand set` after which an unfinished demand is idle (default {stale_days})")
     for d in dm.choices.values():
         d.add_argument("--json", action="store_true", help="JSON output")
+    p_vf = sub.add_parser("verify", help="runs build, test and verify of the demand's worktrees and records the "
+                          "result for the current content (a commit needs it)")
+    p_vf.add_argument("demand", help="demand id, e.g. us-1234")
+    p_vf.add_argument("--timeout", type=int, default=1800, help="maximum seconds per command (default 1800)")
+    p_vf.add_argument("--json", action="store_true", help="JSON output")
     p_ss = sub.add_parser("session", help="binds this session to orchestrator mode and to the demand: bind, unbind")
     ss = p_ss.add_subparsers(dest="ss_action", required=True)
     s_bind = ss.add_parser("bind", help="registers the session in orchestrator mode (and the demand it drives)")
@@ -340,7 +345,7 @@ def build_parser(*, providers, execution_providers, demand_status, stale_days, s
 
 
 CONTEXT_COMMANDS = ("worktree", "t3", "demand", "session", "kb", "project", "route", "guard", "delegate", "record",
-                    "status", "open")  # commands that work on a demand: their context is chosen per call (`select_context`)
+                    "status", "open", "verify")  # commands that work on a demand: their context is chosen per call (`select_context`)
 
 
 def leaf_parsers(parser):
@@ -384,6 +389,7 @@ from aidw_core.routing.commands import host_command, models_command, route_comma
 from aidw_core.installation.setup import ask_context, installed_providers, wizard
 from aidw_core.cli.status import open_command, status_command
 from aidw_core.workspace.t3 import t3_command
+from aidw_core.workspace.verify import verify_command
 from aidw_core.workspace.worktrees import project_detect, worktree_command
 
 
@@ -713,6 +719,8 @@ def dispatch(args):
         return demand_command(cfg, args)
     if command == "session":
         return session_command(cfg, args)
+    if command == "verify":
+        return verify_command(cfg, args)
     if command == "context":
         return context_command(cfg, catalog, args)
     if command == "kb":

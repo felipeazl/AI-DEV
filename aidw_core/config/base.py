@@ -44,6 +44,7 @@ def default_config(provider: str = "claude") -> dict:
         "ui": {"language": DEFAULT_LANGUAGE},
         "policies": {"deny": list(DEFAULT_DENY), "ask": []},
         "review": {"auto_triage": "off"},
+        "verify": {"commit_gate": True},
         "agents": json.loads(json.dumps({role: {k: v for k, v in a.items() if k != "tier"}
                                          for role, a in DEFAULT_AGENTS.items()})),
     }
@@ -59,6 +60,12 @@ def check_review(cfg: dict, rep: Report) -> None:
     if value not in AUTO_TRIAGE_MODES:
         rep.error(f"aidw.config.toml: [review] auto_triage = {value!r} is unknown "
                   f"(use one of: {', '.join(AUTO_TRIAGE_MODES)})")
+
+
+def check_verify(cfg: dict, rep: Report) -> None:
+    value = cfg.get("verify", {}).get("commit_gate", True)
+    if not isinstance(value, bool):
+        rep.error(f"aidw.config.toml: [verify] commit_gate = {value!r} must be true or false")
 
 
 def check_execution(cfg: dict, rep: Report) -> None:
