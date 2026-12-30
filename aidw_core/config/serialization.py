@@ -7,12 +7,12 @@ from datetime import date
 
 from aidw_core.config.base import default_config, ui_language
 from aidw_core.config.catalog import load_catalog, tier_model
-from aidw_core.config.defaults import DEFAULT_AGENTS, DEFAULT_EXECUTION_PROFILE, GENERATED_MARK
+from aidw_core.config.defaults import DEFAULT_AGENTS, GENERATED_MARK
 
 
-USER_KEYS = ("ui.language", "workspace.project_dirs", "execution.profile", "execution.providers",
+USER_KEYS = ("ui.language", "workspace.project_dirs", "execution.providers",
              "agents.<role>.name")
-ADVANCED_SECTIONS = ("provider", "delegation", "worktree", "mcp", "policies", "review")
+ADVANCED_SECTIONS = ("provider", "delegation", "worktree", "mcp", "policies", "verify")
 AGENT_ADVANCED_KEYS = ("enabled", "model", "effort", "skills", "preload")
 
 
@@ -50,9 +50,7 @@ def render_config(cfg: dict) -> str:
         f"project_dirs = {toml_value(cfg['workspace']['project_dirs'])}",
         "",
         "[execution]",
-        "# profile: native | work | personal | custom (docs/configuration.md). Used by `aidw.py route`.",
-        "# providers: the ones this machine may use (claude, codex, gemini; [] = the chat's).",
-        f"profile = {toml_value(ex.get('profile') or DEFAULT_EXECUTION_PROFILE)}",
+        "# providers: the ones this machine may use (claude; [] = the chat's). T3 Code: `aidw.py providers`.",
         f"providers = {toml_value(list(ex.get('providers') or []))}",
     ]
     advanced = advanced_config_lines(cfg)
@@ -99,18 +97,16 @@ def agent_config_lines(cfg: dict) -> list[str]:
 
 
 def advanced_config_lines(cfg: dict) -> list[str]:
-    """The sections that differ from the defaults (provider, delegation, worktree, mcp, policies, review) as TOML lines;
+    """The sections that differ from the defaults (provider, delegation, worktree, mcp, policies, verify) as TOML lines;
     [] for a default config."""
     base = default_config(cfg["provider"]["name"])
     out: list[str] = []
     if cfg["provider"]["name"] != "claude":
         out += ["", "[provider]", f"name = {toml_value(cfg['provider']['name'])}"]
-    for section in ("delegation", "worktree", "mcp", "policies", "review"):
+    for section in ("delegation", "worktree", "mcp", "policies", "verify"):
         diff = {k: v for k, v in cfg.get(section, {}).items() if base[section].get(k) != v}
         if diff:
             out += ["", f"[{section}]", *[f"{k} = {toml_value(v)}" for k, v in diff.items()]]
-    if cfg.get("routing"):
-        out += ["", "[routing]", *[f"{k} = {toml_value(v)}" for k, v in cfg["routing"].items()]]
     for prov, over in (cfg.get("models") or {}).items():
         if isinstance(over, dict) and over:
             out += ["", f"[models.{prov}]", *[f"{k} = {toml_value(v)}" for k, v in over.items()]]

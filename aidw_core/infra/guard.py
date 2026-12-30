@@ -24,6 +24,7 @@ def worktree_fingerprint(worktree: Path) -> dict:
     stat_p = git_proc(wt, "diff", "--stat")
     status_lines = [ln for ln in status_p.stdout.splitlines() if ln.strip()]
     h = hashlib.sha256()
+    h.update(git_proc(wt, "rev-parse", "HEAD").stdout.encode())  # a commit leaves status and diff clean
     h.update(status_p.stdout.encode("utf-8", errors="replace"))
     h.update(b"\x00DIFF\x00")
     h.update(diff_p.stdout.encode("utf-8", errors="replace"))

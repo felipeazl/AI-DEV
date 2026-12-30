@@ -1,30 +1,24 @@
 import { atom, read, update } from 'claude-code'
 import type { BuiltinToolResults, EngineInterface, Register, SessionContextUsage, SessionRateLimit, Timer, TurnUsage } from 'claude-code'
 
-import type { Pending, ProviderFunction, ProviderInfo, ProviderUsage, ReviewFilter, RunningAgent, Snapshot, TokenUsage } from '../types'
+import type { Pending, ReviewFilter, RunningAgent, Snapshot, TokenUsage } from '../types'
 import {
   IDLE_MIN,
   IDLE_MS,
-  LIVE_ANY,
-  LIVE_FILE,
   agentSpec,
   demandSetId,
-  hoverUsageFrom,
   labelFor,
   parseDelegation,
-  parseLive,
-  parseProviders,
   parseState,
 } from './aidw'
 import type { AgentDef } from './aidw'
 import type { DemandFile, ExternalStep } from './artifacts'
-import { agentOf, checkDelegation } from './guards'
+import { bareName, checkDelegation } from './guards'
 import { parseUiLanguage, setLang, t } from './i18n'
-import { DIR_NAME } from './names'
 import type { RouteDecision, Runtime } from './guards'
 import { redact, redactValue } from './secrets'
 import { buildSnapshot, stateNote, wanted } from './snapshot'
-import { Band, Panel, Providers, pendingCount, tabHasData, viewFor, viewTitle, visibleTabs } from './views'
+import { Band, Panel, pendingCount, tabHasData, viewFor, viewTitle, visibleTabs } from './views'
 import type { Actions, BandNav, UI, View } from './views'
 
 // Session state (what the screen reads lives in $.state; a module reload does not lose it).
@@ -33,22 +27,13 @@ import type { Actions, BandNav, UI, View } from './views'
 const active = atom({ plugin: 'aidw-mods', key: 'active' } as const, false)
 const snap = atom({ plugin: 'aidw-mods', key: 'snap' } as const, null)
 const running = atom({ plugin: 'aidw-mods', key: 'running' } as const, [])
-// CLI workers (OpenCode) at work: the clock reads their live files, whichever chat started them.
-const workers = atom({ plugin: 'aidw-mods', key: 'workers' } as const, [])
 // Background subagents: the metric arrives on their turn.complete, by agentId. It lives in the state, not in a
 // module variable, because the agent often outlives a `/reload-plugins` or an `aidw.py install`.
 const background = atom({ plugin: 'aidw-mods', key: 'background' } as const, {})
 const hidden = atom({ plugin: 'aidw-mods', key: 'hidden' } as const, false)
 const tabs = atom({ plugin: 'aidw-mods', key: 'tabs' } as const, {})
 const tick = atom({ plugin: 'aidw-mods', key: 'tick' } as const, 0)
-const reviewRound = atom({ plugin: 'aidw-mods', key: 'reviewRound' } as const, 0)
 const usage = atom({ plugin: 'aidw-mods', key: 'usage' } as const, null)
-const providers = atom({ plugin: 'aidw-mods', key: 'providers' } as const, null)
-const providersFunctions = atom({ plugin: 'aidw-mods', key: 'providersFunctions' } as const, [])
-const providersUsage = atom({ plugin: 'aidw-mods', key: 'providersUsage' } as const, null)
-const providersBusy = atom({ plugin: 'aidw-mods', key: 'providersBusy' } as const, {})
-const providersUpdating = atom({ plugin: 'aidw-mods', key: 'providersUpdating' } as const, {})
-const providersErrors = atom({ plugin: 'aidw-mods', key: 'providersErrors' } as const, {})
 // The largest context seen since your last message: with the live strip, `usage` already shows the context after
 // compaction when the message arrives; the drop is measured against this peak (2026-11-04).
 const contextPeak = atom({ plugin: 'aidw-mods', key: 'contextPeak' } as const, 0)
@@ -61,9 +46,7 @@ const expanded = atom({ plugin: 'aidw-mods', key: 'expanded' } as const, {})
 
 // One pane per panel (panel v4), opened by the strip button or the command, never by itself.
 const COMPACTED_FROM = 40_000
-const PANE: Record<View, string> = { general: 'aidw-general', metrics: 'aidw-metrics', decide: 'aidw-decide', providers: 'aidw-providers' }
-// Steps at which a test adjustment may be applied (or should already be gone).
-const MARK_STEPS = new Set(['TEST', 'TEST_ADJUST', 'MANUAL_TEST', 'PR', 'REVIEW', 'FINAL_REVIEW'])
+const PANE: Record<View, string> = { general: 'aidw-general', metrics: 'aidw-metrics', decide: 'aidw-decide' }
 const CODE_FILE = /\.(cs|ts|tsx|js|jsx|mjs|vue|py|java|kt|go|rs|cpp|c|h|vb|sql|xaml|cshtml|razor|html|scss|css)$/i
 const USER_ORIGINS = new Set(['composer', 'bridge', 'sdk'])
 
@@ -193,23 +176,17 @@ async function specOf($: EngineInterface, variant: string, override?: { model?: 
   return agentSpec(variant, agents, override)
 }
 
-/** The level table, defaults and enabled agents, for the delegation locks. */
+/** The agents of runtime.json, for the delegation locks; null without it (the locks stay off). */
 async function loadRuntime($: EngineInterface): Promise<Runtime | null> {
-  const r = await runtimeJson($)
-  // without `variants` (a runtime.json from before flow v3), the lock is off until the next `aidw.py apply`
-  const variants = r.variants as Runtime['variants'] | undefined
-  if (!variants) return null
-  const on = Object.entries((r.agents ?? {}) as Record<string, { name: string; enabled: boolean; model?: string; effort?: string }>)
-    .filter(([role, a]) => a.enabled && role !== 'orchestrator')
-  const agents = on.map(([, a]) => a.name)
-  const roles = Object.fromEntries(on.map(([role, a]) => [a.name, role]))
-  const defaults = Object.fromEntries(on.map(([, a]) => [a.name, { model: a.model, effort: a.effort }]))
-  return { variants, agents, roles, defaults, routeMode: r.route_mode === true }
+  const agents = (await runtimeJson($)).agents as Record<string, { name: string; enabled: boolean; model?: string; effort?: string }> | undefined
+  if (!agents) return null
+  return Object.fromEntries(Object.entries(agents)
+    .filter(([role]) => role !== 'orchestrator')
+    .map(([role, a]) => [a.name, { role, enabled: a.enabled, model: a.model, effort: a.effort }]))
 }
 
-/** Latest `aidw.py route` decision for `role` in `<demand>/routes.json`, or null when missing. */
+/** `active[<role>]` of `<demand>/routes.json` (`aidw.py route`), or null when missing. */
 async function loadDemandRoute($: EngineInterface, demand: string, role: string): Promise<RouteDecision | null> {
-  if (!demand || !role) return null
   try {
     const data = JSON.parse(await $.fs.read(`${norm(demand)}/routes.json`)) as { active?: Record<string, RouteDecision> }
     return data.active?.[role] ?? null
@@ -222,7 +199,7 @@ async function loadDemandRoute($: EngineInterface, demand: string, role: string)
 // the demand when something changed, even outside the tools (you in the editor, another chat, a script).
 let seen: { dir: string; sig: string } | null = null
 const signature = (entries: readonly { name: string; kind: string; size: number; mtimeMs: number }[]) =>
-  entries.filter(f => f.kind === 'file' && !LIVE_ANY.test(f.name)).map(f => `${f.name}:${f.size}:${f.mtimeMs}`).sort().join('|')
+  entries.filter(f => f.kind === 'file').map(f => `${f.name}:${f.size}:${f.mtimeMs}`).sort().join('|')
 
 /** Re-reads the demand when a folder file changed since the last refresh (the clock, every WATCH_MS). */
 async function watchDemand($: EngineInterface): Promise<void> {
@@ -230,296 +207,7 @@ async function watchDemand($: EngineInterface): Promise<void> {
   const dir = (await read($, snap))?.dir
   if (!dir) return
   const entries = await $.fs.list(dir).catch(() => null)
-  if (entries) await watchWorkers($, dir, entries)
   if (entries && !(seen?.dir === dir && seen.sig === signature(entries))) await refresh($, dir)
-}
-
-/** The CLI workers' cards, from the live files; a file that vanished or stopped beating takes its card away. */
-async function watchWorkers($: EngineInterface, dir: string, entries: readonly { name: string; kind: string }[]): Promise<void> {
-  const files = entries.filter(f => f.kind === 'file' && LIVE_FILE.test(f.name))
-  if (!files.length) {
-    if ((await read($, workers)).length) await update($, workers, () => [])
-    return
-  }
-  const now = await $.clock.now()
-  const live: RunningAgent[] = []
-  for (const f of files) {
-    const text = await $.fs.read(`${dir}/${f.name}`).catch(() => '')
-    const card = parseLive(f.name, text, now, s => redact(s).text)
-    if (card) live.push(card)
-  }
-  live.sort((a, b) => a.since - b.since)
-  if (JSON.stringify(live) !== JSON.stringify(await read($, workers))) await update($, workers, () => live)
-}
-
-const PROVIDERS_LIST_MS = 5_000
-const PROVIDERS_USAGE_MS = 5 * 60_000
-// More than two beats of the 5 s clock: one late beat must not stop the refresh of an open panel.
-const PROVIDERS_OPEN_MS = 12_000
-let providersPaneAt = -Infinity
-let providersAt = -Infinity
-let providersUsageAt = -Infinity
-let providersVersion = 0
-let providersFetch: Promise<void> | null = null
-let providersKick: Timer | null = null
-let quotaRunning = false
-let quotaAgain = false
-const providerLock = new Set<string>()
-const updateLock = new Set<string>()
-
-const stripUsage = (list: ProviderInfo[]) => list.map(({ usage: _, ...rest }) => rest)
-
-/** Stores a providers answer (list and functions) and bumps the version so older answers do not overwrite it. */
-async function storeProviders(
-  $: EngineInterface,
-  parsed: { providers: ProviderInfo[]; functions: ProviderFunction[] },
-): Promise<void> {
-  const next = stripUsage(parsed.providers)
-  providersVersion += 1
-  if (JSON.stringify(next) !== JSON.stringify(await read($, providers))) await update($, providers, () => next)
-  if (JSON.stringify(parsed.functions) !== JSON.stringify(await read($, providersFunctions))) {
-    await update($, providersFunctions, () => parsed.functions)
-  }
-}
-
-/** Re-reads the provider list (`providers --json`); concurrent callers share the same call. */
-async function readProviders($: EngineInterface): Promise<void> {
-  if (!providersFetch) {
-    providersFetch = (async () => {
-      const version = providersVersion
-      providersAt = await $.clock.now()
-      const ran = await $.process.run([python, `${root}/aidw.py`, 'providers', '--json'], { cwd: root, timeoutMs: 60_000 }).catch(() => null)
-      if (!ran) return
-      const parsed = parseProviders(ran.stdout)
-      if (!parsed || version !== providersVersion) return
-      await storeProviders($, parsed)
-    })().finally(() => { providersFetch = null })
-  }
-  return providersFetch
-}
-
-/** Asks for the quotas (`providers --usage --json`) without awaiting; never two at the same time. */
-function requestProviderUsage($: EngineInterface, now: number, force = false): void {
-  if (!force && now - providersUsageAt < PROVIDERS_USAGE_MS) return
-  providersUsageAt = now
-  void runProviderUsage($)
-}
-
-async function runProviderUsage($: EngineInterface): Promise<void> {
-  if (quotaRunning) {
-    quotaAgain = true
-    return
-  }
-  quotaRunning = true
-  const version = providersVersion
-  try {
-    const ran = await $.process.run([python, `${root}/aidw.py`, 'providers', '--usage', '--json'], { cwd: root, timeoutMs: 60_000 }).catch(() => null)
-    if (!ran) return
-    const parsed = parseProviders(ran.stdout)
-    if (!parsed) return
-    const next: Record<string, ProviderUsage> = {}
-    for (const p of parsed.providers) if (p.usage) next[p.name] = p.usage
-    if (JSON.stringify(next) !== JSON.stringify(await read($, providersUsage))) await update($, providersUsage, () => next)
-    // the answer carries the same list and functions: merge them so another chat's change shows up (unless something changed meanwhile)
-    if (version === providersVersion) {
-      const current = await read($, providers)
-      const fresh = new Map(parsed.providers.map(p => [p.name, p]))
-      let merged: ProviderInfo[]
-      if (current) {
-        merged = current.map(p => (fresh.has(p.name) ? stripUsage([fresh.get(p.name)!])[0]! : p))
-        for (const p of parsed.providers) if (!current.some(c => c.name === p.name)) merged.push(stripUsage([p])[0]!)
-      } else {
-        merged = stripUsage(parsed.providers)
-      }
-      let changed = false
-      if (parsed.providers.length && JSON.stringify(merged) !== JSON.stringify(current)) {
-        await update($, providers, () => merged)
-        changed = true
-      }
-      if (version === providersVersion && JSON.stringify(parsed.functions) !== JSON.stringify(await read($, providersFunctions))) {
-        await update($, providersFunctions, () => parsed.functions)
-        changed = true
-      }
-      if (changed) providersVersion += 1
-    }
-  } finally {
-    quotaRunning = false
-    if (quotaAgain) {
-      quotaAgain = false
-      void runProviderUsage($)
-    }
-  }
-}
-
-/** The provider list and quotas: list every 5 s while the panel draws; quotas every 5 min (and for the hover while on). */
-async function watchProviders($: EngineInterface): Promise<void> {
-  const now = await $.clock.now()
-  const open = now - providersPaneAt <= PROVIDERS_OPEN_MS
-  if (open) {
-    await update($, tick, n => n + 1)
-    if (now - providersAt >= PROVIDERS_LIST_MS) void readProviders($)
-  }
-  if (now - providersUsageAt >= PROVIDERS_USAGE_MS && (open || (await read($, active)))) requestProviderUsage($, now)
-}
-
-/** Runs a provider command with the shared lock, busy state, error, version and quota rules. */
-async function runProviderAction(
-  $: EngineInterface,
-  key: string,
-  args: string[],
-  onSuccess?: (before: ProviderInfo[] | null, parsed: { providers: ProviderInfo[]; functions: ProviderFunction[] }) => Promise<void> | void,
-): Promise<void> {
-  if (providerLock.size) return
-  providerLock.add(key)
-  await update($, providersBusy, m => ({ ...m, [key]: true }))
-  await update($, providersErrors, m => {
-    if (!(key in m)) return m
-    const rest = { ...m }
-    delete rest[key]
-    return rest
-  })
-  try {
-    const before = await read($, providers)
-    const ran = await $.process.run(
-      [python, `${root}/aidw.py`, 'providers', ...args, '--json'],
-      { cwd: root, timeoutMs: 60_000 },
-    ).catch(() => null)
-    const parsed = ran ? parseProviders(ran.stdout) : null
-    const failure = !ran || !parsed
-      ? t('providers.actionFailed')
-      : (ran.exitCode !== 0 || parsed.error ? (parsed.error || t('providers.actionFailed')) : '')
-    if (failure) {
-      const message = redact(failure).text
-      await update($, providersErrors, m => ({ ...m, [key]: message }))
-      return
-    }
-    if (parsed && parsed.providers.length) {
-      await storeProviders($, parsed)
-      providersAt = await $.clock.now()
-      await onSuccess?.(before, parsed)
-    }
-  } finally {
-    providerLock.delete(key)
-    await update($, providersBusy, m => {
-      if (!(key in m)) return m
-      const rest = { ...m }
-      delete rest[key]
-      return rest
-    })
-  }
-}
-
-/** Turns a provider on or off without going through the chat; one provider action at a time. */
-async function toggleProvider($: EngineInterface, name: string, enable: boolean): Promise<void> {
-  await runProviderAction($, name, [enable ? 'on' : 'off', name], async () => {
-    if (enable) {
-      requestProviderUsage($, await $.clock.now(), true)
-      return
-    }
-    await update($, providersUsage, map => {
-      if (!map || !(name in map)) return map
-      const rest = { ...map }
-      delete rest[name]
-      return rest
-    })
-  })
-}
-
-/** Routes a function to a provider; a provider turned on along the way gets its quotas asked. */
-async function assignProvider($: EngineInterface, name: string, provider: string): Promise<void> {
-  const current = (await read($, providersFunctions)).find(f => f.name === name)
-  if (current && current.provider === provider) return
-  await runProviderAction($, `function:${name}`, ['assign', name, provider], async (before, parsed) => {
-    const wasOn = new Set((before ?? []).filter(p => p.active && p.state === 'on').map(p => p.name))
-    const turnedOn = parsed.providers.some(p => p.active && p.state === 'on' && !wasOn.has(p.name))
-    if (turnedOn) requestProviderUsage($, await $.clock.now(), true)
-  })
-}
-
-/** Chooses the model family of a function on its effective provider; the same lock and error rules as assign. */
-async function assignModel($: EngineInterface, name: string, model: string): Promise<void> {
-  const current = (await read($, providersFunctions)).find(f => f.name === name)
-  if (!current || current.provider === 'none') return
-  if ((current.model ?? 'auto') === model) return
-  await runProviderAction($, `function:${name}`, ['model', name, model, '--provider', current.provider])
-}
-
-// The host caps `$.process.run` at ten minutes (`ProcessRunInit`); 11 min is rejected before it runs.
-const UPDATES_RUN_TIMEOUT_MS = 10 * 60_000
-const UPDATES_CHECK_TIMEOUT_MS = 120_000
-
-/** Marks one provider update (or `check`) busy and clears it afterwards. */
-async function setUpdating($: EngineInterface, key: string, on: boolean): Promise<void> {
-  await update($, providersUpdating, map => {
-    if (on) return { ...map, [key]: true }
-    if (!(key in map)) return map
-    const rest = { ...map }
-    delete rest[key]
-    return rest
-  })
-}
-
-/** Runs an update for one provider; it does not use the provider lock, so the rest of the panel stays usable. */
-async function updateProvider($: EngineInterface, name: string): Promise<void> {
-  if (updateLock.has(name)) return
-  updateLock.add(name)
-  await setUpdating($, name, true)
-  try {
-    await $.process.run(
-      [python, `${root}/aidw.py`, 'updates', 'run', '--provider', name, '--json'],
-      { cwd: root, timeoutMs: UPDATES_RUN_TIMEOUT_MS },
-    ).catch(() => null)
-    providersAt = -Infinity
-    await readProviders($)
-  } finally {
-    updateLock.delete(name)
-    await setUpdating($, name, false)
-  }
-}
-
-/** Checks every provider for updates and re-reads the provider list. */
-async function checkUpdates($: EngineInterface): Promise<void> {
-  if (updateLock.has('check')) return
-  updateLock.add('check')
-  await setUpdating($, 'check', true)
-  try {
-    await $.process.run(
-      [python, `${root}/aidw.py`, 'updates', 'check', '--json'],
-      { cwd: root, timeoutMs: UPDATES_CHECK_TIMEOUT_MS },
-    ).catch(() => null)
-    providersAt = -Infinity
-    await readProviders($)
-  } finally {
-    updateLock.delete('check')
-    await setUpdating($, 'check', false)
-  }
-}
-
-/** The refresh button of the Providers panel: clears the errors, re-reads the list and asks for the quotas. */
-async function refreshProvidersPanel($: EngineInterface): Promise<void> {
-  await update($, providersErrors, () => ({}))
-  const now = await $.clock.now()
-  providersAt = -Infinity
-  await readProviders($)
-  requestProviderUsage($, now, true)
-}
-
-/** The draw itself cannot write state: the reads it sees due run in the next clock event (minimum interval). */
-function kickProviders($: EngineInterface): void {
-  if (providersKick) return
-  providersKick = $.clock.after(0, () => {
-    providersKick = null
-    void (async () => {
-      const now = await $.clock.now()
-      if (providersAt < 0 || now - providersAt >= PROVIDERS_LIST_MS) await readProviders($)
-      if (now - providersUsageAt >= PROVIDERS_USAGE_MS) requestProviderUsage($, now)
-    })()
-  })
-}
-
-/** Every agent at work: Claude's subagents and the CLI workers. */
-async function atWork($: EngineInterface): Promise<RunningAgent[]> {
-  return [...(await read($, running)), ...(await read($, workers))]
 }
 
 /** The 5 s clock: with a demand, re-reads it when a folder file changed; off or without one, re-reads the registry (a `session bind` or `demand set` mid-turn). */
@@ -547,19 +235,16 @@ async function refresh($: EngineInterface, dir?: string): Promise<void> {
   }
   const entries = await $.fs.list(target).catch(() => [])
   seen = { dir: target, sig: signature(entries) }
-  await watchWorkers($, target, entries)
   const files = entries.filter(f => f.kind === 'file').map(f => f.name)
   const texts: Record<string, string> = {}
   for (const f of wanted(files)) texts[f] = await $.fs.read(`${target}/${f}`).catch(() => '')
   const r = await runtimeJson($)
   const externalSteps = Array.isArray(r.external_steps) ? (r.external_steps as ExternalStep[]) : []
   const next = buildSnapshot({ dir: target, demand, files, texts, externalSteps })
-  if (next.kind === 'development' && MARK_STEPS.has(next.step)) next.testMarks = await testMarks($, next)
   const before = await read($, snap)
   await update($, snap, () => next)
   if (before?.id !== next.id) {
     await update($, tabs, () => ({}))
-    await update($, reviewRound, () => next.round)
     await update($, reviewFile, () => '')
     await update($, decisionTab, () => '')
   }
@@ -587,29 +272,6 @@ async function stateAfterCompaction($: EngineInterface): Promise<string[]> {
   await refresh($)
   const s = await read($, snap)
   return s ? [stateNote(s)] : []
-}
-
-// The marks git grep runs at most once per MARKS_TTL per demand and step; a delegation that ends redoes it.
-const MARKS_TTL = 30_000
-let marksCache: { key: string; at: number; value: Record<string, number> } | null = null
-
-/** The AIDW-TESTE marks of each worktree: test adjustments that still have to go before the PR commit. */
-async function testMarks($: EngineInterface, s: Snapshot): Promise<Record<string, number>> {
-  const key = `${s.dir}|${s.step}`
-  const now = await $.clock.now()
-  if (marksCache && marksCache.key === key && now - marksCache.at < MARKS_TTL) return marksCache.value
-  const out: Record<string, number> = {}
-  for (const repo of s.repos) {
-    const ran = await $.process
-      .run(['git', '-C', repo.path, 'grep', '-c', '-I', '-F', '--untracked', 'AIDW-TESTE'], { timeoutMs: 15_000 })
-      .catch(() => null)
-    if (!ran) continue
-    out[repo.name] = ran.exitCode === 0
-      ? ran.stdout.split('\n').reduce((n, line) => n + Number(/:(\d+)$/.exec(line.trim())?.[1] ?? 0), 0)
-      : 0
-  }
-  marksCache = { key, at: now, value: out }
-  return out
 }
 
 /** The demand of the session folder: the first path segment that is a demand of the active context. */
@@ -663,34 +325,23 @@ async function panelOn($: EngineInterface): Promise<boolean> {
 
 /** Opens a panel; returns the reason when it did not fit in the window. */
 async function openPanel($: EngineInterface, view: View): Promise<string | null> {
-  if (view === 'providers') {
-    // the panel is of the machine: every opening reads the list and refreshes the quotas
-    providersAt = -Infinity
-    await update($, tick, n => n + 1)
-  }
   const s = await read($, snap)
   const opened = await $.ui.open({ id: PANE[view], title: `AiDW · ${viewTitle(view, s?.kind ?? 'development')}` })
-  if (view === 'providers' && opened.isPlaced) {
-    const now = await $.clock.now()
-    void readProviders($)
-    if (!quotaRunning) requestProviderUsage($, now, true) // the first draw may have asked already
-  }
   return opened.isPlaced ? null : (opened.reason ?? t('msg.noRoom'))
 }
 
-/** `/panel [tab]`, `/metrics`, `/providers`, `/review-tests`: opens the panel (and the requested tab) and says what happened. */
+/** `/panel [tab]`, `/metrics`, `/review-tests`: opens the panel (and the requested tab) and says what happened. */
 async function openFromCommand($: EngineInterface, arg: string): Promise<{ text: string }> {
   await loadLanguage($)
   if (!(await panelOn($))) return { text: t('msg.panelOff') }
   const s = await read($, snap)
   const { view, tab } = viewFor(s?.kind ?? 'development', arg.trim().toLowerCase())
-  if (view !== 'providers' && !s) return { text: t('msg.noDemand') }
+  if (!s) return { text: t('msg.noDemand') }
   if (tab) await update($, tabs, x => ({ ...x, [view]: tab }))
   const missing = await openPanel($, view)
-  if (view === 'providers' && !missing) await readProviders($)
-  const title = viewTitle(view, s?.kind ?? 'development')
+  const title = viewTitle(view, s.kind)
   if (missing) return { text: t('msg.panelNoRoom', { why: missing }) }
-  return { text: view === 'providers' ? t('msg.panelOpenedMachine', { view: title }) : t('msg.panelOpened', { view: title, id: s?.id ?? '' }) }
+  return { text: t('msg.panelOpened', { view: title, id: s.id }) }
 }
 
 /** `aidw.py demand set <id> --step X`: the step changed (or the demand is another one). */
@@ -724,7 +375,6 @@ async function record(
   ]
   try {
     const ran = await $.process.run(argv, { cwd: root, timeoutMs: 60_000 })
-    marksCache = null
     await refresh($, p.demand)
     // the last JSON line of the output: a warning printed before it does not break the record (2026-11-04)
     const line = ran.stdout.split(/\r?\n/).reverse().find(l => l.trimStart().startsWith('{'))
@@ -845,9 +495,9 @@ async function kbNotes($: EngineInterface): Promise<{ name: string; folder: stri
   const r = await runtimeJson($)
   if (!r.context) return (kbCache = [])
   const ctx = `${root}/contexts/${String(r.context ?? '')}`
-  // the knowledge folder: `knowledge/` (new) or `conhecimento/` (old)
-  let base = `${ctx}/${DIR_NAME.knowledge[0]}`
-  for (const name of DIR_NAME.knowledge) {
+  // the knowledge folder: `knowledge/` or `conhecimento/` (the name `context create` gives it)
+  let base = `${ctx}/knowledge`
+  for (const name of ['knowledge', 'conhecimento']) {
     if (await $.fs.exists(`${ctx}/${name}`).catch(() => false)) {
       base = `${ctx}/${name}`
       break
@@ -891,7 +541,7 @@ async function codeRead($: EngineInterface, path: string): Promise<string | null
 
 /** Moves the panel clock while an agent is running. */
 async function tickRunning($: EngineInterface): Promise<void> {
-  if ((await atWork($)).length) await update($, tick, n => n + 1)
+  if ((await read($, running)).length) await update($, tick, n => n + 1)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -899,17 +549,6 @@ async function tickRunning($: EngineInterface): Promise<void> {
 export const register: Register = (on, options) => {
   root = norm(String(options.aidwRoot ?? 'C:/AiDW'))
   python = String(options.python ?? 'python')
-  providersPaneAt = -Infinity
-  providersAt = -Infinity
-  providersUsageAt = -Infinity
-  providersVersion = 0
-  providersFetch = null
-  providersKick?.cancel()
-  providersKick = null
-  quotaRunning = false
-  quotaAgain = false
-  providerLock.clear()
-  updateLock.clear()
 
   on('session.start', async ($, e, next) => {
     await loadLanguage($, true)
@@ -921,7 +560,6 @@ export const register: Register = (on, options) => {
         ? [
             { name: 'panel', description: t('cmd.panel'), argumentHint: t('cmd.panelArg') },
             { name: 'metrics', description: t('cmd.metrics') },
-            { name: 'providers', description: t('cmd.providers') },
             { name: 'review-tests', description: t('cmd.reviewTests') },
           ]
         : []),
@@ -934,7 +572,6 @@ export const register: Register = (on, options) => {
     $.clock.every(5_000, () => {
       void tickRunning($)
       void watchSession($)
-      void watchProviders($)
     })
     return next(e)
   })
@@ -963,7 +600,6 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: 'panel' }, ($, e) => openFromCommand($, e.args))
   on('command.run', { command: 'metrics' }, $ => openFromCommand($, 'metrics'))
-  on('command.run', { command: 'providers' }, $ => openFromCommand($, 'providers'))
   on('command.run', { command: 'review-tests' }, $ => openFromCommand($, 'decide'))
 
   // Delegation locks and metric recording.
@@ -977,8 +613,7 @@ export const register: Register = (on, options) => {
       const rt = await loadRuntime($)
       if (rt) {
         const subType = e.subagent_type ?? 'general-purpose'
-        const ag = agentOf(subType, rt)
-        const role = ag ? rt.roles[ag] : ''
+        const role = rt[bareName(subType)]?.role
         if (d?.demand && role) route = await loadDemandRoute($, d.demand, role)
         const why = checkDelegation({
           subagentType: subType,
@@ -1158,9 +793,9 @@ export const register: Register = (on, options) => {
           ...(s?.repos.length ? { diff: () => void $.command.run({ command: 'aidw:aidw', args: 'diff' }).catch(() => undefined) } : {}),
         }
       : undefined
-    return Band(ui, s, await atWork($), await read($, usage), await $.clock.now(), nav,
+    return Band(ui, s, await read($, running), await read($, usage), await $.clock.now(), nav,
       { columns: e.props.bodyColumns ?? 0, rows: e.props.maxRows ?? 0 },
-      hoverUsageFrom(await read($, providers), await read($, providersUsage)), await contextName($))
+      await contextName($))
   })
 
   for (const view of Object.keys(PANE) as View[]) on('ui.render', { component: 'Pane', requestId: PANE[view] }, async ($, e) => {
@@ -1169,39 +804,6 @@ export const register: Register = (on, options) => {
     if (!(await panelOn($))) {
       const { Text } = ui
       return <Text dimColor>{t('msg.paneOff')}</Text>
-    }
-    if (view === 'providers') {
-      await read($, tick)
-      const now = await $.clock.now()
-      // the panel has no close event: the last draw marks it open; the clock re-reads while it is fresh
-      providersPaneAt = now
-      if (providersAt < 0 || now - providersAt >= PROVIDERS_LIST_MS || now - providersUsageAt >= PROVIDERS_USAGE_MS) kickProviders($)
-      const act: Actions = {
-        tab: () => undefined,
-        refresh: () => void refreshProvidersPanel($),
-        reviewFile: () => undefined,
-        decisionTab: () => undefined,
-        toggleFilter: () => undefined,
-        toggleFilters: () => undefined,
-        expand: () => undefined,
-        toggleProvider: (name, enable) => void toggleProvider($, name, enable),
-        assignProvider: (name, provider) => void assignProvider($, name, provider),
-        assignModel: (name, model) => void assignModel($, name, model),
-        updateProvider: name => void updateProvider($, name),
-        checkUpdates: () => void checkUpdates($),
-      }
-      return Providers(ui, {
-        providers: await read($, providers),
-        functions: await read($, providersFunctions),
-        usage: await read($, providersUsage),
-        claude: await read($, usage),
-        busy: await read($, providersBusy),
-        updating: await read($, providersUpdating),
-        errors: await read($, providersErrors),
-        now,
-        surface: e.surface,
-        columns: e.props.bodyColumns,
-      }, act)
     }
     const s = await read($, snap)
     if (!s) {
@@ -1219,18 +821,13 @@ export const register: Register = (on, options) => {
       toggleFilter: (kind, value) => void update($, reviewFilter, f => ({ ...f, [kind]: toggle(f[kind], value) })),
       toggleFilters: () => void update($, reviewFilter, f => ({ ...f, open: !f.open })),
       expand: key => void update($, expanded, x => ({ ...x, [key]: !x[key] })),
-      toggleProvider: (name, enable) => void toggleProvider($, name, enable),
-      assignProvider: () => undefined,
-      assignModel: () => undefined,
-      updateProvider: () => undefined,
-      checkUpdates: () => undefined,
     }
     return Panel(
       ui,
       {
         view,
         snap: s,
-        running: await atWork($),
+        running: await read($, running),
         now: await $.clock.now(),
         tab: (await read($, tabs))[view] ?? '',
         usage: await read($, usage),

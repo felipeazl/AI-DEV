@@ -6,13 +6,14 @@ import os
 from pathlib import Path
 
 from aidw_core.config.base import load_toml
+from aidw_core.config.defaults import REMOVED_ROLES
 from aidw_core.config.paths import (
-    CLAUDE_AGENTS_JSON, CONTEXT_RULES_DIR, CONTEXTS_DIR, GEN_AGENTS_DIR, NO_CONTEXT, POLICIES_DIR, ROOT, SKILLS_DIR,
+    CONTEXTS_DIR, POLICIES_DIR, ROOT, SKILLS_DIR,
 )
 from aidw_core.infra.report import Report, rel, win
 
 
-SYSTEMS_BY_ROLE = {"explorer": "full", "planner": "full", "coder": "full"}
+SYSTEMS_BY_ROLE = {"explorer": "full", "coder": "full"}
 
 
 def list_contexts() -> list[str]:
@@ -54,6 +55,11 @@ def load_context(cfg: dict, rep: Report) -> dict | None:
     ctx["name"] = name
     ctx["dir"] = path.parent
     ctx.setdefault("description", name)
+    if old := sorted(set(ctx.get("workflows") or {}) - {"external_steps"}):
+        rep.warn(f"context {ctx['name']}: [workflows] {', '.join(old)} are no longer used and are ignored")
+    for role in [r for r in ctx.get("agents", {}) if r in REMOVED_ROLES]:
+        rep.warn(f"context {name}: [agents.{role}] is for a removed role and is ignored")
+        del ctx["agents"][role]
     for agent, spec in ctx.get("agents", {}).items():
         for inc in spec.get("include", []):
             if not (ctx["dir"] / inc).is_file():
@@ -167,21 +173,6 @@ def environment_lines(ctx: dict | None) -> list[str]:
     return lines
 
 
-def worker_file(ctx: dict | None, path: str, fallback: Path) -> Path:
-    """A CLI worker's input in the package of the demand's context; `fallback` is the default context's, written where
-    there are no packages (another main provider)."""
-    file = CONTEXT_RULES_DIR / ((ctx or {}).get("name") or NO_CONTEXT) / path
-    return file if file.is_file() else fallback
-
-
-def agent_definition(ctx: dict | None, name: str) -> Path:
-    return worker_file(ctx, f"workers/{name}.md", GEN_AGENTS_DIR / f"{name}.md")
-
-
-def claude_agents_file(ctx: dict | None) -> Path:
-    return worker_file(ctx, "claude-agents.json", CLAUDE_AGENTS_JSON)
-
-
 def context_missing(cfg: dict) -> bool:
     name = cfg["context"]["active"]
     return bool(name) and not (CONTEXTS_DIR / name / "context.toml").exists()
@@ -209,11 +200,6 @@ def required_folders(cfg: dict, ctx: dict | None) -> list[tuple[Path, str]]:
     """Folders AiDW needs and that setup creates when missing."""
     return [(CONTEXTS_DIR, "work contexts"), (state_dir(ctx), "demand state"),
             (worktree_root(cfg), "demand worktrees")]
-
-
-def code_dirs(cfg: dict, ctx: dict | None) -> list[str]:
-    """Where the agents touch code: the project folders and the root of the demands' worktrees."""
-    return list(dict.fromkeys([*project_dirs(cfg, ctx), worktree_root(cfg).as_posix()]))
 
 
 def project_dirs(cfg: dict, ctx: dict | None) -> list[str]:

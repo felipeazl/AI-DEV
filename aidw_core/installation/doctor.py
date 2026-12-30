@@ -13,20 +13,13 @@ import contextlib
 from pathlib import Path
 
 from aidw_core.config.agents import resolve
-from aidw_core.config.base import context_language, execution_providers, language_label, ui_language
-from aidw_core.config.catalog import codex_available_models
+from aidw_core.config.base import context_language, language_label, ui_language
 from aidw_core.config.context_data import (
     available_skills, load_context, project_dirs, required_folders, state_dir, worktree_root,
 )
 from aidw_core.config.store import config_hints
 from aidw_core.config.context import context_code_check, privacy_check, upstream_check
 from aidw_core.installation.install_claude import check_global_install
-from aidw_core.installation.install_codex import check_codex_install
-from aidw_core.installation.install_gemini import check_gemini_install
-from aidw_core.installation.install_manifest import load_manifest
-from aidw_core.installation.provider_state import (
-    WORKER_PROVIDERS, active_providers, check_ready, read_state,
-)
 from aidw_core.config.paths import (
     IS_WINDOWS,
     RUNTIME_FILE,
@@ -63,21 +56,16 @@ def env_defined(name: str) -> bool:
 
 
 def list_mcp_servers(provider: str) -> dict[str, str] | None:
-    """{name: status} from `claude mcp list` / `codex mcp list`; None if the CLI fails."""
+    """{name: status} from `claude mcp list`; None if the CLI fails."""
     out = run([provider, "mcp", "list"])
     if out is None:
         return None
     servers = {}
     for line in out.splitlines():
         line = line.strip()
-        if provider == "claude":
-            m = re.match(r"^(.+?): (.+) - (.+)$", line)
-            if m:
-                servers[m.group(1)] = m.group(3)
-        else:
-            m = re.match(r"^([\w.-]+)\s+(.*)$", line)
-            if m and m.group(1).lower() not in ("name", "no"):
-                servers[m.group(1)] = m.group(2)
+        m = re.match(r"^(.+?): (.+) - (.+)$", line)
+        if m:
+            servers[m.group(1)] = m.group(3)
     return servers
 
 
@@ -93,27 +81,21 @@ def check_mcp(cfg: dict, ctx: dict | None, rep: Report) -> None:
     if servers is None:
         rep.warn(f"could not run `{provider} mcp list`; MCPs not checked")
         return
-    if provider == "claude":
-        for key, s in project.items():
-            status = servers.get(key)
-            if status is None:
-                rep.warn(f"MCP {key} does not show up in `claude mcp list` — `python aidw.py install --mcp` "
-                         "registers it (user scope)")
-            elif "connected" in status.lower():
-                rep.ok(f"MCP {key} connected")
-            elif s.get("auth") == "oauth":
-                rep.warn(f"MCP {key} needs authentication: in Claude Code, /mcp → {key} → Authenticate")
-            else:
-                rep.warn(f"MCP {key} with status {status!r}")
-    else:
-        for key, s in project.items():
-            extra = " (OAuth: `codex mcp login " + key + "`)" if s.get("auth") == "oauth" else ""
-            rep.info(f"MCP {key}: register it in Codex (`codex mcp add`) for the agents to use it{extra}")
+    for key, s in project.items():
+        status = servers.get(key)
+        if status is None:
+            rep.warn(f"MCP {key} does not show up in `claude mcp list` — `python aidw.py install --mcp` "
+                     "registers it (user scope)")
+        elif "connected" in status.lower():
+            rep.ok(f"MCP {key} connected")
+        elif s.get("auth") == "oauth":
+            rep.warn(f"MCP {key} needs authentication: in Claude Code, /mcp → {key} → Authenticate")
+        else:
+            rep.warn(f"MCP {key} with status {status!r}")
     hints = ctx.get("mcp", {}) if ctx else {}
     for name in required:
         if name not in servers:
-            hint = hints.get(name, {}).get("add" if provider == "claude" else "add_codex") or \
-                f"{provider} mcp add {name} -- <command>"
+            hint = hints.get(name, {}).get("add") or f"{provider} mcp add {name} -- <command>"
             rep.warn(f"MCP {name!r} not registered in {provider} (required by the context). Register it with:\n"
                      f"            {hint}")
         else:
@@ -129,78 +111,28 @@ def claude_login() -> bool | None:
         return None
 
 
-def codex_login() -> bool:
-    return "logged in" in (run(["codex", "login", "status"]) or "").lower()
-
-
-def check_provider(provider: str, cfg: dict, resolved: dict, rep: Report) -> None:
-    """A provider's CLI, version and login. The active one is mandatory; the other, optional (informational only)."""
-    active = cfg["provider"]["name"] == provider
-    heading(f"{PROVIDER_LABEL[provider]} — {'active provider' if active else 'optional'}")
+def check_provider(provider: str, resolved: dict, rep: Report) -> None:
+    """Claude Code's CLI, version and login."""
+    heading(PROVIDER_LABEL[provider])
     if not shutil.which(provider):
-        hint = INSTALL_HINTS[provider][platform_key()]
-        if active:
-            rep.error(f"CLI `{provider}` not found — it runs the orchestrator and the agents. "
-                      f"Install it with: {hint}")
-        else:
-            rep.info(f"`{provider}` not installed (optional). To install: {hint}")
+        rep.error(f"CLI `{provider}` not found — it runs the orchestrator and the agents. "
+                  f"Install it with: {INSTALL_HINTS[provider][platform_key()]}")
         return
     version = run([provider, "--version"]) or "?"
     rep.ok(f"{provider} {version.splitlines()[0]}")
-    logged = claude_login() if provider == "claude" else codex_login()
-    login_hint = "run `claude` and authenticate" if provider == "claude" else "run `codex login`"
+    logged = claude_login()
     if logged:
         rep.ok("logged in")
     elif logged is None:
         rep.info("could not confirm the login (`claude auth status`)")
     else:
-        (rep.warn if active else rep.info)(f"not logged in — {login_hint}")
-    if not active:
-        return
+        rep.warn("not logged in — run `claude` and authenticate")
     for a in resolved.values():
         need = a["model"].get("min_cli")
         if need and version_tuple(version) < version_tuple(need):
             rep.warn(f"{a['model']['name']} requires {provider} {need}+ (current {version.split()[0]}); "
                      f"run `{provider} update`")
             break
-    if provider != "codex":
-        return
-    available = codex_available_models()
-    for a in resolved.values():
-        if available and a["model"]["model_id"] not in available:
-            rep.warn(f"{a['name']}: {a['model']['model_id']} is not enabled for this account "
-                     f"(available: {', '.join(sorted(available))})")
-    if cfg["delegation"]["mode"] == "native":
-        features = run(["codex", "features", "list"]) or ""
-        if re.search(r"^multi_agent_v2\s", features, re.M):
-            rep.ok("multi_agent_v2 available (subagents with model and effort per spawn)")
-        else:
-            rep.error("this Codex version does not have multi_agent_v2 — update Codex or use "
-                      '[delegation] mode = "headless"')
-
-
-def check_worker_providers(ctx: dict | None, rep: Report) -> None:
-    """Active CLI providers in Claude Code: CLI in PATH and login, as ok/warn (never an error); off ones are skipped."""
-    heading("Providers")
-    active, error = read_state()
-    if error:
-        rep.warn(error)
-        return
-    names = active_providers(ctx)
-    if not names:
-        rep.info("no CLI provider turned on in Claude Code (see `python aidw.py providers`)")
-        return
-    for name in names:
-        meta = WORKER_PROVIDERS[name]
-        label, cli = meta["label"], meta["cli"]
-        reason = check_ready(name)
-        if not reason:
-            rep.ok(f"{label}: `{cli}` in PATH, logged in")
-        elif reason.startswith("not installed:"):
-            rep.warn(f"{label} is on in Claude Code, but {reason}")
-        else:
-            rep.ok(f"{label}: `{cli}` in PATH")
-            rep.warn(f"{label} is on in Claude Code: {reason}")
 
 
 def inside_git_repo(path: Path) -> bool:
@@ -260,7 +192,7 @@ def doctor(cfg: dict, catalog: dict) -> bool:
     b = build(cfg, catalog, Report(quiet=True))
     resolved = b["resolved"] if b else {}
     for provider in PROVIDERS:
-        check_provider(provider, cfg, resolved, rep)
+        check_provider(provider, resolved, rep)
 
     heading("Context")
     ctx = load_context(cfg, rep)
@@ -292,23 +224,15 @@ def doctor(cfg: dict, catalog: dict) -> bool:
     else:
         rep.info("no active work context")
 
-    check_worker_providers(ctx, rep)
-
     heading("MCP")
     check_mcp(cfg, ctx, rep)
     check_folders(cfg, ctx, rep)
 
-    if cfg["provider"]["name"] == "claude":
-        check_global_install(cfg, catalog, rep)
-    if shutil.which("codex") or load_manifest().get("codex"):
-        check_codex_install(rep, cfg, catalog)
-    if shutil.which("gemini") or load_manifest().get("gemini"):
-        check_gemini_install(rep, cfg, catalog)
+    check_global_install(cfg, catalog, rep)
 
     heading("Configuration and run-time state (.aidw)")
     h = host_info(cfg)
-    rep.info(f"host {h['host']} (provider {h['provider']}) · execution profile {cfg['execution']['profile']} · "
-             f"providers {', '.join(execution_providers(cfg))}")
+    rep.info(f"host {h['host']} (provider {h['provider']})")
     for hint in config_hints(catalog):
         rep.info(f"config: {hint}")
     pending = pending_apply(cfg, catalog)
@@ -343,8 +267,6 @@ INSTALL_HINTS = {
             "linux": "sudo apt install nodejs npm"},
     "claude": {"win": "irm https://claude.ai/install.ps1 | iex", "mac": "curl -fsSL https://claude.ai/install.sh | bash",
                "linux": "curl -fsSL https://claude.ai/install.sh | bash"},
-    "codex": {"win": "npm install -g @openai/codex", "mac": "npm install -g @openai/codex",
-              "linux": "npm install -g @openai/codex"},
 }
 
 
@@ -362,21 +284,16 @@ def install_tool(tool: str, default: bool) -> None:
 
 
 def ensure_tools(provider: str) -> None:
-    """Git, Node and both CLIs. The active provider is mandatory; the other is offered as optional."""
+    """Git, Node and Claude Code."""
     heading("Prerequisites")
     for tool in ("git", "npx", *PROVIDERS):
         if shutil.which(tool):
             print(f"  [ok]    {tool}")
-        elif tool not in PROVIDERS or tool == provider:
+        else:
             print(f"  [missing] {tool}")
             install_tool(tool, True)
-        else:
-            print(f"  [--]    {tool} not installed (optional: the other provider)")
-            install_tool(tool, False)
     if shutil.which("claude") and claude_login() is False:
         print("  [--]    Claude Code not logged in: run `claude` once and authenticate")
-    if shutil.which("codex") and not codex_login():
-        print("  [--]    Codex not logged in: run `codex login` (ChatGPT account)")
 
 
 def ensure_folders(cfg: dict) -> None:
@@ -399,7 +316,7 @@ def offer_mcp_registration(cfg: dict) -> None:
     for name in required:
         if name in servers:
             continue
-        hint = ctx.get("mcp", {}).get(name, {}).get("add" if provider == "claude" else "add_codex")
+        hint = ctx.get("mcp", {}).get(name, {}).get("add")
         if not hint:
             print(f"  [warn]  MCP {name!r} required by the context and without a registration command for {provider}")
             continue
@@ -418,12 +335,10 @@ def show(cfg: dict, catalog: dict) -> None:
             f"{cfg['delegation']['mode']} · context {ctx['name'] if ctx else 'none'}")
     print(f"  {'NAME':<16} {'DISPLAY':<16} {'ROLE':<13} {'MODEL':<26} {'EFFORT':<8} KIND")
     for role, a in resolved.items():
-        kind = "chat" if role == ORCHESTRATOR else (
-            "subagent" if cfg["delegation"]["mode"] == "native" else "headless")
+        kind = "chat" if role == ORCHESTRATOR else "subagent"
         status = "" if a["enabled"] else "  (disabled)"
         print(f"  {a['name']:<16} {a['display']:<16} {role:<13} {a['model']['model_id']:<26} "
               f"{a['effort'] or '—':<8} {kind}{status}")
-    print(f"\n  Execution profile: {cfg['execution']['profile']} · providers: {', '.join(execution_providers(cfg))}")
     print(f"  State: {state_dir(ctx).as_posix()}")
     inherited = bool(ctx) and not (ctx.get("language") or "").strip()
     print(f"  Language: UI {language_label(ui_language(cfg))}; demand artifacts "

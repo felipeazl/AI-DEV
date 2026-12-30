@@ -1,5 +1,5 @@
 ---
-roles: explorer, coder, qa, orchestrator
+roles: explorer, coder, orchestrator
 ---
 
 # Production policy

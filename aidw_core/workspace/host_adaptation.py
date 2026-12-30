@@ -21,7 +21,7 @@ def demand_workspace_plan(cfg: dict, demand: str, data: dict | None, demand_fold
     if not data or data.get("status") in CLOSED_STATUS:
         return None
     # Local import keeps this small helper independent from host detection at import time.
-    from aidw_core.routing.complexity import detect_host
+    from aidw_core.routing.host import detect_host
 
     host, provider = detect_host(cfg)
     entries = [e for e in load_registry().get("worktrees", [])

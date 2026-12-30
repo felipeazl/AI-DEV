@@ -24,8 +24,6 @@ from aidw_core.workspace.demands import demand_list
 from aidw_core.infra.filesystem import is_link, path_inside
 from aidw_core.workspace.git import git_out, git_proc
 from aidw_core.installation.install_claude import install
-from aidw_core.installation.install_codex import install_codex
-from aidw_core.installation.install_gemini import install_gemini
 from aidw_core.installation.install_t3 import install_t3
 from aidw_core.installation.t3_state import t3_present
 from aidw_core.installation.install_manifest import load_manifest
@@ -62,8 +60,7 @@ def create_context(name: str, description: str, required_mcp: list[str], require
     for server in required_mcp:
         mcp_blocks += ["", f"[mcp.{json.dumps(server)}]",
                        "# Commands shown by `doctor` when the MCP is not registered.",
-                       'add = ""        # Claude: claude mcp add --scope user <name> -- <command>',
-                       'add_codex = ""  # Codex:  codex mcp add <name> -- <command>']
+                       'add = ""        # Claude: claude mcp add --scope user <name> -- <command>']
     (d / "context.toml").write_text("\n".join([
         f"# Work context: {description}.",
         f"# {GENERATED_MARK} setup on {date.today().isoformat()}; edit freely and run "
@@ -429,10 +426,6 @@ def context_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
                     installed = True
                     if manifest.get("plugins"):
                         installed = install(new_cfg, catalog, dry=False, force=False, skip_cli=args.skip_cli)
-                    if manifest.get("codex"):
-                        installed = install_codex(new_cfg, catalog, dry=False, force=False) and installed
-                    if manifest.get("gemini"):
-                        installed = install_gemini(new_cfg, catalog, dry=False, force=False) and installed
                     if has_t3:
                         installed = install_t3(new_cfg, catalog, dry=False, force=False) and installed
             if not applied:  # the active context never stays pointing to an environment that was not generated

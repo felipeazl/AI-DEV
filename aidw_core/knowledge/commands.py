@@ -8,6 +8,7 @@ import argparse
 from pathlib import Path
 from datetime import date
 
+from aidw_core.config.defaults import step_name
 from aidw_core.config.context_data import load_context, state_dir
 from aidw_core.knowledge import provenance
 from aidw_core.knowledge.notes import (
@@ -158,7 +159,7 @@ CHECKLIST_CANDIDATE_RE = re.compile(r"^##\s+(?:Checklist candidate|Candidat[ao] 
 
 # The answered questions of a survey, a refinement or an explanation: the `**Answered on <dd/mm>**` group of its
 # open questions (survey-, refine-, explain-), one line each with the answer and who decided.
-ANSWERED_FILE_RE = re.compile(r"^(?:survey|refine|explain)-.*\.md$", re.I)
+ANSWERED_FILE_RE = re.compile(r"^(?:survey|refine|explain|answer|workitem)-.*\.md$", re.I)
 
 
 ANSWERED_GROUP_RE = re.compile(r"^\s*\*\*(?:Answered|Respondidas?)\b[^*]*\*\*\s*$", re.I)
@@ -182,16 +183,10 @@ def answered_questions(text: str) -> str:
 
 
 # Effort of a demand, for the calibration of the survey's rubric (`kb collect` → `/aidw:done`)
-EFFORT_DEV_START = {"EXPLORE", "PLAN", "IMPLEMENT"}       # the development starts at one of these
-
-
+EFFORT_DEV_START = {"UNDERSTAND", "PLAN", "IMPLEMENT"}   # the development starts at one of these
 EFFORT_PR = {"PR", "CODE_REVIEW"}                                  # the PR is open
-
-
 EFFORT_OUTSIDE = {"CODE_REVIEW", "QA_TEST", "UX_VALIDATION"}       # with the team, the QA or the UX
-
-
-EFFORT_NOT_DEV = {"UNDERSTAND", "ESTIMATE", "FINAL_REVIEW", "DONE", *EFFORT_OUTSIDE}
+EFFORT_NOT_DEV = {"UNDERSTAND", "ANSWER", "ESTIMATE", "FINAL_REVIEW", "DONE", *EFFORT_OUTSIDE}
 
 
 SURVEY_LABEL_RE = re.compile(r"survey|levantamento", re.I)
@@ -209,14 +204,15 @@ def demand_effort(folder: Path) -> dict | None:
         return None
     if not survey or not history:
         return None
-    steps = [h.get("step", "") for h in history]
-    # the development starts after the survey closed (DONE, or FINAL_REVIEW, before the first plan or implementation):
-    # an exploration of the survey's open questions does not count
-    after = max((i for i, s in enumerate(steps) if s == "ESTIMATE"), default=-1)
-    build = next((i for i in range(after + 1, len(steps)) if steps[i] in EFFORT_DEV_START - {"EXPLORE"}), None)
+    steps = [step_name(h.get("step"), history[:i]) or "" for i, h in enumerate(history)]
+    # the development starts after the survey closed (its answer, then DONE when it was closed): an exploration of
+    # the survey's open questions does not count
+    after = max((i for i, s in enumerate(steps) if s == "ANSWER"), default=-1)
+    build = next((i for i in range(after + 1, len(steps)) if steps[i] in ("PLAN", "IMPLEMENT")), None)
     if build is None:
         return None
-    closed = max((i for i in range(after, build) if steps[i] in ("DONE", "FINAL_REVIEW")), default=after)
+    closed = max((i for i in range(after, build) if steps[i] == "DONE" or history[i].get("step") == "FINAL_REVIEW"),
+                 default=after)
     start = next(i for i in range(closed + 1, build + 1) if steps[i] in EFFORT_DEV_START)
     pr = next((i for i in range(start, len(steps)) if steps[i] in EFFORT_PR), None)
     when = [str(h.get("at", "")) for h in history]
@@ -264,7 +260,7 @@ def demand_effort(folder: Path) -> dict | None:
         "orchestrator_hours_dev": round(orch / 3600, 1),
         "orchestrator_measured": measured,
         "review_rounds": steps[start:end + 1].count("REVIEW"),
-        "fix_rounds": steps[start:end + 1].count("CODER_FIX"),
+        "fix_rounds": max(steps[start:end + 1].count("IMPLEMENT") - 1, 0),
         "returns_after_pr": returns,
     }
 

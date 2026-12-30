@@ -5,7 +5,6 @@
 - `agents/<role>.md`: the context's part of the agent, delivered by the SubagentStart hook (`aidw_guard.py`).
 - `systems/<key>.md` and `systems.json`: one file per system; the hook adds only the ones of the demand.
 - `skills/`: the context's own skills, read by path.
-- `workers/` and `claude-agents.json`: whole definitions, for the CLI workers (`aidw.py delegate`).
 - `runtime.json`: read by the guard and the mods."""
 
 from __future__ import annotations
@@ -19,7 +18,6 @@ from aidw_core.config.context_data import list_contexts, load_context
 from aidw_core.config.defaults import ORCHESTRATOR
 from aidw_core.config.paths import CONTEXT_RULES_DIR, MODE_SOURCES, NO_CONTEXT, ROOT, SKILLS_DIR
 from aidw_core.infra.report import Report
-from aidw_core.installation.render_agents import claude_agent_entry
 from aidw_core.installation.render_sections import system_text
 from aidw_core.installation.render_skills import mode_file, skill_modes
 
@@ -78,9 +76,8 @@ def own_skills(b: dict) -> dict[str, Path]:
     return {n: d for n, d in b["skills"].items() if SKILLS_DIR not in d.parents}
 
 
-def context_rules(cfg: dict, plugin: str, b: dict, workers: dict, runtime: dict) -> dict[str, bytes]:
-    """{path inside the context's folder: content}. `b` is the build for the chat (namespaced) and `workers`, the one
-    for the CLI workers."""
+def context_rules(cfg: dict, plugin: str, b: dict, runtime: dict) -> dict[str, bytes]:
+    """{path inside the context's folder: content}. `b` is the build for the chat (namespaced)."""
     ctx = b["ctx"]
     folder = context_folder(ctx["name"] if ctx else None)
     files: dict[str, bytes] = {}
@@ -110,13 +107,6 @@ def context_rules(cfg: dict, plugin: str, b: dict, workers: dict, runtime: dict)
                 if f.suffix == ".md":
                     data = data.replace(b"{{root}}", ROOT.as_posix().encode("utf-8"))
                 files[f"skills/{name}/{f.relative_to(src).as_posix()}"] = data
-    resolved = workers["resolved"]
-    for role, g in workers["agents"].items():
-        put(f"workers/{resolved[role]['name']}.md", g["prompt"])
-    put("claude-agents.json", json.dumps(
-        {resolved[r]["name"]: claude_agent_entry(r, g["meta"], g["prompt"], ctx, workers["servers"],
-                                                 resolved[r]["preload"]) for r, g in workers["agents"].items()},
-        indent=2, ensure_ascii=False) + "\n")
     used = {n for r, a in b["resolved"].items() if a["enabled"] or r == ORCHESTRATOR for n in a["skills"]}
     modes = {n: {**m, "path": (folder / "skills" / n / "SKILL.md").as_posix()}
              for n, m in skill_modes({n: d for n, d in skills.items() if n in used}).items()}

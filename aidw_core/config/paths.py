@@ -17,22 +17,16 @@ ROUTING_FILE = ROOT / "orchestrator" / "config" / "routing.toml"
 
 ORCHESTRATOR_MD = ROOT / "orchestrator" / "ORCHESTRATOR.md"
 
-SURVEY_MD = ROOT / "orchestrator" / "SURVEY.md"  # the survey-only orchestrator (`/aidw survey`)
-
-# The modes of `/aidw <mode> <request>` (Codex: `$aidw`), in the order the router lists them. Once the mode is chosen,
-# the `aidw` skill reads its file of instructions (`modes/<mode>.md`, next to the skill), rendered from the source here:
-# the frontmatter has the title, the summary of the router table, the usage (`args`), the roles a lean mode delegates
-# to (`roles`; without it, the whole team and the workflows, as in `go`) and the references it includes whole
-# (`inline`); the text before the first heading is the intro. `fix` is `go` started on the short path (`base: go`).
-# `None`: written here (`pr-review` is `go` with the request `pr <...>`; `exit` and `diff` are not orchestrator modes).
+# The modes of `/aidw <mode> <request>`, in the order the router lists them (old names: `MODE_ALIASES`). Once the mode
+# is chosen, the `aidw` skill reads its file of instructions (`modes/<mode>.md`), rendered from the source here: the
+# frontmatter has the title, the summary of the router table, the usage (`args`) and the roles it may call (`roles`);
+# the text before the first heading is the intro. `None`: written here (`exit` and `diff` are not orchestrator modes).
 # The skills a user calls (`aidw: admin` or `user-invocable: true`, without `disable-model-invocation`) are modes too.
 ORCH_DIR = ROOT / "orchestrator"
 
 MODE_SOURCES: dict[str, Path | None] = {
-    "go": ORCHESTRATOR_MD, "fix": ORCH_DIR / "FIX.md", "survey": SURVEY_MD, "pr-review": None,
-    "ask": ORCH_DIR / "ASK.md", "investigate": ORCH_DIR / "INVESTIGATE.md", "card": ORCH_DIR / "CARD.md",
-    "kb-review": ORCH_DIR / "KB_REVIEW.md", "refine": ORCH_DIR / "REFINE.md", "explain": ORCH_DIR / "EXPLAIN.md",
-    "exit": None, "diff": None,
+    "go": ORCHESTRATOR_MD, "ask": ORCH_DIR / "ASK.md", "plan": ORCH_DIR / "PLAN.md",
+    "review": ORCH_DIR / "REVIEW.md", "exit": None, "diff": None,
 }
 
 ORCH_REF_DIR = ROOT / "orchestrator" / "reference"   # read on demand by the orchestrator
@@ -51,13 +45,11 @@ NO_CONTEXT = "no-context"                      # how "no context" is shown and t
 
 NO_CONTEXT_NAMES = ("", "nc", "none", NO_CONTEXT)  # what `--context` and `/aidw -NC` accept for it; reserved names
 
-WORKFLOWS_DIR = ROOT / "workflows"
-
 GEN_DIR = ROOT / ".aidw"                       # generated run-time state (apply/install), provider-independent
 
-GEN_AGENTS_DIR = GEN_DIR / "agents"            # each agent's definition (markdown): the headless executor's input
+GEN_AGENTS_DIR = GEN_DIR / "agents"            # written by older versions: only cleaned up
 
-CLAUDE_AGENTS_JSON = GEN_DIR / "claude-agents.json"  # `claude -p --agents` (headless executor, Claude)
+CLAUDE_AGENTS_JSON = GEN_DIR / "claude-agents.json"  # written by older versions: only cleaned up
 
 CONTEXT_RULES_DIR = GEN_DIR / "contexts"       # each context's rules, chosen per demand (the plugin itself is neutral)
 
@@ -100,25 +92,8 @@ MODS_DIR = ROOT / "mods"  # Claude Code mods: the source, copied to the marketpl
 
 INSTALL_MANIFEST = GEN_DIR / "install-manifest.json"
 
-CODEX_SKILLS_HOME = Path(os.environ.get("AIDW_CODEX_SKILLS_DIR") or Path.home() / ".agents" / "skills")
-
-CODEX_AGENTS_HOME = CODEX_HOME / "agents"
-
-# Only to clean up old installs (rules, hooks and profile); today's install is agents and skills.
-CODEX_GLOBAL_RULES = CODEX_HOME / "rules" / "aidw.rules"
-
-CODEX_HOOKS_FILE = CODEX_HOME / "hooks.json"
-
-CODEX_PROFILE = CODEX_HOME / "aidw.config.toml"
-
-# Global install in Antigravity (aidw.py install --provider antigravity): a plugin, read by the app and by `agy`.
+# Gemini's local model cache (T3 Code routing outside its own capabilities).
 GEMINI_HOME = Path(os.environ.get("GEMINI_HOME") or Path.home() / ".gemini")
-
-ANTIGRAVITY_PLUGIN_DIR = Path(os.environ.get("AIDW_ANTIGRAVITY_PLUGINS_DIR")
-                              or GEMINI_HOME / "config" / "plugins") / "aidw"
-
-# Only to clean up old installs: Antigravity does not read this folder.
-GEMINI_EXT_DIR = Path(os.environ.get("AIDW_GEMINI_EXTENSIONS_DIR") or GEMINI_HOME / "extensions") / "aidw"
 
 IS_WINDOWS = os.name == "nt"
 

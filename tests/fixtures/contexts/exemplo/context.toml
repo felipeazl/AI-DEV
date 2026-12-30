@@ -1,5 +1,5 @@
-# Contexto de teste do AiDW (tests/test_apply.py). Exercita cada chave que o apply lê;
-# o conteúdo é neutro de propósito.
+# AiDW test context. Exercises the keys apply reads;
+# the content is neutral on purpose.
 
 name = "exemplo"
 description = "Contexto de exemplo para os testes"

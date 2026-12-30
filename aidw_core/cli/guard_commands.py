@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from aidw_core.config.context_data import load_context
-from aidw_core.infra.guard import guard_check, guard_snapshot, worktree_fingerprint
+from aidw_core.infra.guard import guard_check, guard_snapshot
 from aidw_core.infra.report import Report
 from aidw_core.routing.state import resolve_demand_dir
 

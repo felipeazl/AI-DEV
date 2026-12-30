@@ -40,4 +40,12 @@ jobs:
           git config --global user.email ci@example.invalid
           git config --global init.defaultBranch main
       - name: Run tests
-        run: python tests/run.py -j 4
+        run: python -m unittest discover -s tests
+
+  mods:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: claude plugin test mods/aidw-mods

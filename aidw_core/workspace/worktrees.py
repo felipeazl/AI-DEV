@@ -20,23 +20,11 @@ from aidw_core.workspace.demands import demand_path
 from aidw_core.workspace.git import repo_info
 from aidw_core.workspace.registry import load_registry
 from aidw_core.workspace.t3 import t3_project_action
-from aidw_core.workspace.worktree_adoption import pr_squash, worktree_adopt
-from aidw_core.workspace.worktree_backup import (
-    _check_migration_removal, _verify_backup, changed_files, migration_backup, migration_restore,
-)
-from aidw_core.workspace.worktree_cleanup import (
-    _entry_is_link, demand_age_days, dir_size_bytes, format_bytes, prune_build_artifacts, rmtree_no_links,
-    worktree_cleanup,
-)
-from aidw_core.workspace.worktree_launch import t3_launch_payload, worktree_t3_launch
-from aidw_core.workspace.worktree_layout import (
-    find_worktree, in_demand_folder, link_outside, make_dep_links, system_for, wt_folder,
-)
-from aidw_core.workspace.worktree_lifecycle import (
-    plan_branch_base, pr_refresh, prune_empty_dirs, review_clean, worktree_create, worktree_remove,
-    worktree_state,
-)
-from aidw_core.workspace.worktree_migration import migration_failed, t3_take_back_branch, worktree_t3_migrate
+from aidw_core.workspace.worktree_adoption import worktree_adopt
+from aidw_core.workspace.worktree_launch import worktree_t3_launch
+from aidw_core.workspace.worktree_layout import find_worktree, in_demand_folder, system_for, wt_folder
+from aidw_core.workspace.worktree_lifecycle import worktree_create, worktree_remove, worktree_state
+from aidw_core.workspace.worktree_migration import worktree_t3_migrate
 
 
 def project_detect(cfg: dict, path: str) -> dict:
@@ -133,9 +121,6 @@ def worktree_command(cfg: dict, args: argparse.Namespace) -> int:
         result = worktree_t3_migrate(cfg, args.demand, args.mode or "go", args.project_id or "")
     elif action == "remove":
         result = worktree_remove(args.target, args.repo, cfg=cfg)
-    elif action == "cleanup":
-        result = worktree_cleanup(cfg=cfg, closed=args.closed, older_than=args.older_than,
-                                  prune_build=args.prune_build, dry_run=args.dry_run)
     elif action == "inspect":
         hits = find_worktree(load_registry(), args.target, args.repo)
         result = ({"ok": True, **hits[0], **worktree_state(hits[0])} if len(hits) == 1 else
@@ -208,26 +193,6 @@ def worktree_command(cfg: dict, args: argparse.Namespace) -> int:
             print(f"[warn]  {w}")
     elif action == "remove":
         print(f"[ok]    removed {result['path']}; {result['note']}")
-    elif action == "cleanup":
-        tag = "[dry-run]" if result.get("dry_run") else "[ok]   "
-        verb = "would remove" if result.get("dry_run") else "removed"
-        print(f"{tag} {len(result['removed_from_registry'])} orphan worktree(s) "
-              f"{'would be removed' if result.get('dry_run') else 'removed'} from the registry")
-        for item in result.get("removed_closed", []):
-            age = f"{item['age_days']}d" if item.get("age_days") is not None else "—"
-            print(f"{tag} {verb} {item['demand']}: {item['path']} "
-                  f"({item['status']}, {age}, {format_bytes(item['bytes'])}; {item['note']})")
-        for item in result.get("skipped_closed", []):
-            print(f"[skip]  {item['demand']}: {item['path']} — {item['reason']}")
-        for item in result.get("pruned_build", []):
-            action_word = "would prune" if result.get("dry_run") else "pruned"
-            print(f"{tag} {action_word} build in {item['demand']}: {item['path']} "
-                  f"({len(item['dirs'])} dir(s), {format_bytes(item['bytes'])})")
-        if args.closed or args.prune_build:
-            free_word = "would free" if result.get("dry_run") else "freed"
-            n_dirs = sum(len(x["dirs"]) for x in result.get("pruned_build", []))
-            print(f"{tag} {free_word} {format_bytes(result.get('freed_bytes', 0))} "
-                  f"({len(result.get('removed_closed', []))} worktree(s), {n_dirs} build dir(s))")
     elif action == "inspect":
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
@@ -235,7 +200,7 @@ def worktree_command(cfg: dict, args: argparse.Namespace) -> int:
             print("No demand worktree registered.")
         for e in result["worktrees"]:
             if not e["exists"]:
-                state = "orphan (folder gone — run `worktree cleanup`)"
+                state = f"orphan (folder gone — run `worktree remove {e['demand']}`)"
             elif e.get("error"):
                 state = e["error"]
             else:

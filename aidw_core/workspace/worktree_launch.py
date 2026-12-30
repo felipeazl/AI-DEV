@@ -10,13 +10,13 @@ from datetime import datetime
 from pathlib import Path
 import os
 
-from aidw_core.config.defaults import DEMAND_RE, T3_REVIEW_PREFIX
+from aidw_core.config.defaults import mode_name, DEMAND_RE, T3_REVIEW_PREFIX
 from aidw_core.config.paths import ROOT
 from aidw_core.config.context_data import load_context, plugin_name
 from aidw_core.infra.filesystem import norm_path, write_json_atomic
 from aidw_core.infra.report import Report
 from aidw_core.installation.t3_state import T3_PROFILE_DIR, t3_installed, t3_present
-from aidw_core.routing.complexity import detect_host
+from aidw_core.routing.host import detect_host
 from aidw_core.workspace.demands import demand_path, load_demand, short
 from aidw_core.workspace.git import default_base, git_out, git_proc, repo_info
 from aidw_core.workspace.registry import load_registry
@@ -36,9 +36,9 @@ def worktree_t3_launch(cfg: dict, demand: str, repos: list[str], mode: str = "",
     pr = str(pr or "").strip().lstrip("#")
     if pr and not pr.isdigit():
         return {"ok": False, "error": f"invalid PR number {pr!r}"}
-    mode = (mode or ("pr-review" if pr else "go")).strip().lower()
-    if mode not in ("go", "fix", "pr-review"):
-        return {"ok": False, "error": f"--mode {mode!r}: t3-launch is for the code modes (go, fix, pr-review)"}
+    mode = mode_name(mode or ("review" if pr else "go"))
+    if mode not in ("go", "review"):
+        return {"ok": False, "error": f"--mode {mode!r}: t3-launch is for the code modes (go, review)"}
     overrides: dict[str, str] = {}
     for item in base_for or []:
         name, sep, value = item.partition("=")
@@ -54,7 +54,7 @@ def worktree_t3_launch(cfg: dict, demand: str, repos: list[str], mode: str = "",
     thread = data.get("t3_thread") or {}
     if thread.get("link") and thread.get("id") != os.environ.get("T3CODE_THREAD_ID"):
         return {"ok": True, "demand": demand, "already_here": False, "existing_thread": thread["link"]}
-    if mode != "pr-review" and any(e["demand"] == demand and e.get("status") == "active" and e.get("layout") != "t3"
+    if mode != "review" and any(e["demand"] == demand and e.get("status") == "active" and e.get("layout") != "t3"
                                    and not e.get("pr") and Path(e["path"]).is_dir()
                                    for e in load_registry()["worktrees"]):
         return {"ok": True, "demand": demand, "already_here": False, "t3_migrate": True}
@@ -118,7 +118,7 @@ def t3_launch_payload(cfg: dict, ctx: dict | None, data: dict, mode: str, branch
         steps.append(f"read `{entry}` and load its instructions for mode `{mode}` before taking action")
         command = f"mode {mode} for demand {demand}"
     else:
-        command = f"$aidw {mode} {demand}" if chat == "codex" else f"/{plugin_name(ctx)} {mode} {demand}"
+        command = f"/{plugin_name(ctx)} {mode} {demand}"
     if chat != "codex":
         steps.append(f"run `{aidw} session bind --demand {demand} --mode {mode}`")
     steps += [

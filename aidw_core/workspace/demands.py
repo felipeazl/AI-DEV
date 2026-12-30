@@ -9,7 +9,7 @@ import argparse
 from pathlib import Path
 
 from aidw_core.config.context_data import context_external_steps, list_contexts, load_context, plugin_name, state_dir
-from aidw_core.infra.filesystem import norm_path, write_json_atomic
+from aidw_core.infra.filesystem import file_lock, norm_path, write_json_atomic
 from aidw_core.config.paths import (
     CONTEXT_RULES_DIR,
     GUARD_SCRIPT,
@@ -19,17 +19,18 @@ from aidw_core.config.paths import (
     ROOT_CLAUDE_MD_EXCLUDE,
 )
 from aidw_core.config.defaults import (
-    ACTIONS,
     CLOSED_STATUS,
     DEMAND_GROUPS,
     DEMAND_RE,
     DEMAND_STATUS,
     EXTERNAL_STEPS,
     SESSION_ENV,
+    STEPS,
+    mode_name,
+    step_name,
 )
-from aidw_core.workspace.registry import load_registry
 from aidw_core.infra.report import Report
-from aidw_core.routing.complexity import detect_host
+from aidw_core.routing.host import detect_host
 from aidw_core.workspace.context_selection import requested_demand, with_context
 from aidw_core.workspace.t3 import t3_here
 from aidw_core.workspace.host_adaptation import demand_workspace_plan
@@ -51,9 +52,8 @@ def demand_set(cfg: dict, demand: str, step: str = "", status: str = "", title: 
     if not DEMAND_RE.match(demand):
         return {"ok": False, "error": f"invalid demand id {demand!r} (use lowercase letters, digits and -)"}
     outside = [s["step"] for s in context_external_steps(ctx)]
-    if step and step not in ACTIONS and step not in outside and step != "UNDERSTAND":
-        return {"ok": False, "error": f"unknown step {step!r} (use UNDERSTAND, a NEXT ACTION action or an "
-                                      "outside step of the context)"}
+    if step and step != "HUMAN_APPROVAL" and step_name(step) not in (*STEPS, *outside):
+        return {"ok": False, "error": f"unknown step {step!r} (use {', '.join([*STEPS, *outside])})"}
     for item in extra_steps or []:
         if item.lstrip("-") not in outside:
             return {"ok": False, "error": f"--extra-step {item!r}: not an outside step of the context "
@@ -93,10 +93,18 @@ def demand_set(cfg: dict, demand: str, step: str = "", status: str = "", title: 
         if not sep or not ticket.strip() or not number.strip().lstrip("#").isdigit():
             return {"ok": False, "error": f"invalid --task {item!r} (use <ticket>=<work item id>)"}
         task_map[ticket.strip()] = number.strip().lstrip("#")
-    data, warning, kind = load_demand(ctx, demand)
-    if kind == "context":
-        return {"ok": False, "error": warning}
-    data = data or {"id": demand, "context": ctx["name"] if ctx else None, "status": "active", "repos": []}
+    with file_lock(demand_path(ctx, demand)):
+        data, warning, kind = load_demand(ctx, demand)
+        if kind == "context":
+            return {"ok": False, "error": warning}
+        data = data or {"id": demand, "context": ctx["name"] if ctx else None, "status": "active", "repos": []}
+        return _change_demand(ctx, demand, data, warning, step_name(step, data.get("history")) or "", status, title,
+                              note, summary, pr_map, task_map, loop, extra_steps, added, closed)
+
+
+def _change_demand(ctx: dict | None, demand: str, data: dict, warning: str, step: str, status: str, title: str,
+                   note: str, summary: str, pr_map: dict, task_map: dict, loop: str | None,
+                   extra_steps: list[str] | None, added: dict, closed: list[str]) -> dict:
     now = datetime.now().isoformat(timespec="seconds")
     if step and step != data.get("step"):
         data.setdefault("history", []).append({"step": step, "at": now})
@@ -200,14 +208,16 @@ def demand_list(cfg: dict, active_only: bool = False, stale_days: int = STALE_DA
         except (TypeError, ValueError):
             idle = None
         repos = d.get("repos", [])
-        item = {"id": d.get("id", f.parent.name), "context": ctx["name"] if ctx else None, "status": d.get("status"), "step": d.get("step"),
+        step = step_name(d.get("step"), d.get("history"))
+        item = {"id": d.get("id", f.parent.name), "context": ctx["name"] if ctx else None, "status": d.get("status"),
+                "step": step,
                 "title": d.get("title", ""), "note": d.get("note", ""),
                 "updated": d.get("updated"), "idle_days": idle,
                 "folder": f.parent.as_posix(), "repos": [r.get("repo") for r in repos],
                 "prs": [f"{Path(r.get('repo') or r.get('path') or '').name}={r['pr']}" for r in repos if r.get("pr")],
                 "t3_link": (d.get("t3_thread") or {}).get("link") or ""}
         if d.get("status") not in CLOSED_STATUS:
-            item["group"] = ("outside" if d.get("step") in outside else
+            item["group"] = ("outside" if step in outside else
                              "stale" if idle is not None and idle > stale_days else
                              "paused" if d.get("status") == "paused" else "yours")
         out.append(item)
@@ -330,8 +340,11 @@ def session_command(cfg: dict, args: argparse.Namespace) -> int:
         fields: dict = {"context": name}
         if getattr(args, "context", None) is not None:
             fields["context_asked"] = True
-        if args.mode:  # the mode the session resumes with after a compaction (the `aidw` skill's modes/<mode>.md)
-            mode = args.mode.strip().lower()
+        note = ""
+        mode = mode_name(args.mode) if args.mode else ""  # what the session resumes with after a compaction
+        if mode == "knowledge":
+            note = "`kb-review` is now the `knowledge` skill: call `aidw:knowledge`"
+        elif mode:
             if not MODE_SOURCES.get(mode):
                 print(json.dumps({"ok": False, "error": f"{mode!r} is not an orchestrator mode (valid: "
                                   f"{', '.join(m for m, p in MODE_SOURCES.items() if p)})"}, ensure_ascii=False))
@@ -357,7 +370,8 @@ def session_command(cfg: dict, args: argparse.Namespace) -> int:
             sessions[session] = {**entry, **fields}
 
         entry = guard_module().update_sessions(change)[session]
-        result = {"ok": True, "session": session, **entry, **context_rules(name, entry.get("mode") or "")}
+        result = {"ok": True, "session": session, **entry, **context_rules(name, entry.get("mode") or ""),
+                  **({"note": note} if note else {})}
         others = [(d, c) for d, c in requested_demand(args.request or "") if c != (name or "")]
         if others and not args.demand:
             result["other_context_demands"] = [{"demand": d, "context": c or NO_CONTEXT} for d, c in others]
@@ -379,6 +393,8 @@ def session_command(cfg: dict, args: argparse.Namespace) -> int:
         print(f"session {session[:8]}: orchestrator mode" + (f", demand {result['demand']} ({result['context'] or NO_CONTEXT})"
                                                              if result.get("demand") else ", no demand yet"))
         print(f"context: {result['context'] or NO_CONTEXT}")
+        if result.get("note"):
+            print(result["note"])
         if result.get("rules"):
             print("read now, whole: " + ", ".join(result["rules"]))
         if result.get("modes"):
@@ -473,16 +489,20 @@ def load_demand(ctx: dict | None, demand: str) -> tuple[dict | None, str, str]:
     mine = ctx["name"] if ctx else None
     if data.get("context", mine) != mine:
         return None, f"demand {demand} belongs to context {data.get('context')!r}, not {mine!r}", "context"
+    if data.get("step"):
+        data["step"] = step_name(data["step"], data.get("history"))
     return data, "", ""
 
 
 def update_demand_file(ctx: dict | None, demand: str, repo_entry: dict) -> Path:
     """demand.json in the demand folder: one item per repository (a demand may touch more than one)."""
-    data, _, _ = load_demand(ctx, demand)
-    data = data or {"id": demand, "context": ctx["name"] if ctx else None, "status": "active", "repos": []}
-    data["repos"] = [r for r in data.get("repos", []) if norm_path(r["repo"]) != norm_path(repo_entry["repo"])]
-    data["repos"].append(repo_entry)
-    data["updated"] = datetime.now().isoformat(timespec="seconds")
     path = demand_path(ctx, demand)
-    write_json_atomic(path, data)
+    with file_lock(path):
+        data, _, _ = load_demand(ctx, demand)
+        data = data or {"id": demand, "context": ctx["name"] if ctx else None, "status": "active", "repos": []}
+        same = [r for r in data.get("repos", []) if norm_path(r["repo"]) == norm_path(repo_entry["repo"])]
+        data["repos"] = [r for r in data.get("repos", []) if r not in same]
+        data["repos"].append({**(same[-1] if same else {}), **repo_entry})  # keeps what this call does not know (`pr`)
+        data["updated"] = datetime.now().isoformat(timespec="seconds")
+        write_json_atomic(path, data)
     return path

@@ -50,13 +50,6 @@ def win(p: Path | str) -> str:
     return str(Path(p))
 
 
-def variant_name(a: dict, model: dict, effort: str) -> str:
-    for name, v in a.get("variants", {}).items():
-        if v["model"]["key"] == model["key"] and v["effort"] == effort:
-            return name
-    return a["name"]
-
-
 def model_tag(m: dict) -> str:
     """How the model appears to the user: the family without version (`label`); `model_id` is what goes to the CLI."""
     return m.get("label") or m["model_id"]

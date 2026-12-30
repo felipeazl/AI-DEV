@@ -7,6 +7,8 @@
 - PreToolUse (Bash/PowerShell) — `git commit` in an active demand worktree that still has the `AIDW-TEST` mark
   (temporary test adjustment; the old `AIDW-TESTE` matches too) is refused, for any session: the adjustment is
   reverted before the commit.
+  It is also refused while the worktree's system has build/test/verify commands and the current content has no
+  passing result of `aidw.py verify <demand>` (verification.json in the demand folder; `[verify] commit_gate`).
   `git commit`/`git push` on a T3 review branch (`review/pr-<n>`, someone else's PR as pending changes) is refused.
 - PreToolUse (a tool some context blocks for a role) — refused when the session's context is that one.
 - SubagentStart (`aidw:*`) — gives the agent the rules of the session's context (`.aidw/contexts/<name>/`): the text
@@ -30,8 +32,10 @@ import datetime
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -49,15 +53,20 @@ CODEX_SKILLS = Path(os.environ.get("AIDW_CODEX_SKILLS_DIR") or Path.home() / ".a
 LEAVE_RE = re.compile(r"^\s*(?:/aidw[\w-]*(?::aidw)?\s+exit|/aidw[\w-]*:(?:exit|done)|\$aidw(?:\s+exit|-exit|-done))"
                       r"(?![\w-])", re.I)
 PATCH_FILE_RE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.M)
-# `git [-C <dir>] [-c k=v] commit`; group 1 holds the options before the subcommand
-GIT_COMMIT_RE = re.compile(r"\bgit((?:\s+-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+))*)\s+commit\b")
-GIT_DIR_RE = re.compile(r"-C\s+(\"[^\"]*\"|'[^']*'|\S+)")
-# `git [-C <dir>] commit|push`: refused on a T3 review branch (`review/pr-<n>`), which only holds someone else's PR
-GIT_WRITE_RE = re.compile(r"\bgit((?:\s+-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+))*)\s+(?:commit|push)\b")
+# `git [options] commit|push`, with any global option (`-C <dir>`, `-c k=v`, `--no-pager`) or as `git.exe`
+QUOTED = r"(?:\"[^\"]*\"|'[^']*'|[^\s;&|)]+)"
+GIT_WRITE_RE = re.compile(rf"\bgit(?:\.exe)?[\"']?((?:\s+(?:-[Cc]\s+{QUOTED}|--?[\w-]+(?:={QUOTED})?))*)\s+(commit|push)\b")
+GIT_DIR_RE = re.compile(rf"-C\s+({QUOTED})")
+# a folder change earlier in the same command: `cd <dir> && git commit`
+CD_RE = re.compile(rf"(?:^|[;&|(\n{{])\s*(?:cd|chdir|pushd|sl|Set-Location|Push-Location)\s+"
+                   rf"(?:(?:-LiteralPath|-Path|/d|--)\s+)?({QUOTED})", re.I)
 REVIEW_PREFIX = "review/"
 # mark of the temporary test adjustments (coder, test-adjust mode); a fixed-string grep for it also matches the
 # old mark `AIDW-TESTE`, so worktrees adjusted before the rename are still caught
 TEST_MARK = "AIDW-TEST"
+VERIFY_KINDS = ("build", "test", "verify")  # the commands of a system in context.toml that prove a change
+# a part of a command someone has to fill in (`<project>`); `<repo>` is the one `verify` fills in by itself
+PLACEHOLDER_RE = re.compile(r"<(?!repo>)[^\s<>](?:[^<>]*[^\s<>])?>")
 
 
 def norm(p: str) -> str:
@@ -104,12 +113,24 @@ def deny(reason: str) -> dict:
                                    "permissionDecisionReason": reason}}
 
 
-def command_dir(opts: str, cwd: str | None) -> str | None:
-    dirs = GIT_DIR_RE.findall(opts)
-    repo = dirs[-1].strip("\"'") if dirs else cwd
-    if repo and not os.path.isabs(repo) and cwd:
-        repo = os.path.join(cwd, repo)
-    return repo
+def git_writes(cmd: str, cwd: str | None) -> list[tuple[str, str | None]]:
+    """(subcommand, folder) of each `git commit`/`git push` in the command; None when the folder is only known at run
+    time (a variable)."""
+    out = []
+    for m in GIT_WRITE_RE.finditer(cmd):
+        folder = cwd or ""
+        for step in [*CD_RE.findall(cmd[:m.start()]), *GIT_DIR_RE.findall(m.group(1))]:
+            step = step.strip("\"'")
+            if folder is None and not os.path.isabs(step):
+                continue
+            if step == "-" or re.search(r"[$`%]", step):
+                folder = None
+                continue
+            if os.name == "nt":
+                step = re.sub(r"^/([A-Za-z])(?=/|$)", r"\1:/", step)  # Git Bash: /c/wt
+            folder = os.path.join(folder or "", os.path.expanduser(step))
+        out.append((m.group(2), folder))
+    return out
 
 
 def review_guard(cmd: str, data: dict) -> dict | None:
@@ -118,8 +139,7 @@ def review_guard(cmd: str, data: dict) -> dict | None:
     if re.search(r"\bgit\b[^\n;&|]*\bpush\b[^\n;&|]*" + re.escape(REVIEW_PREFIX), cmd):
         return deny("AiDW: review/* branches only hold someone else's PR for review; never push them.")
     entries = read_json(REGISTRY, {}).get("worktrees", [])
-    for m in GIT_WRITE_RE.finditer(cmd):
-        repo = command_dir(m.group(1), data.get("cwd"))
+    for _, repo in git_writes(cmd, data.get("cwd")):
         if not repo:
             continue
         e = next((e for e in entries if e.get("status") == "active" and inside(repo, e["path"])), None)
@@ -136,9 +156,63 @@ def review_guard(cmd: str, data: dict) -> dict | None:
     return None
 
 
+def tree_id(worktree: str) -> str:
+    """The id of the worktree's whole content (tracked and untracked, without the ignored files) as a git tree, built
+    in a temporary index: the same before and after `git add`, and `HEAD^{tree}` once everything is committed. The
+    user's index is not touched."""
+    with tempfile.TemporaryDirectory(prefix="aidw-tree-") as tmp:
+        env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+
+        def git(*args: str) -> str:
+            return subprocess.run(["git", "-C", str(worktree), *args], env=env, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=300, check=True).stdout.strip()
+
+        # starts from a copy of the real index: git then reads only the changed files, and force-added ignored files
+        # and sparse checkouts stay as they are. copy2 keeps the date git uses to spot a file changed just now
+        real = os.path.join(str(worktree), git("rev-parse", "--git-path", "index"))
+        env["GIT_INDEX_FILE"] = os.path.join(tmp, "index")
+        if os.path.isfile(real):
+            shutil.copy2(real, env["GIT_INDEX_FILE"])
+        git("add", "-A")
+        return git("write-tree")
+
+
+def runnable(command) -> bool:
+    """Whether `verify` can run a system's command as it is: there is one and nothing in it is left to fill in."""
+    command = str(command or "").strip()
+    return bool(command) and not PLACEHOLDER_RE.search(command)
+
+
+def unproven(entry: dict) -> bool:
+    """True when the worktree's system has commands `verify` can run and `verification.json` of the demand has no
+    passing result for the current content of the worktree."""
+    if read_json(RUNTIME, {}).get("commit_gate", True) is False:
+        return False
+    name = entry["context"] if "context" in entry else (read_json(CONFIG_STATE, {}).get("context") or {}).get("active")
+    if not name:  # without a context there are no systems, so no commands
+        return False
+    import tomllib  # only here: the other hooks do not pay for it
+    context = ROOT / "contexts" / name
+    with (context / "context.toml").open("rb") as f:
+        data = tomllib.load(f)
+
+    def expand(value: str) -> str:
+        return value.replace("{{root}}", str(ROOT)).replace("{{context}}", str(context))
+
+    repo = norm(entry["repo"])
+    if not any(runnable(system.get(kind)) for system in data.get("systems", {}).values()
+               if repo in {norm(expand(r)) for r in system.get("repos") or []} for kind in VERIFY_KINDS):
+        return False
+    folder = ROOT / expand(data.get("state_dir", "state")) / entry["demand"]
+    for w in read_json(folder / "verification.json", {}).get("worktrees", []):
+        if norm(w["path"]) == norm(entry["path"]) and w.get("result") == "passed":
+            return w.get("tree") != tree_id(entry["path"])
+    return True
+
+
 def commit_guard(data: dict) -> dict | None:
-    """Refuses `git commit` in an active demand worktree that still has a test adjustment (mark AIDW-TEST/AIDW-TESTE),
-    and `git commit`/`git push` on a review branch."""
+    """Refuses `git commit` in an active demand worktree that still has a test adjustment (mark AIDW-TEST/AIDW-TESTE)
+    or whose content is not verified, and `git commit`/`git push` on a review branch."""
     cmd = str((data.get("tool_input") or {}).get("command") or "")
     if "commit" not in cmd and "push" not in cmd:
         return None
@@ -147,13 +221,12 @@ def commit_guard(data: dict) -> dict | None:
     if "commit" not in cmd:
         return None
     active = [e for e in read_json(REGISTRY, {}).get("worktrees", []) if e.get("status") == "active"]
-    for m in GIT_COMMIT_RE.finditer(cmd) if active else ():
-        dirs = GIT_DIR_RE.findall(m.group(1))
-        repo = dirs[-1].strip("\"'") if dirs else data.get("cwd")
-        if not repo:
+    for sub, repo in git_writes(cmd, data.get("cwd")) if active else ():
+        if sub != "commit" or repo == "":
             continue
-        if not os.path.isabs(repo) and data.get("cwd"):
-            repo = os.path.join(data["cwd"], repo)
+        if repo is None:
+            return deny("AiDW: cannot tell which folder this commit is for. Write the path in full: "
+                        "`git -C <folder> commit`, without variables.")
         e = next((e for e in active if inside(repo, e["path"])), None)
         if not e:
             continue
@@ -163,6 +236,10 @@ def commit_guard(data: dict) -> dict | None:
             return deny(f"AiDW: the worktree of demand {e['demand']} still has a temporary test adjustment ({TEST_MARK}) "
                         f"in {', '.join(found[:5])}. Revert the adjustments (git -C <worktree> apply -R "
                         "test-env-<id>.patch) before the commit.")
+        if unproven(e):
+            return deny(f"AiDW: the current content of the worktree of demand {e['demand']} has no passing "
+                        f'verification; run `python "{ROOT.as_posix()}/aidw.py" verify {e["demand"]}` and commit '
+                        "again.")
     return None
 
 
@@ -350,11 +427,11 @@ def user_prompt_submit(data: dict) -> None:
 
 
 def mode_of_demand(demand: str) -> str:
-    """The mode a session bound without `mode` resumes with (an older `session bind`): the lean modes have their own
-    demand prefix; anything else is `go`."""
-    for prefix, mode in (("ask-", "ask"), ("inv-", "investigate"), ("card-", "card"), ("kb-review-", "kb-review"),
-                         ("ref-", "refine"), ("exp-", "explain")):
-        if demand.startswith(prefix):
+    """The mode a session bound without `mode` resumes with (an older `session bind`): the read-only modes have their
+    own demand prefix; anything else is `go`."""
+    for mode, prefixes in (("ask", ("ask-", "inv-", "exp-")), ("plan", ("plan-", "card-", "ref-", "kb-review-")),
+                           ("review", ("pr-",))):
+        if demand.startswith(prefixes):
             return mode
     return "go"
 
@@ -370,14 +447,16 @@ def session_start(data: dict) -> dict | None:
         parts.append(
             f"AiDW host: T3 Code — cross-provider routes (Gemini/Codex) read {caps_path}: if missing, call "
             f"`mcp__t3-code__orchestrator_capabilities` (or `orchestrator_capabilities`) and save it there BEFORE "
-            f"the first `aidw.py route`. A code demand (go, fix, pr-review) runs in its own T3 thread: "
+            f"the first `aidw.py route`. A code demand (go, review) runs in its own T3 thread: "
             f"`aidw.py worktree t3-launch` + `mcp__t3-code__t3_thread_launch` (see \"In T3 Code\"), then "
             f"`worktree adopt` in that thread. Link every .md you create or change by its absolute path."
         )
     if source in ("compact", "resume", "") and entry:
         codex = entry.get("provider") == "codex"
         rules = session_rules_dir(data.get("session_id") or "")
-        mode = str(entry.get("mode") or "")
+        from aidw_core.config.defaults import mode_name
+
+        mode = mode_name(str(entry.get("mode") or ""))  # a session bound by an older version has an old name
         if not re.fullmatch(r"[\w-]+", mode):
             mode = mode_of_demand(entry.get("demand") or "")
         shared, modes = ((CODEX_SKILLS / "aidw" / "SKILL.md", CODEX_SKILLS / "aidw" / "modes") if codex else
@@ -480,7 +559,9 @@ def pre_compact(data: dict) -> str | None:
     if not isinstance(demand, dict):
         demand = {}
     demand_id = str(demand.get("id") or entry.get("demand") or folder_path.name)
-    step = str(demand.get("step") or "?")
+    from aidw_core.config.defaults import step_name
+
+    step = str(step_name(demand.get("step"), demand.get("history")) or "?")
     head = (f"AiDW compaction: keep in the summary the demand {demand_id} (folder {folder}), the current step "
             f"{step}, the user's decisions, the dead ends, the open questions and the delegations in progress.")
     if len(head) >= COMPACT_LIMIT:
