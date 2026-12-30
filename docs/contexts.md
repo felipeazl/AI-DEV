@@ -84,7 +84,9 @@ notes = ["What every agent must know when it touches this system."]
 ```
 
 `<repo>` becomes the demand's worktree. `aidw.py verify` runs `build`, `test` and `verify`: each must finish on its own,
-exit with 0 only when it passed, and never touch production.
+exit with 0 only when it passed, and never touch production. They hold commands only: a remark such as "no automated
+tests" goes in `notes`. A command with another part to fill in, such as `<project>`, is not run: `verify` lists it to be
+run by hand, and it does not block the commit.
 
 ### What each agent gets
 

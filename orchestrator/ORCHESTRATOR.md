@@ -32,7 +32,7 @@ new chat resumes from.
    is already approved.
 4. **`IMPLEMENT`** — create the worktree (*Workspace*), then implement. Independent deliveries may run in parallel;
    the ones that share files run in sequence. Finish with `python "{{root}}/aidw.py" verify <id>`: it runs the build
-   and the tests and ties the result to this exact code. Fix what fails.
+   and the tests and ties the result to this exact code. Fix what fails, and run yourself the commands it lists as not run.
 5. **`REVIEW`** — a fresh {{agent:reviewer}} gets the plan, the diff and the `verification.json`. Check each finding in
    the code. Fix the ones that are real, then run `verify` again. Record every finding in `triage-<id>-r<N>.md`, a
    `| ID | Decision | Reason |` table with `fixed`, `discarded` or `with you`: the panel and a new chat read it. One

@@ -65,6 +65,8 @@ REVIEW_PREFIX = "review/"
 # old mark `AIDW-TESTE`, so worktrees adjusted before the rename are still caught
 TEST_MARK = "AIDW-TEST"
 VERIFY_KINDS = ("build", "test", "verify")  # the commands of a system in context.toml that prove a change
+# a part of a command someone has to fill in (`<project>`); `<repo>` is the one `verify` fills in by itself
+PLACEHOLDER_RE = re.compile(r"<(?!repo>)[^\s<>](?:[^<>]*[^\s<>])?>")
 
 
 def norm(p: str) -> str:
@@ -175,8 +177,14 @@ def tree_id(worktree: str) -> str:
         return git("write-tree")
 
 
+def runnable(command) -> bool:
+    """Whether `verify` can run a system's command as it is: there is one and nothing in it is left to fill in."""
+    command = str(command or "").strip()
+    return bool(command) and not PLACEHOLDER_RE.search(command)
+
+
 def unproven(entry: dict) -> bool:
-    """True when the worktree's system has build/test/verify commands and `verification.json` of the demand has no
+    """True when the worktree's system has commands `verify` can run and `verification.json` of the demand has no
     passing result for the current content of the worktree."""
     if read_json(RUNTIME, {}).get("commit_gate", True) is False:
         return False
@@ -192,7 +200,7 @@ def unproven(entry: dict) -> bool:
         return value.replace("{{root}}", str(ROOT)).replace("{{context}}", str(context))
 
     repo = norm(entry["repo"])
-    if not any(str(system.get(kind) or "").strip() for system in data.get("systems", {}).values()
+    if not any(runnable(system.get(kind)) for system in data.get("systems", {}).values()
                if repo in {norm(expand(r)) for r in system.get("repos") or []} for kind in VERIFY_KINDS):
         return False
     folder = ROOT / expand(data.get("state_dir", "state")) / entry["demand"]
