@@ -16,8 +16,11 @@ def delegation_section(resolved: dict, ns: str = "") -> str:
         "## Delegating", "",
         f"Agents: {', '.join(agents)}.", "",
         f"1. Run `{aidw} route --role <explorer|coder|reviewer> --demand <demand dir> [--delivery E1] "
-        "[--failures N] [--risk contract,migration,sql_write,concurrency,auth]` before every delegation. "
-        "`--failures`: how often this delivery failed or came back (Claude Code only).",
+        "[--failures N] [--round N] [--risk contract,migration,sql_write,concurrency,auth,complex]` before every delegation. "
+        "`--failures`: how often this delivery failed or came back (Claude Code only). "
+        "`--round`: the review round. From round 2 on the reviewer runs on a lighter model, so say in `--risk` what the "
+        "fixes touch: `auth` (authentication or permission), `sql_write` (any database script, or code that writes "
+        "data), `migration`, `complex` (very complex code). Any of these brings the stronger model back.",
         "2. On Claude Code, call the `Agent` tool with the agent's `subagent_type`, the route's `model` and `effort` "
         "and the prompt `Task: <file>. Demand folder: <dir>.`",
         "3. The aidw-mods mod records the run by itself. Only when its line `AiDW: delegation recorded` is missing, "
