@@ -10,10 +10,10 @@ import subprocess
 
 from aidw_core.config.defaults import DEMAND_RE, T3_REVIEW_PREFIX
 from aidw_core.config.base import slugify
-from aidw_core.config.context_data import load_context, worktree_root
+from aidw_core.config.context_data import in_cloud, load_context, worktree_root
 from aidw_core.infra.filesystem import is_link, make_link, norm_path, path_inside, remove_link
 from aidw_core.infra.report import Report
-from aidw_core.workspace.demands import update_demand_file
+from aidw_core.workspace.demands import load_demand, update_demand_file
 from aidw_core.workspace.git import (
     default_base, fetch_pr, fresh_base, git_out, git_proc, pr_ref, repo_info, write_pr_diff,
 )
@@ -104,6 +104,11 @@ def worktree_create(cfg: dict, repo: str, demand: str, slug: str = "", base: str
         branch, base, error = plan_branch_base(ctx, main, demand, slug, base, warnings)
         if error:
             return {"ok": False, "error": error}
+        if in_cloud():  # another thread may have started it: its branch, whatever the slug asked for now
+            recorded = load_demand(ctx, demand)[0] or {}
+            branch = next((r["branch"] for r in recorded.get("repos", []) if r.get("branch") and not r.get("pr")
+                           and Path(str(r.get("path") or "")).name == main.name
+                           and has_ref(main, f"refs/remotes/origin/{r['branch']}")), branch)
         main_dirty = bool(git_out(main, "status", "--porcelain"))
         if main_dirty:
             warnings.append("the main working copy has local changes; they do NOT go into the worktree")
@@ -112,8 +117,10 @@ def worktree_create(cfg: dict, repo: str, demand: str, slug: str = "", base: str
         remove_link(path)
     if pr:
         proc = git_proc(main, "worktree", "add", "--detach", str(path), pr_info["head"])
-    elif git_proc(main, "rev-parse", "--verify", "-q", f"refs/heads/{branch}").returncode == 0:
+    elif has_ref(main, f"refs/heads/{branch}"):
         proc = git_proc(main, "worktree", "add", str(path), branch)  # the branch already exists: reuse it
+    elif has_ref(main, f"refs/remotes/origin/{branch}"):  # started on another machine
+        proc = git_proc(main, "worktree", "add", "--track", "-b", branch, str(path), f"origin/{branch}")
     else:
         proc = git_proc(main, "worktree", "add", "-b", branch, str(path), base)
     if proc.returncode != 0:
@@ -149,6 +156,10 @@ def worktree_create(cfg: dict, repo: str, demand: str, slug: str = "", base: str
     demand_file = update_demand_file(ctx, demand, {k: entry[k] for k in keys})
     return {"ok": True, "created": True, "main_dirty": main_dirty, "warnings": warnings,
             "demand_file": demand_file.as_posix(), **extra, **entry}
+
+
+def has_ref(repo: Path, ref: str) -> bool:
+    return git_proc(repo, "rev-parse", "--verify", "-q", ref).returncode == 0
 
 
 def plan_branch_base(ctx: dict | None, main: Path, demand: str, slug: str, base: str,

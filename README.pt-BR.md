@@ -55,6 +55,7 @@ Com texto livre, `/aidw <o que você quer>` sugere o modo.
 |---|---|
 | [Guia](docs/pt-BR/guide.md) | O fluxo, os agentes e modelos, o `verify`, worktrees, T3 Code e a vinda da v5 |
 | [Contextos](docs/pt-BR/contexts.md) | Regras, sistemas, permissões e base de conhecimento do seu time |
+| [Projects](docs/pt-BR/projects.md) | O AiDW nas threads dos Claude Code Projects |
 | [Referência](docs/pt-BR/reference.md) | Comandos, configuração, segurança e problemas comuns |
 
 ## Desenvolvimento

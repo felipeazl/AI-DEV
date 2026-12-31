@@ -73,31 +73,72 @@ thread can follow the generated mode's instruction to reread its profile entry.
 
 def build_t3_install(cfg: dict, catalog: dict, rep: Report) -> dict | None:
     """Render every portable T3 artifact in memory; this never installs a host integration."""
-    b = build(cfg, catalog, rep, ref_dir=T3_PROFILE_DIR / "reference")
+    # T3 starts only the demand threads that have worktrees.
+    return _portable(cfg, catalog, rep, T3_PROFILE_DIR, _profile_entry(), _profile_skill(), ("go", "review"))
+
+
+def _portable(cfg: dict, catalog: dict, rep: Report, root: Path, entry: str, skill: str,
+              modes: tuple[str, ...]) -> dict | None:
+    """The instructions as plain files below `root`, for a host without the plugin."""
+    b = build(cfg, catalog, rep, ref_dir=root / "reference")
     if b is None:
         return None
     files: dict[Path, bytes] = {
-        T3_PROFILE_DIR / "AGENTS.md": _profile_entry().encode("utf-8"),
-        T3_PROFILE_DIR / "SKILL.md": _profile_skill().encode("utf-8"),
-        T3_PROFILE_DIR / "common.md": b["common_md"].encode("utf-8"),
+        root / "AGENTS.md": entry.encode("utf-8"),
+        root / "SKILL.md": skill.encode("utf-8"),
+        root / "common.md": b["common_md"].encode("utf-8"),
     }
-    # T3 starts only the demand threads that have worktrees.
-    for name in ("go", "review"):
-        files[T3_PROFILE_DIR / "modes" / f"{name}.md"] = mode_file(
-            name, plugin_name(b["ctx"]), b, T3_PROFILE_DIR, provider="t3").encode("utf-8")
+    for name in modes:
+        files[root / "modes" / f"{name}.md"] = mode_file(
+            name, plugin_name(b["ctx"]), b, root, provider="t3").encode("utf-8")
     for role, rendered in b["agents"].items():
         agent = b["resolved"][role]
-        files[T3_PROFILE_DIR / "agents" / f"{agent['name']}.md"] = rendered["prompt"].encode("utf-8")
+        files[root / "agents" / f"{agent['name']}.md"] = rendered["prompt"].encode("utf-8")
     for name, source in shipped_skills(b).items():
         for item in sorted(source.rglob("*")):
             if item.is_file():
                 content = item.read_bytes()
                 if item.suffix == ".md":
                     content = content.replace(b"{{root}}", ROOT.as_posix().encode("utf-8"))
-                files[T3_PROFILE_DIR / "skills" / name / item.relative_to(source)] = content
+                files[root / "skills" / name / item.relative_to(source)] = content
     for name, reference in b["orchestrator_refs"].items():
-        files[T3_PROFILE_DIR / "reference" / f"{name}.md"] = reference["content"].encode("utf-8")
+        files[root / "reference" / f"{name}.md"] = reference["content"].encode("utf-8")
     return {"files": files, "build": b}
+
+
+def _cloud_entry(root: Path) -> str:
+    aidw = f'python3 "{(ROOT / "aidw.py").as_posix()}"'
+    here = root.as_posix()
+    return f"""# AiDW in a thread of Claude Code Projects
+
+You run one demand in this thread, from the request to the PR. AiDW's plugin, hooks and panels are not here: nothing
+blocks a mistake, so follow the files below to the letter. Where they differ from this one, this one wins.
+
+1. Read `{here}/common.md` and one mode, from the request: `{here}/modes/go.md` (build, fix or resume),
+   `ask.md` (a question), `plan.md` (an estimate or a card) or `review.md` (someone else's PR), in the same folder.
+2. **Agents.** Run `{aidw} route` as the instructions say, then start a `general-purpose` subagent with the `model` and
+   `effort` it gives. Its prompt starts with "Read `{here}/agents/<name>.md` and follow it" and goes on with the task
+   and absolute paths. Never use an agent type with AiDW's name: it does not exist here. After each one, run
+   `{aidw} record` as the instructions say: no mod records it here. The explorer and the reviewer could write files, so
+   put `guard snapshot` before and `guard check` after them, as described for T3 Code.
+3. **Skills** are files: `{here}/skills/<name>/SKILL.md`. References: `{here}/reference/<name>.md`.
+4. **The disk may go away.** Each `demand set` also saves the demand's folder: check that its line says `saved`. Before
+   you stop to wait for the user, run `{aidw} cloud save <id>`.
+5. **Code is saved by a push.** When `verify` passes, commit and push the demand's branch in the product repository,
+   before the review and before `USER_REVIEW`, and again after each fix. The project's instructions authorize this push,
+   and only it: the PR still waits for the user's OK. Never commit without a passing `verify` of that exact code.
+6. **Resuming in a new thread:** run `worktree create` again with the same demand: it takes the pushed branch.
+7. **Approvals** (`PLAN_APPROVAL`, `USER_REVIEW`) happen in this thread. End that message by saying clearly that you are
+   waiting for the user, because the project's main chat shows only a summary.
+8. The user finishes with `/aidw:done` or by asking: follow `{here}/skills/done/SKILL.md`. The knowledge goes to the
+   current branch of the context's repository; when it is not the default one, say that it needs a merge.
+"""
+
+
+def cloud_files(cfg: dict, catalog: dict, rep: Report, root: Path) -> dict[Path, bytes] | None:
+    skill = f"# AiDW\n\nReread `{(root / 'AGENTS.md').as_posix()}` and `{(root / 'common.md').as_posix()}`.\n"
+    built = _portable(cfg, catalog, rep, root, _cloud_entry(root), skill, ("go", "ask", "plan", "review"))
+    return built and built["files"]
 
 
 def _load_old(rep: Report) -> dict | None:

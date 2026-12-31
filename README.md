@@ -55,6 +55,7 @@ With plain text, `/aidw <what you want>` suggests the mode.
 |---|---|
 | [Guide](docs/guide.md) | The flow, the agents and models, `verify`, worktrees, T3 Code, and coming from v5 |
 | [Contexts](docs/contexts.md) | Your team's rules, systems, permissions and knowledge base |
+| [Projects](docs/projects.md) | AiDW in the threads of Claude Code Projects |
 | [Reference](docs/reference.md) | Commands, configuration, security and common problems |
 
 ## Development

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from aidw_core.config.base import load_toml
@@ -42,6 +43,18 @@ def path_vars(ctx_dir: Path | None) -> dict[str, str]:
     return variables
 
 
+def in_cloud() -> bool:
+    """A Claude Code cloud session (web, or a thread of a Project)."""
+    return os.environ.get("CLAUDE_CODE_REMOTE") == "true"
+
+
+def cloud_repo(repo: str) -> str:
+    """The clone of a context's repository in the cloud: next to AiDW, with the folder name it has on the user's
+    machine. The path itself, when there is none."""
+    name = re.split(r"[\\/]", repo.rstrip("\\/"))[-1].casefold()
+    return next((p.as_posix() for p in sorted(ROOT.parent.iterdir()) if p.is_dir() and p.name.casefold() == name), repo)
+
+
 def load_context(cfg: dict, rep: Report) -> dict | None:
     name = cfg["context"]["active"]
     if not name:
@@ -69,6 +82,8 @@ def load_context(cfg: dict, rep: Report) -> dict | None:
                 rep.error(f"context {name}: [agents.{agent}] missing reference {ref.get('path')!r}")
     systems = ctx.get("systems", {})
     for key, sysdef in systems.items():
+        if in_cloud():
+            sysdef["repos"] = [r if Path(r).is_dir() else cloud_repo(r) for r in sysdef.get("repos", [])]
         for field in ("run", "verify"):
             if field in sysdef and (not isinstance(sysdef[field], str) or not sysdef[field].strip()):
                 rep.error(f"context {name}: system {key!r} `{field}` must be a non-empty string")

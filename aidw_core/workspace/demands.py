@@ -421,10 +421,14 @@ def demand_command(cfg: dict, args: argparse.Namespace) -> int:
         result = demand_set(cfg, args.id, args.step or "", args.status or "", args.title or "", args.note or "",
                             args.summary or "", args.pr, args.task, args.loop, args.extra_step,
                             args.dead_end, args.open_question, args.answered)
+        from aidw_core.workspace.cloud import save_after_set  # it loads what the other actions do not need
+        if result["ok"] and (saved := save_after_set(load_context(cfg, Report(quiet=True)), result["id"])):
+            result["cloud"] = saved
         if not args.json:  # one line: the whole demand.json (with history) would only weigh on the chat
             if result["ok"]:
                 print(f"{result['id']}: {result.get('step') or '—'} ({result.get('status') or '—'})"
-                      + (f" — warning: {result['warning']}" if result.get("warning") else ""))
+                      + (f" — warning: {result['warning']}" if result.get("warning") else "")
+                      + (f" — {result['cloud']}" if result.get("cloud") else ""))
             else:
                 print(f"error: {result['error']}")
             return 0 if result["ok"] else 1
