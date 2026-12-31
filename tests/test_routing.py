@@ -34,10 +34,19 @@ class RoutingTest(Sandbox):
             (("--role", "coder"), "sonnet", "medium"),
             (("--role", "coder", "--failures", "1"), "sonnet", "high"),
             (("--role", "coder", "--failures", "2"), "opus", "medium"),
-            (("--role", "reviewer", "--delivery", "E2"), "sonnet", "medium"),
+            (("--role", "reviewer", "--delivery", "E2"), "sonnet", "high"),
+            (("--role", "reviewer", "--delivery", "E2", "--round", "2"), "sonnet", "medium"),
             (("--role", "reviewer", "--delivery", "E1"), "opus", "medium"),
             (("--role", "reviewer"), "opus", "medium"),
             (("--role", "reviewer", "--delivery", "E2", "--risk", "migration"), "opus", "medium"),
+            (("--role", "reviewer", "--delivery", "E2", "--risk", "complex"), "opus", "medium"),
+            (("--role", "reviewer", "--delivery", "E1", "--round", "1"), "opus", "medium"),
+            (("--role", "reviewer", "--delivery", "E1", "--round", "2"), "sonnet", "medium"),
+            (("--role", "reviewer", "--round", "3", "--risk", "contract,concurrency"), "sonnet", "medium"),
+            *((("--role", "reviewer", "--delivery", "E2", "--round", "2", "--risk", risk), "opus", "medium")
+              for risk in ("auth", "sql_write", "migration", "complex", "contract,auth")),
+            (("--role", "coder", "--round", "2"), "sonnet", "medium"),
+            (("--role", "reviewer", "--delivery", "E1"), "opus", "medium"),
         ]
         for args, model, effort in cases:
             with self.subTest(args=args):

@@ -25,8 +25,9 @@ after_1_failure = { tier = "mid", effort = "high" }
 after_2_failures = { tier = "top", effort = "medium" }
 
 [routing.matrix.reviewer]
-default = { tier = "mid", effort = "medium" }
+default = { tier = "mid", effort = "high" }
 risk = { tier = "top", effort = "medium" }
+recheck = { tier = "mid", effort = "medium" }  # round 2 on; a fix with auth, sql_write, migration or complex uses `risk`
 
 # T3 Code: the default model of OpenCode. The other providers take the family of the agent's tier and the effort of
 # its default row. Failures and risk change nothing on T3.

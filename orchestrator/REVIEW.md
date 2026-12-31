@@ -21,8 +21,9 @@ the user approved, word for word. The demand is the PR's work item, or `pr-<n>`;
    the comments, edits the text and answers per PR **"Approve the PR?"**: `manual` (default), `yes` or `no`. Publish exactly
    that and record it.
 
-When the author updates the PR, run `worktree create --pr <n>` again: it saves only what changed. A fresh reviewer gets
-the previous review and that diff. At the end: `worktree remove <id>`.
+When the author updates the PR, run `worktree create --pr <n>` again: it saves only what changed. A fresh reviewer,
+routed with `--round <N>` and the `--risk` of what changed, gets the previous review and that diff. At the end:
+`worktree remove <id>`.
 
 # TRIAGE FORMAT
 

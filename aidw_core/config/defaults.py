@@ -77,6 +77,11 @@ TIERS = ("fast", "mid", "top")
 # A delivery's `Risk:` line (or --risk) naming one of these moves the reviewer to the `risk` row of the matrix
 RISKS = ("contract", "migration", "sql_write", "concurrency", "auth")
 
+# From round 2 on the reviewer only checks the fixes: just these, said of the fixes with --risk, keep the `risk` row.
+# `complex` (very complex code) is only for --risk, never for the plan's `Risk:` line.
+COMPLEX_RISK = "complex"
+RECHECK_RISKS = ("auth", "sql_write", "migration", COMPLEX_RISK)
+
 ROUTES_FILE_NAME = "routes.json"
 
 ORCHESTRATOR = "orchestrator"
@@ -143,7 +148,7 @@ DEFAULT_AGENTS: dict[str, dict] = {
     "orchestrator": {"enabled": True, "tier": "top", "effort": "medium", "skills": ["prepare-worktree"]},
     "explorer": {"enabled": True, "tier": "fast", "effort": "medium", "skills": ["database-safe"]},
     "coder": {"enabled": True, "tier": "mid", "effort": "medium", "skills": []},
-    "reviewer": {"enabled": True, "tier": "mid", "effort": "medium", "skills": []},
+    "reviewer": {"enabled": True, "tier": "mid", "effort": "high", "skills": []},
 }
 
 SLUG_RE = re.compile(r"^[a-z][a-z0-9-]*$")

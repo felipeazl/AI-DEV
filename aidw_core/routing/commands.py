@@ -124,7 +124,7 @@ def route_command(cfg: dict, catalog: dict, args: argparse.Namespace) -> int:
     decision = compute_route(
         cfg, catalog, routing, args.role, choices=choices,
         demand_dir=resolve_demand_dir(ctx, args.demand), delivery=args.delivery or "", failures=args.failures,
-        risk=args.risk or "", host_override=args.host or "", chat_override=args.chat_provider or "",
+        risk=args.risk or "", round_=args.round, host_override=args.host or "", chat_override=args.chat_provider or "",
         capabilities=caps, resolved=resolved, save=not args.no_save,
     )
     if (not decision.get("ok") and host_now == "t3-code" and caps is None

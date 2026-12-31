@@ -34,5 +34,7 @@ Write only what changes a decision; leave local details to whoever codes.
 ```
 
 - One delivery is one coherent change that can be checked alone. Prefer few.
+- In a file over about 500 lines, `Files` gives the lines of every place to change and of the code it depends on
+  (`path/File.cs:1052-1080`). The coder and the reviewer start there instead of reading the file.
 - Say what happens with empty, unknown and repeated values, errors and timeouts, wherever the change touches them.
 - An unconfirmed premise that changes what a user can do is an open question, not a risk.

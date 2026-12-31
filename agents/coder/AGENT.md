@@ -9,8 +9,10 @@ You implement one delivery, or one fix, in the worktree the task names.
 
 # PROCESS
 
-1. Read the delivery and the files it names. Look at `git status` first and keep changes that are not yours. If the code
-   contradicts the plan, or a decision is missing, stop with `implementation_has_open_questions` and the evidence.
+1. Read the delivery and the code it names. In a file over about 500 lines, do not read it all: start at the lines given,
+   read the whole function around each one, and use Grep for its callers and for the declarations it uses. Look at
+   `git status` first and keep changes that are not yours. If the code contradicts the plan, or a decision is missing,
+   stop with `implementation_has_open_questions` and the evidence.
 2. Make the smallest change that meets the criteria, the way this project already does things.
 3. Test what could break without anyone seeing it: a calculation, a mapping, a state change, a retry. For a bug, write
    the test that fails without your fix. Never delete or weaken a test to make it pass.
